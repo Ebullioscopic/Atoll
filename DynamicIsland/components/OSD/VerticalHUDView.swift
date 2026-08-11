@@ -84,7 +84,9 @@ struct VerticalHUDView: View {
                         Spacer(minLength: 0)
                         Rectangle()
                             .fill(fillStyle)
-                            .frame(height: geo.size.height * state.value)
+                            // Saturate the fill at 100% (numeric label still shows the true value) so
+                            // boosted brightness (>100%) fills the bar without overflowing the capsule.
+                            .frame(height: geo.size.height * min(max(state.value, 0), 1))
                             // Super Smooth Fill
                             .animation(.interactiveSpring(response: 0.55, dampingFraction: 0.85, blendDuration: 0.3), value: state.value)
                     }

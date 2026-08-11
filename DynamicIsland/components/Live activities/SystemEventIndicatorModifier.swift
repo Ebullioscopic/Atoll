@@ -199,7 +199,8 @@ struct PercentageLabel: View {
     }
 
     private var formattedValue: String {
-        let raw = max(0, min(100, Int(round(value * 100))))
+        // Allow values above 100% (e.g. BetterDisplay's HDR/XDR brightness boost); only guard negatives.
+        let raw = max(0, Int(round(value * 100)))
         return String(format: "%3d", raw)
     }
 }

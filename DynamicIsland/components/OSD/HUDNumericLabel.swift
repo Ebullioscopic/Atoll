@@ -49,10 +49,11 @@ struct HUDNumericLabel: View {
     }
     
     private var formattedValue: String {
-        let clamped = max(0, min(100, Int(round(animatedValue * 100))))
+        // Allow values above 100% (e.g. BetterDisplay's HDR/XDR brightness boost); only guard negatives.
+        let percent = max(0, Int(round(animatedValue * 100)))
         let digits = max(1, minimumDigits)
         let format = "%\(digits)d"
-        return String(format: format, clamped)
+        return String(format: format, percent)
     }
 }
 #endif

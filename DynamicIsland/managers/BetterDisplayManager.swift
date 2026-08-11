@@ -89,6 +89,13 @@ final class BetterDisplayManager: ObservableObject {
     /// The bundle identifier of BetterDisplay.
     nonisolated static let bundleID = "pro.betterdisplay.BetterDisplay"
 
+    /// How long to wait for BetterDisplay to report the true combined brightness before falling back
+    /// to the OSD payload's own `value / maxValue`. A reply normally arrives within a few milliseconds.
+    private static let combinedBrightnessQueryTimeout: TimeInterval = 0.15
+
+    /// Counts combined-brightness OSD events, so that only the newest one's reply reaches the HUD.
+    private var combinedBrightnessQueryGeneration = 0
+
     // Notification names
     private static let osdNotificationName = NSNotification.Name("com.betterdisplay.BetterDisplay.osd")
     private static let requestNotificationName = NSNotification.Name("com.betterdisplay.BetterDisplay.request")
@@ -260,7 +267,29 @@ final class BetterDisplayManager: ObservableObject {
         switch category {
         case .brightness:
             let icon = isExternalDisplay ? "display" : nil
-            dispatchBrightnessHUD(value: normalizedValue, customSymbol: icon, onScreen: targetScreen)
+            // The OSD payload cannot tell whether brightness upscaling is on: `value` and `maxValue`
+            // are the same step counts either way, while the level they stand for is 0-100% without
+            // upscaling and reaches past 100% with it. So for `combinedBrightness` ask BetterDisplay
+            // for the level it is actually showing, and fall back to `value / maxValue` if it does
+            // not answer. Other brightness targets keep the plain 0...1 normalization.
+            guard osd.controlTarget == "combinedBrightness", let displayID = osd.displayID else {
+                dispatchBrightnessHUD(value: normalizedValue, customSymbol: icon, onScreen: targetScreen)
+                return
+            }
+            // The HUD waits for the reply rather than showing a provisional value first, so the
+            // number never flickers between two scales. Replies normally arrive in order; if one
+            // for an older key press does turn up late, it is dropped instead of overwriting the
+            // newer level.
+            combinedBrightnessQueryGeneration += 1
+            let generation = combinedBrightnessQueryGeneration
+            fetchCombinedBrightness(displayID: displayID) { [weak self] reported in
+                guard let self, generation == self.combinedBrightnessQueryGeneration else { return }
+                self.dispatchBrightnessHUD(
+                    value: reported ?? normalizedValue,
+                    customSymbol: icon,
+                    onScreen: targetScreen
+                )
+            }
 
         case .volume:
             guard externalVolumeListenerEnabled else {
@@ -326,6 +355,33 @@ final class BetterDisplayManager: ObservableObject {
                 icon: icon,
                 onScreen: targetScreen
             )
+        }
+    }
+
+    /// Ask BetterDisplay for the combined brightness of a display as a fraction of hardware maximum,
+    /// which exceeds 1.0 while brightness upscaling is boosting the panel. Calls back with nil if
+    /// BetterDisplay does not answer in time or the reply is not a usable number.
+    private func fetchCombinedBrightness(
+        displayID: Int,
+        completion: @escaping @MainActor @Sendable (CGFloat?) -> Void
+    ) {
+        sendRequest(
+            commands: ["get"],
+            parameters: ["displayID": String(displayID), "combinedBrightness": nil],
+            timeout: Self.combinedBrightnessQueryTimeout
+        ) { response in
+            guard response?.result == true,
+                  let payload = response?.payload,
+                  let level = Double(payload.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  level.isFinite, level >= 0
+            else {
+                completion(nil)
+                return
+            }
+            // Settle on a whole percent here, rounding halves to even as BetterDisplay does (37.5%
+            // reads 38, 62.5% reads 62), so the HUD's own rounding cannot land one off.
+            let percent = (level * 100).rounded(.toNearestOrEven)
+            completion(CGFloat(percent / 100))
         }
     }
 
@@ -423,10 +479,12 @@ final class BetterDisplayManager: ObservableObject {
     /// - Parameters:
     ///   - commands: e.g. ["set"], ["get"]
     ///   - parameters: e.g. ["brightness": "0.8"]
+    ///   - timeout: How long to wait for a response before calling `completion` with nil.
     ///   - completion: Called with the response on the main queue, or nil on timeout.
     func sendRequest(
         commands: [String],
         parameters: [String: String?],
+        timeout: TimeInterval = 5.0,
         completion: (@MainActor @Sendable (BetterDisplayResponseData?) -> Void)? = nil
     ) {
         guard isRunning else {
@@ -481,7 +539,7 @@ final class BetterDisplayManager: ObservableObject {
                 }
             }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: timeoutItem)
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
         }
 
         // Send the request
