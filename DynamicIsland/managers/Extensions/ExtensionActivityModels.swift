@@ -67,19 +67,19 @@ enum ExtensionValidationError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .featureDisabled:
-            return "Extensions feature is currently disabled in Atoll."
+            return String(localized: "Extensions feature is currently disabled in Atoll.")
         case .unauthorized:
-            return "Your app is not authorized to post this content."
+            return String(localized: "Your app is not authorized to post this content.")
         case .invalidDescriptor(let reason):
-            return "Descriptor validation failed: \(reason)."
+            return String(localized: "Descriptor validation failed: \(reason).")
         case .rateLimited:
-            return "Too many requests in a short period. Please slow down."
+            return String(localized: "Too many requests in a short period. Please slow down.")
         case .exceedsCapacity:
-            return "Atoll reached its limit for simultaneous extension content."
+            return String(localized: "Atoll reached its limit for simultaneous extension content.")
         case .duplicateIdentifier:
-            return "An item with the same identifier already exists."
+            return String(localized: "An item with the same identifier already exists.")
         case .unsupportedContent:
-            return "Descriptor includes unsupported content for this surface."
+            return String(localized: "Descriptor includes unsupported content for this surface.")
         }
     }
 }
