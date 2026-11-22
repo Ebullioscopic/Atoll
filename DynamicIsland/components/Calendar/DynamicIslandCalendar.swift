@@ -405,12 +405,13 @@ struct CalendarView: View {
                             .fontWeight(.regular)
                             .foregroundColor(Color(white: 0.65))
                     } else {
-                        Text(selectedDate.formatted(.dateTime.weekday(.abbreviated))
-                             + ", " + selectedDate.formatted(.dateTime.month(.abbreviated))
-                             + " " + selectedDate.formatted(.dateTime.day()))
+                        // Let the locale order the parts ("Sun, Nov 22" / "dim. 22 nov.") and keep one line.
+                        Text(selectedDate.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated)))
                             .font(.subheadline)
                             .fontWeight(.medium)
                             .foregroundColor(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                 }
                 .frame(width: 72, alignment: .leading)
