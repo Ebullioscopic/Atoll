@@ -149,6 +149,53 @@ final class PerAppVolumeTests: XCTestCase {
         XCTAssertEqual(sorted.map(\.name), ["alpha", "Bravo", "Charlie"])
     }
 
+    // MARK: - Now Playing mixer
+
+    func testMixerListsPlayingAndAdjustedAppsOnly() {
+        let apps = [
+            makeApp("com.playing", name: "Playing", isPlaying: true),
+            makeApp("com.adjusted", name: "Adjusted", isPlaying: false),
+            makeApp("com.idle", name: "Idle", isPlaying: false)
+        ]
+
+        let rows = PerAppVolumeManager.mixerApps(apps, adjusted: { $0 == "com.adjusted" })
+        XCTAssertEqual(rows.map(\.bundleIdentifier), ["com.playing", "com.adjusted"])
+    }
+
+    func testMixerKeepsTheOrderItIsGiven() {
+        let apps = [
+            makeApp("com.b", name: "Bravo", isPlaying: true),
+            makeApp("com.a", name: "Alpha", isPlaying: true)
+        ]
+
+        let rows = PerAppVolumeManager.mixerApps(apps, adjusted: { _ in false })
+        XCTAssertEqual(rows.map(\.bundleIdentifier), ["com.b", "com.a"])
+    }
+
+    func testMixerKeepsAnAppAlreadyOnScreenAfterItIsReset() {
+        // A silent app dragged back to 100% is no longer adjusted, but must not
+        // vanish from under the pointer while the column is open.
+        let apps = [makeApp("com.quiet", name: "Quiet", isPlaying: false)]
+
+        XCTAssertTrue(PerAppVolumeManager.mixerApps(apps, adjusted: { _ in false }).isEmpty)
+        XCTAssertEqual(
+            PerAppVolumeManager.mixerApps(apps, adjusted: { _ in false }, keeping: ["com.quiet"]).map(\.bundleIdentifier),
+            ["com.quiet"]
+        )
+    }
+
+    func testMixerDropsAnAppThatHasNoAudioProcessEvenIfKept() {
+        let apps = [makeApp("com.here", name: "Here", isPlaying: true)]
+        let rows = PerAppVolumeManager.mixerApps(apps, adjusted: { _ in true }, keeping: ["com.gone"])
+        XCTAssertEqual(rows.map(\.bundleIdentifier), ["com.here"])
+    }
+
+    func testMixerLivesInNowPlayingOnlyWhereThatTabExists() {
+        XCTAssertTrue(PerAppVolumeManager.mixerLivesInNowPlaying(showStandardMediaControls: true, isMinimalistic: false))
+        XCTAssertFalse(PerAppVolumeManager.mixerLivesInNowPlaying(showStandardMediaControls: false, isMinimalistic: false))
+        XCTAssertFalse(PerAppVolumeManager.mixerLivesInNowPlaying(showStandardMediaControls: true, isMinimalistic: true))
+    }
+
     // MARK: - fallbackName
 
     func testFallbackNameUsesTheLastIdentifierComponent() {

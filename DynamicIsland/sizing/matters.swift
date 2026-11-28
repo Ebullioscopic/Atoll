@@ -49,6 +49,25 @@ enum SideLyricsLayout {
 /// rows that once had to widen the notch (#447, #800).
 let nowPlayingContentMinimumWidth: CGFloat = SideLyricsLayout.minimumPlayerWidth + SideLyricsLayout.combinedInset
 
+/// The per-app mixer column beside the player on Now Playing.
+///
+/// Sized so the player keeps its whole ``SideLyricsLayout/minimumPlayerWidth``
+/// on the narrowest open notch: the tab still asks for no width of its own,
+/// and the notch keeps one width across tabs instead of widening whenever
+/// Now Playing comes up. On a wider notch the player takes the extra room.
+enum NowPlayingMixerLayout {
+    static let columnWidth: CGFloat = 190
+    /// Gap on either side of the separator.
+    static let spacing: CGFloat = 12
+    static let separatorWidth: CGFloat = 1
+}
+
+/// Width Now Playing needs with the mixer column beside the player.
+let nowPlayingWithMixerContentMinimumWidth: CGFloat = nowPlayingContentMinimumWidth
+    + NowPlayingMixerLayout.spacing * 2
+    + NowPlayingMixerLayout.separatorWidth
+    + NowPlayingMixerLayout.columnWidth
+
 var openNotchSize: CGSize {
     let storedWidth = Defaults[.openNotchWidth]
     let minWidth = currentRecommendedMinimumNotchWidth()

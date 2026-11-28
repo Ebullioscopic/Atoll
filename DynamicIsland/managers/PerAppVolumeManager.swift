@@ -453,6 +453,31 @@ final class PerAppVolumeManager: ObservableObject {
         }
     }
 
+    /// The rows the Now Playing mixer lists: apps playing right now, and apps
+    /// the user has moved off the default even while they are silent, so a
+    /// muted or lowered app can always be found again.
+    ///
+    /// `keeping` holds apps the column is already showing. Without it, a
+    /// silent app dragged back to 100% would vanish from under the pointer
+    /// mid-drag; the column lets it go once it closes.
+    nonisolated static func mixerApps(
+        _ apps: [AudioApp],
+        adjusted: (String) -> Bool,
+        keeping shown: Set<String> = []
+    ) -> [AudioApp] {
+        apps.filter { app in
+            app.isPlaying || adjusted(app.bundleIdentifier) || shown.contains(app.bundleIdentifier)
+        }
+    }
+
+    /// Whether the mixer has the Now Playing tab to live in. Minimalistic mode
+    /// has no tab bar, and the tab is gone with the standard media controls
+    /// off; the header button stays for those, so an app left muted always
+    /// has a way back.
+    nonisolated static func mixerLivesInNowPlaying(showStandardMediaControls: Bool, isMinimalistic: Bool) -> Bool {
+        showStandardMediaControls && !isMinimalistic
+    }
+
     /// Last resort label for an app that is not in `runningApplications`.
     nonisolated static func fallbackName(for identifier: String) -> String {
         identifier.split(separator: ".").last.map(String.init) ?? identifier

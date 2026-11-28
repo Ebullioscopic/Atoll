@@ -42,6 +42,7 @@ struct DynamicIslandHeader: View {
     @Default(.showColorPickerIcon) var showColorPickerIcon
     @Default(.enablePerAppVolume) var enablePerAppVolume
     @Default(.showPerAppVolumeIcon) var showPerAppVolumeIcon
+    @Default(.showStandardMediaControls) var showStandardMediaControls
     @Default(.enableCaffeinate) var enableCaffeinate
     @Default(.showCaffeinateIcon) var showCaffeinateIcon
     @Default(.showScreenCleaningIcon) var showScreenCleaningIcon
@@ -54,6 +55,19 @@ struct DynamicIslandHeader: View {
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
     @Default(.tabBarPosition) var tabBarPosition
     
+    /// The mixer lives in the Now Playing tab, so the header button is only
+    /// drawn where that tab is missing (minimalistic mode, or the standard
+    /// media controls off) -- otherwise an app left muted would have no way
+    /// back. `showPerAppVolumeIcon` is no longer offered in Settings; its key
+    /// stays for upstream code and stored values.
+    private var showsPerAppVolumeButton: Bool {
+        enablePerAppVolume
+            && !PerAppVolumeManager.mixerLivesInNowPlaying(
+                showStandardMediaControls: showStandardMediaControls,
+                isMinimalistic: enableMinimalisticUI
+            )
+    }
+
     /// Point size per symbol, so the row reads as one size.
     ///
     /// Equal point size is equal *cap height*, which is not equal optical size.
@@ -253,7 +267,7 @@ struct DynamicIslandHeader: View {
                         }
                     }
                     
-                    if enablePerAppVolume && showPerAppVolumeIcon {
+                    if showsPerAppVolumeButton {
                         Button(action: {
                             withAnimation(.smooth) {
                                 showPerAppVolumePopover.toggle()
@@ -447,8 +461,8 @@ struct DynamicIslandHeader: View {
                 showClipboardPopover.toggle()
             }
         }
-        .onChange(of: enablePerAppVolume) { _, newValue in
-            if !newValue {
+        .onChange(of: showsPerAppVolumeButton) { _, isShown in
+            if !isShown {
                 showPerAppVolumePopover = false
                 vm.isPerAppVolumePopoverActive = false
             }

@@ -98,4 +98,10 @@ final class NotchTabRoutingTests: XCTestCase {
         // Now Playing asks for no width of its own; this keeps that true.
         XCTAssertLessThanOrEqual(nowPlayingContentMinimumWidth, recommendedMinimumNotchWidth(forTabCount: 1))
     }
+
+    func testThePlayerKeepsItsMinimumWidthBesideTheMixer() {
+        // The mixer column comes out of the room beside the player, not out of
+        // a wider notch: with it, Now Playing still fits the narrowest notch.
+        XCTAssertLessThanOrEqual(nowPlayingWithMixerContentMinimumWidth, recommendedMinimumNotchWidth(forTabCount: 1))
+    }
 }

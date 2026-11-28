@@ -86,6 +86,7 @@ func notchTabContentSize(
         // The standard open height, like the tabs below. The player gives up
         // nothing to a calendar or lyrics here, so it needs nothing extra; the
         // header adjustment further down still applies, as it did on Home.
+        // The mixer column scrolls rather than asking for more.
         break
     case .shelf, .stats, .colorPicker, .llmUsage:
         // The usage tab was given its own height once and had it taken back
@@ -95,8 +96,9 @@ func notchTabContentSize(
     }
 
     // No tab asks for a width of its own: the tab-count minimum in
-    // `recommendedMinimumNotchWidth` already fits the player
-    // (`nowPlayingContentMinimumWidth`) and allows for the leading rail.
+    // `recommendedMinimumNotchWidth` already fits the player, with or without
+    // the mixer column beside it (`nowPlayingWithMixerContentMinimumWidth`),
+    // and allows for the leading rail.
 
     // Both adjustments below no-op unless their own tab is the active one, so
     // applying them to every tab is the same as the per-tab returns they replaced.

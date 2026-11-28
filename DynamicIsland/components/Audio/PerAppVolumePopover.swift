@@ -85,56 +85,96 @@ struct PerAppVolumePopover: View {
     }
 
     private var permissionCallout: some View {
+        PerAppVolumePermissionCallout()
+    }
+}
+
+/// Why the sliders have no effect, shared by the popover and the Now Playing
+/// mixer column (`compact`).
+struct PerAppVolumePermissionCallout: View {
+    var compact = false
+
+    var body: some View {
         // A slider that silently does nothing is worse than no slider, so say
         // why rather than leaving the user dragging a dead control.
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: compact ? 6 : 8) {
             Image(systemName: "exclamationmark.triangle.fill")
+                .font(compact ? .system(size: 10) : .body)
                 .foregroundStyle(.yellow)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: compact ? 2 : 4) {
                 Text("Atoll needs audio recording permission to change app volumes.")
-                    .font(.caption)
+                    .font(compact ? .system(size: 10) : .caption)
+                    .fixedSize(horizontal: false, vertical: true)
                 Button("Open Privacy Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
                         NSWorkspace.shared.open(url)
                     }
                 }
                 .buttonStyle(.plain)
-                .font(.caption)
+                .font(compact ? .system(size: 10) : .caption)
                 .foregroundStyle(.blue)
             }
         }
-        .padding(8)
+        .padding(compact ? 6 : 8)
         .background(Color.yellow.opacity(0.12))
-        .cornerRadius(8)
+        .cornerRadius(compact ? 6 : 8)
     }
 }
 
-private struct AppVolumeRow: View {
+/// One app's level and mute, shared by the header popover and the Now Playing
+/// mixer column.
+struct AppVolumeRow: View {
+    enum Style {
+        /// The popover's 300pt rows.
+        case regular
+        /// The Now Playing column: smaller type and icon, a green dot on the
+        /// icon while the app plays, and "Muted" in place of the percentage.
+        case compact
+    }
+
     let app: AudioApp
+    var style: Style = .regular
 
     @ObservedObject private var manager = PerAppVolumeManager.shared
+    // Read so the row redraws when the mute set changes: the manager keeps it
+    // in Defaults and publishes nothing when only a mute flips.
+    @Default(.perAppVolumeMuted) private var mutedApps
     @State private var volume: Double = 1.0
 
-    var body: some View {
-        HStack(spacing: 10) {
-            icon
-                .frame(width: 24, height: 24)
+    private var isCompact: Bool { style == .compact }
 
-            VStack(alignment: .leading, spacing: 2) {
+    var body: some View {
+        HStack(spacing: isCompact ? 8 : 10) {
+            icon
+                .frame(width: isCompact ? 18 : 24, height: isCompact ? 18 : 24)
+                .overlay(alignment: .topTrailing) {
+                    if isCompact && app.isPlaying {
+                        playingDot
+                    }
+                }
+
+            VStack(alignment: .leading, spacing: isCompact ? 1 : 2) {
                 HStack(spacing: 4) {
                     Text(app.name)
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.system(size: isCompact ? 11 : 12, weight: .medium))
+                        .foregroundStyle(isCompact && isMuted ? .secondary : .primary)
                         .lineLimit(1)
-                    if app.isPlaying {
+                    if !isCompact && app.isPlaying {
                         Image(systemName: "waveform")
                             .font(.system(size: 9))
                             .foregroundStyle(.secondary)
                     }
-                    Spacer()
-                    Text(PerAppVolumeManager.percentLabel(volume))
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Group {
+                        if isCompact && isMuted {
+                            Text("Muted")
+                        } else {
+                            Text(PerAppVolumeManager.percentLabel(volume))
+                        }
+                    }
+                    .font(isCompact ? .system(size: 10) : .caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
                 }
 
                 Slider(value: $volume, in: 0...1)
@@ -149,12 +189,13 @@ private struct AppVolumeRow: View {
                 manager.setMuted(!isMuted, for: app.bundleIdentifier)
             } label: {
                 Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.system(size: 11))
+                    .font(.system(size: isCompact ? 10 : 11))
                     .foregroundStyle(isMuted ? .red : .secondary)
-                    .frame(width: 20, height: 20)
+                    .frame(width: isCompact ? 16 : 20, height: isCompact ? 16 : 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(isMuted ? "Unmute \(app.name)" : "Mute \(app.name)")
         }
         .onAppear {
             // Seeded here rather than in the initialiser: the row is rebuilt
@@ -171,13 +212,23 @@ private struct AppVolumeRow: View {
     }
 
     private var isMuted: Bool {
-        manager.isMuted(for: app.bundleIdentifier)
+        mutedApps.contains(app.bundleIdentifier)
+    }
+
+    private var playingDot: some View {
+        Circle()
+            .fill(Color.green)
+            .frame(width: 6, height: 6)
+            .overlay(Circle().stroke(Color.black, lineWidth: 1.5))
+            .offset(x: 2, y: -2)
+            .accessibilityLabel("Playing")
     }
 
     @ViewBuilder
     private var icon: some View {
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleIdentifier) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+        // Cached: the row redraws on every app-list refresh while it is shown.
+        if let image = AppIconAsNSImage(for: app.bundleIdentifier) {
+            Image(nsImage: image)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
         } else {

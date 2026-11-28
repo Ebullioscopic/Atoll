@@ -286,8 +286,7 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .battery, title: "Low battery threshold", keywords: ["battery", "threshold", "percent"], highlightID: SettingsTab.battery.highlightID(for: "Low battery threshold")),
         SettingsSearchEntry(tab: .battery, title: "Full battery style", keywords: ["battery", "style", "compact", "standard"], highlightID: SettingsTab.battery.highlightID(for: "Full battery style")),
         SettingsSearchEntry(tab: .battery, title: "Full charge threshold", keywords: ["battery", "threshold", "full"], highlightID: SettingsTab.battery.highlightID(for: "Full charge threshold")),
-        SettingsSearchEntry(tab: .devices, title: "Enable per-app volume", keywords: ["per app volume", "app volume", "mixer", "audio", "mute app"], highlightID: SettingsTab.devices.highlightID(for: "Enable per-app volume")),
-        SettingsSearchEntry(tab: .devices, title: "Show app volume icon in the notch", keywords: ["per app volume", "icon", "notch", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Show app volume icon in the notch")),
+        SettingsSearchEntry(tab: .devices, title: "Enable per-app volume", keywords: ["per app volume", "app volume", "mixer", "audio", "mute app", "now playing"], highlightID: SettingsTab.devices.highlightID(for: "Enable per-app volume")),
         SettingsSearchEntry(tab: .devices, title: "Reset all app volumes", keywords: ["per app volume", "reset", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Reset all app volumes")),
 
         // HUDs
@@ -2921,12 +2920,6 @@ private struct DevicesSettingsView: View {
                 }
                 .settingsHighlight(id: highlightID("Enable per-app volume"))
 
-                Defaults.Toggle(key: .showPerAppVolumeIcon) {
-                    Text("Show app volume icon in the notch")
-                }
-                .disabled(!enablePerAppVolume)
-                .settingsHighlight(id: highlightID("Show app volume icon in the notch"))
-
                 Button("Reset all app volumes") {
                     PerAppVolumeManager.shared.resetAll()
                 }
@@ -2935,7 +2928,7 @@ private struct DevicesSettingsView: View {
             } header: {
                 Text("App Volume")
             } footer: {
-                Text("Gives each app its own volume and mute, independent of the system volume. macOS will ask for audio recording permission the first time an app's level is changed: routing an app's audio through Atoll is the only way it can be adjusted, and nothing is ever recorded or written to disk. Apps left at 100% and unmuted keep their normal, untouched path to the speakers.")
+                Text("Gives each app its own volume and mute, independent of the system volume. The mixer sits beside the player on the Now Playing tab, listing the apps playing now and any app you have turned down or muted; in minimalistic mode, or with the media controls off, it opens from a button in the notch header. macOS will ask for audio recording permission the first time an app's level is changed: routing an app's audio through Atoll is the only way it can be adjusted, and nothing is ever recorded or written to disk. Apps left at 100% and unmuted keep their normal, untouched path to the speakers.")
             }
 
             Section {
