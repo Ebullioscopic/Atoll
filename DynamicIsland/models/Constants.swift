@@ -1343,6 +1343,11 @@ extension Defaults.Keys {
     /// The music app the player and the playback keys are pinned to, or nil.
     /// Only sources with `canBePinned` are ever stored.
     static let pinnedMediaSource = Key<MediaControllerType?>("pinnedMediaSource", default: nil)
+    /// Pause the music while another app plays audio, and resume it after.
+    static let autoPauseOnOtherAudio = Key<Bool>("autoPauseOnOtherAudio", default: false)
+    /// The apps whose audio pauses the music, by bundle ID. Nil until first
+    /// edited: the installed WhatsApp builds stand in (MediaAutoPause).
+    static let autoPauseTriggerApps = Key<[String]?>("autoPauseTriggerApps", default: nil)
     static let spotifySPDCCookie = Key<String>("spotifySPDCCookie", default: "")
     static let spotifyAuthAccessToken = Key<String>("spotifyAuthAccessToken", default: "")
     static let spotifyAuthAccessTokenExpiration = Key<Double>("spotifyAuthAccessTokenExpiration", default: 0)

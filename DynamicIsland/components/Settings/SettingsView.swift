@@ -321,6 +321,7 @@ private enum SettingsSearchIndex {
 
         // Media
         SettingsSearchEntry(tab: .media, title: "Music Source", keywords: ["media source", "controller"], highlightID: SettingsTab.media.highlightID(for: "Music Source")),
+        SettingsSearchEntry(tab: .media, title: "Pause music when another app plays audio", keywords: ["auto pause", "pause", "resume", "whatsapp", "voice message", "audio"], highlightID: SettingsTab.media.highlightID(for: "Pause music when another app plays audio")),
         SettingsSearchEntry(tab: .media, title: "Skip buttons", keywords: ["skip", "controls", "±10"], highlightID: SettingsTab.media.highlightID(for: "Skip buttons")),
         SettingsSearchEntry(tab: .media, title: "Sneak Peek Style", keywords: ["sneak peek", "preview"], highlightID: SettingsTab.media.highlightID(for: "Sneak Peek Style")),
         SettingsSearchEntry(tab: .media, title: "Pinned lyric context", keywords: ["pinned lyrics", "lyric context", "lyrics lines", "closed notch", "lyrics height"], highlightID: SettingsTab.media.highlightID(for: "Pinned lyric context")),
@@ -2605,6 +2606,118 @@ private struct HUDAndOSDSettingsView: View {
 
 // MARK: - External Display Integrations Settings Section
 
+/// Auto-pause: the switch and the apps whose audio pauses the music.
+private struct MediaAutoPauseSettingsSection: View {
+    @Default(.autoPauseOnOtherAudio) private var isEnabled
+    @Default(.autoPauseTriggerApps) private var storedTriggers
+    @State private var candidates: [MediaAutoPauseAppInfo.Candidate] = []
+
+    private var triggers: [String] {
+        MediaAutoPause.effectiveTriggers(stored: storedTriggers, isInstalled: MediaAutoPauseAppInfo.isInstalled)
+    }
+
+    var body: some View {
+        Section {
+            Defaults.Toggle(key: .autoPauseOnOtherAudio) {
+                Text("Pause music when another app plays audio")
+            }
+            .settingsHighlight(id: SettingsTab.media.highlightID(for: "Pause music when another app plays audio"))
+
+            if isEnabled {
+                if triggers.isEmpty {
+                    Text("No apps yet: add the app you play voice messages in.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(triggers, id: \.self) { bundleIdentifier in
+                    triggerRow(bundleIdentifier)
+                }
+                addMenu
+            }
+        } header: {
+            Text("Auto-pause")
+        } footer: {
+            Text("When an app below plays audio for over a second while YouTube Music, Spotify or Apple Music is playing, the music pauses, and it resumes once that app has been quiet for a moment. Pressing play, pause or skip in the meantime keeps it as you left it. Applies to the pinned app, or to the music source when it is one of those three. Chrome and other Chromium browsers keep their audio open about ten seconds after a page goes quiet, so the music comes back that much later.")
+        }
+        .task(id: isEnabled) {
+            // Refresh what can be added while the list is on screen: apps come
+            // and go from CoreAudio as they open audio.
+            guard isEnabled else { return }
+            while !Task.isCancelled {
+                candidates = MediaAutoPauseAppInfo.candidates(excluding: triggers)
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    private func triggerRow(_ bundleIdentifier: String) -> some View {
+        HStack(spacing: 8) {
+            AppIcon(for: bundleIdentifier)
+                .resizable()
+                .frame(width: 18, height: 18)
+            Text(MediaAutoPauseAppInfo.displayName(for: bundleIdentifier))
+            Spacer()
+            Button {
+                setTriggers(triggers.filter { $0 != bundleIdentifier })
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Remove")
+            .accessibilityLabel("Remove \(MediaAutoPauseAppInfo.displayName(for: bundleIdentifier))")
+        }
+    }
+
+    private var addMenu: some View {
+        Menu {
+            let available = candidates.filter { !triggers.contains($0.bundleIdentifier) }
+            if available.isEmpty {
+                Text("No other app has audio open right now")
+            } else {
+                Section("Apps with audio open") {
+                    ForEach(available) { candidate in
+                        Button(candidate.isPlaying ? "\(candidate.name) (playing)" : candidate.name) {
+                            add(candidate.bundleIdentifier)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Choose App…") {
+                chooseApp()
+            }
+        } label: {
+            Label("Add App", systemImage: "plus")
+        }
+        .fixedSize()
+    }
+
+    private func add(_ bundleIdentifier: String) {
+        guard !triggers.contains(bundleIdentifier) else { return }
+        setTriggers(triggers + [bundleIdentifier])
+    }
+
+    /// Stores the list, which from then on replaces the WhatsApp suggestion.
+    private func setTriggers(_ list: [String]) {
+        storedTriggers = list
+        candidates = MediaAutoPauseAppInfo.candidates(excluding: list)
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = String(localized: "Add")
+        guard panel.runModal() == .OK,
+              let url = panel.url,
+              let bundleIdentifier = Bundle(url: url)?.bundleIdentifier else { return }
+        add(bundleIdentifier)
+    }
+}
+
 private struct ExternalDisplayIntegrationsSection: View {
     @Default(.enableThirdPartyDDCIntegration) var enableThirdPartyDDCIntegration
     @Default(.thirdPartyDDCProvider) var thirdPartyDDCProvider
@@ -3485,6 +3598,8 @@ struct Media: View {
             } header: {
                 Text("Media controls")
             }
+
+            MediaAutoPauseSettingsSection()
 
             Section(header: Text("Lock Screen Media")) {
                 Defaults.Toggle(key: .lockScreenMusicAlbumParallaxEnabled) {

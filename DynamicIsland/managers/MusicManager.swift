@@ -589,6 +589,10 @@ class MusicManager: ObservableObject {
     /// without Accessibility.
     @Published private(set) var playbackKeysInterceptable = MediaKeyInterceptor.shared.isInterceptionAvailable
 
+    /// Fires when the user plays, pauses or skips through Atoll (notch, lock
+    /// screen, keys). Auto-pause's own pause and resume do not fire it.
+    let userPlaybackCommands = PassthroughSubject<Void, Never>()
+
     // Pear Desktop auto-detection
     private static let pearDesktopBundleID = YouTubeMusicConfiguration.default.bundleIdentifier
     private var isPearDesktopAutoSwitched: Bool = false
@@ -1701,18 +1705,21 @@ class MusicManager: ObservableObject {
 
     // MARK: - Public Methods for controlling playback
     func playPause() {
+        userPlaybackCommands.send()
         Task {
             await activeController?.togglePlay()
         }
     }
 
     func play() {
+        userPlaybackCommands.send()
         Task {
             await activeController?.play()
         }
     }
 
     func pause() {
+        userPlaybackCommands.send()
         Task {
             await activeController?.pause()
         }
@@ -1731,8 +1738,18 @@ class MusicManager: ObservableObject {
     }
     
     func togglePlay() {
+        userPlaybackCommands.send()
+        setPlayback(!isPlaying)
+    }
+
+    /// Auto-pause's pause and resume: the same path as the play button, not
+    /// counted as the user's.
+    func setPlaybackForAutoPause(_ playing: Bool) {
+        setPlayback(playing)
+    }
+
+    private func setPlayback(_ targetState: Bool) {
         guard let controller = activeController else { return }
-        let targetState = !isPlaying
 
         Task {
             await MainActor.run {
@@ -1773,6 +1790,7 @@ class MusicManager: ObservableObject {
 
     func nextTrack() {
         guard let controller = activeController else { return }
+        userPlaybackCommands.send()
         Task {
             await MainActor.run {
                 beginManualTrackArtworkHandoff()
@@ -1783,6 +1801,7 @@ class MusicManager: ObservableObject {
 
     func previousTrack() {
         guard let controller = activeController else { return }
+        userPlaybackCommands.send()
         Task {
             await MainActor.run {
                 beginManualTrackArtworkHandoff()

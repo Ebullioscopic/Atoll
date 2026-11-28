@@ -228,7 +228,8 @@ struct MusicPlayerView: View {
     /// The single lyric line under the artist name. Off everywhere today: the
     /// player moved to the Now Playing tab, which shows it without lyrics.
     var showsInlineLyrics = false
-    /// The pin chip beside the title. Only the Now Playing tab has it.
+    /// The pin chip beside the title, and the auto-pause notice under the
+    /// controls. Only the Now Playing tab has them.
     var showsPinChip = false
 
     var body: some View {
@@ -447,6 +448,7 @@ struct MusicControlsView: View {
     @EnvironmentObject var vm: DynamicIslandViewModel
     @ObservedObject var musicManager = MusicManager.shared
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
+    @ObservedObject private var autoPause = MediaAutoPauseManager.shared
     @State private var sliderValue: Double = MusicManager.shared.estimatedPlaybackPosition()
     @State private var dragging: Bool = false
     @State private var lastDragged: Date = .distantPast
@@ -477,6 +479,15 @@ struct MusicControlsView: View {
                 playbackControls
             }
         }
+        // Hangs just under the controls, in the room the album art leaves
+        // below them: an overlay, so the notice never makes the notch taller.
+        .overlay(alignment: .bottomLeading) {
+            if showsPinChip {
+                NowPlayingAutoPauseNotice()
+                    .alignmentGuide(.bottom) { $0[.top] - 3 }
+            }
+        }
+        .animation(.smooth(duration: 0.2), value: autoPause.pausedByAppName)
         .buttonStyle(PlainButtonStyle())
         .frame(maxWidth: .infinity, alignment: .leading)
     }
