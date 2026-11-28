@@ -575,6 +575,20 @@ class MusicManager: ObservableObject {
     @MainActor
     @Published private(set) var activeControllerFollowsSystemNowPlaying = false
 
+    /// The kind of the active controller. Nil only while none exists.
+    @Published private(set) var activeSource: MediaControllerType?
+
+    // MARK: Pinning
+
+    /// The app the player and the playback keys are held on, or nil. While
+    /// set it wins over the preference, the Pear Desktop auto-switch and
+    /// whichever app macOS saw playing last.
+    @Published private(set) var pinnedSource: MediaControllerType? = MusicManager.storedPinnedSource()
+
+    /// Whether the media key tap is up, so a pin can take the keys. False
+    /// without Accessibility.
+    @Published private(set) var playbackKeysInterceptable = MediaKeyInterceptor.shared.isInterceptionAvailable
+
     // Pear Desktop auto-detection
     private static let pearDesktopBundleID = YouTubeMusicConfiguration.default.bundleIdentifier
     private var isPearDesktopAutoSwitched: Bool = false
@@ -742,8 +756,18 @@ class MusicManager: ObservableObject {
         // Listen for changes to the default controller preference
         NotificationCenter.default.publisher(for: Notification.Name.mediaControllerChanged)
             .sink { [weak self] _ in
-                self?.isPearDesktopAutoSwitched = false
-                self?.setActiveControllerBasedOnPreference()
+                guard let self else { return }
+                self.isPearDesktopAutoSwitched = false
+                // A pin outranks the preference; it applies on unpin.
+                guard self.pinnedSource == nil else { return }
+                self.setActiveControllerBasedOnPreference()
+            }
+            .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .mediaKeyInterceptionAvailabilityDidChange)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.playbackKeysInterceptable = MediaKeyInterceptor.shared.isInterceptionAvailable
             }
             .store(in: &cancellables)
 
@@ -772,7 +796,11 @@ class MusicManager: ObservableObject {
                 $0.bundleIdentifier == Self.pearDesktopBundleID
             }
             
-            if pearDesktopRunning {
+            if let pinned = self.pinnedSource, let controller = self.createController(for: pinned) {
+                print("[MusicManager] Pinned to \(pinned.rawValue) at startup")
+                self.isPearDesktopAutoSwitched = pearDesktopRunning
+                self.setActiveController(controller)
+            } else if pearDesktopRunning {
                 print("[MusicManager] Pear Desktop detected at startup, auto-switching to YouTubeMusicController")
                 self.isPearDesktopAutoSwitched = true
                 if let controller = self.createController(for: .youtubeMusic) {
@@ -782,6 +810,7 @@ class MusicManager: ObservableObject {
                 // Initialize the active controller after deprecation check
                 self.setActiveControllerBasedOnPreference()
             }
+            self.updatePlaybackKeyRouting()
         }
     }
 
@@ -793,8 +822,12 @@ class MusicManager: ObservableObject {
                       let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                       app.bundleIdentifier == Self.pearDesktopBundleID else { return }
 
-                print("[MusicManager] Pear Desktop launched, auto-switching to YouTubeMusicController")
                 self.isPearDesktopAutoSwitched = true
+                // Pinned to another app: stay put. Pinned to YouTube Music, a
+                // fresh controller all the same: the one kept through the quit
+                // stopped watching for launches when the app terminated.
+                if let pinned = self.pinnedSource, pinned != .youtubeMusic { return }
+                print("[MusicManager] Pear Desktop launched, auto-switching to YouTubeMusicController")
                 if let controller = self.createController(for: .youtubeMusic) {
                     self.setActiveController(controller)
                 }
@@ -808,6 +841,11 @@ class MusicManager: ObservableObject {
                       app.bundleIdentifier == Self.pearDesktopBundleID else { return }
 
                 print("[MusicManager] Pear Desktop terminated, reverting to preferred controller")
+                // Pinned: the player stays on the pinned app, closed or not.
+                guard self.pinnedSource == nil else {
+                    self.isPearDesktopAutoSwitched = false
+                    return
+                }
                 if self.isPearDesktopAutoSwitched {
                     self.isPearDesktopAutoSwitched = false
                     self.setActiveControllerBasedOnPreference()
@@ -884,6 +922,7 @@ class MusicManager: ObservableObject {
                 .store(in: &controllerCancellables)
         }
 
+        activeSource = newController == nil ? nil : type
         return newController
     }
 
@@ -910,6 +949,65 @@ class MusicManager: ObservableObject {
 
         // Get current state from active controller
         forceUpdate()
+    }
+
+    // MARK: - Pinning
+
+    private static func storedPinnedSource() -> MediaControllerType? {
+        guard let stored = Defaults[.pinnedMediaSource] else { return nil }
+        guard stored.canBePinned else {
+            Defaults[.pinnedMediaSource] = nil
+            return nil
+        }
+        return stored
+    }
+
+    /// Holds the player and the playback keys on `source`.
+    func pin(_ source: MediaControllerType) {
+        guard source.canBePinned, pinnedSource != source else { return }
+        Defaults[.pinnedMediaSource] = source
+        pinnedSource = source
+        if activeSource != source, let controller = createController(for: source) {
+            setActiveController(controller)
+        }
+        updatePlaybackKeyRouting()
+    }
+
+    /// Lets go: the keys go back to macOS, and the player to the source it
+    /// would have had without the pin.
+    func unpin() {
+        guard pinnedSource != nil else { return }
+        Defaults[.pinnedMediaSource] = nil
+        pinnedSource = nil
+        updatePlaybackKeyRouting()
+
+        let pearDesktopRunning = RunningApplicationsCache.shared.isRunning(Self.pearDesktopBundleID)
+        isPearDesktopAutoSwitched = pearDesktopRunning
+        if pearDesktopRunning {
+            if activeSource != .youtubeMusic, let controller = createController(for: .youtubeMusic) {
+                setActiveController(controller)
+            }
+        } else if activeSource != resolvedPreferredSource {
+            setActiveControllerBasedOnPreference()
+        }
+    }
+
+    /// What `setActiveControllerBasedOnPreference()` would pick first.
+    private var resolvedPreferredSource: MediaControllerType {
+        let preferred = Defaults[.mediaController]
+        return isNowPlayingDeprecated && preferred == .nowPlaying ? .appleMusic : preferred
+    }
+
+    /// Whether the pinned app would take a command now. Read inside the
+    /// media key tap: only cached state, nothing that asks the app.
+    var pinnedSourceAcceptsCommands: Bool {
+        guard let pinnedSource, activeSource == pinnedSource, let activeController else { return false }
+        return activeController.isReadyForCommands
+    }
+
+    private func updatePlaybackKeyRouting() {
+        MediaKeyInterceptor.shared.playbackHandler = pinnedSource == nil ? nil : self
+        playbackKeysInterceptable = MediaKeyInterceptor.shared.isInterceptionAvailable
     }
 
     @MainActor
@@ -2359,5 +2457,18 @@ private struct AlbumArtFlipModifier: ViewModifier {
 extension View {
     func albumArtFlip(angle: Double) -> some View {
         modifier(AlbumArtFlipModifier(angle: angle))
+    }
+}
+
+extension MusicManager: MediaKeyPlaybackHandler {
+    var acceptsPlaybackKeys: Bool { pinnedSourceAcceptsCommands }
+
+    func handlePlaybackKey(_ command: MediaKeyPlaybackCommand) {
+        guard pinnedSource != nil else { return }
+        switch command {
+        case .playPause: togglePlay()
+        case .nextTrack: nextTrack()
+        case .previousTrack: previousTrack()
+        }
     }
 }

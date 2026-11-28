@@ -228,11 +228,13 @@ struct MusicPlayerView: View {
     /// The single lyric line under the artist name. Off everywhere today: the
     /// player moved to the Now Playing tab, which shows it without lyrics.
     var showsInlineLyrics = false
+    /// The pin chip beside the title. Only the Now Playing tab has it.
+    var showsPinChip = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace)
-            MusicControlsView(showsInlineLyrics: showsInlineLyrics)
+            MusicControlsView(showsInlineLyrics: showsInlineLyrics, showsPinChip: showsPinChip)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -457,7 +459,10 @@ struct MusicControlsView: View {
     @Default(.musicSkipBehavior) private var musicSkipBehavior
     @Default(.enableLyrics) private var enableLyrics
     @State private var songInfoHeight: CGFloat = 0
+    @State private var pinChipWidth: CGFloat = 0
     var showsInlineLyrics = false
+    var showsPinChip = false
+    private let pinChipSpacing: CGFloat = 8
     private let seekInterval: TimeInterval = 10
 
     var body: some View {
@@ -487,7 +492,7 @@ struct MusicControlsView: View {
     private var songInfoAndSlider: some View {
         GeometryReader { geo in
             VStack(alignment: .leading, spacing: 4) {
-                songInfo(width: geo.size.width)
+                songInfoRow(width: geo.size.width)
                     .zIndex(1) // Ensure it draws above the waveform scrubber
                 musicSlider
                     .zIndex(0)
@@ -504,6 +509,28 @@ struct MusicControlsView: View {
         .padding(.top, 10)
         .padding(.leading, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Title and artist, with the pin chip at their top right when shown.
+    /// The marquees get the width the chip leaves them.
+    @ViewBuilder
+    private func songInfoRow(width: CGFloat) -> some View {
+        if showsPinChip {
+            HStack(alignment: .top, spacing: pinChipSpacing) {
+                songInfo(width: max(0, width - pinChipWidth - pinChipSpacing))
+                NowPlayingPinChip()
+                    .background {
+                        GeometryReader { chip in
+                            Color.clear
+                                .onAppear { pinChipWidth = chip.size.width }
+                                .onChange(of: chip.size.width) { _, width in pinChipWidth = width }
+                        }
+                    }
+            }
+            .frame(width: width, alignment: .leading)
+        } else {
+            songInfo(width: width)
+        }
     }
 
     private func songInfo(width: CGFloat) -> some View {

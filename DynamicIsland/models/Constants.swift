@@ -1340,6 +1340,9 @@ extension Defaults.Keys {
     
     // MARK: Media Controller
     static let mediaController = Key<MediaControllerType>("mediaController", default: defaultMediaController)
+    /// The music app the player and the playback keys are pinned to, or nil.
+    /// Only sources with `canBePinned` are ever stored.
+    static let pinnedMediaSource = Key<MediaControllerType?>("pinnedMediaSource", default: nil)
     static let spotifySPDCCookie = Key<String>("spotifySPDCCookie", default: "")
     static let spotifyAuthAccessToken = Key<String>("spotifyAuthAccessToken", default: "")
     static let spotifyAuthAccessTokenExpiration = Key<Double>("spotifyAuthAccessTokenExpiration", default: 0)

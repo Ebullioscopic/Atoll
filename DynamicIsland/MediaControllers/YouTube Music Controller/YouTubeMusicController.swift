@@ -22,6 +22,7 @@
 
 import Foundation
 import Combine
+import os
 import SwiftUI
 
 final class YouTubeMusicController: MediaControllerProtocol {
@@ -39,6 +40,13 @@ final class YouTubeMusicController: MediaControllerProtocol {
     var isWorking: Bool {
         isActive() && (updateTimer != nil || webSocketClient != nil)
     }
+
+    /// Running is not enough: with the API Server plugin off, or still
+    /// starting, every command fails. This is whether the last exchange with
+    /// the server worked.
+    var isReadyForCommands: Bool {
+        isActive() && apiReachable.withLock { $0 }
+    }
     
     // MARK: - Private Properties
     private let configuration: YouTubeMusicConfiguration
@@ -53,6 +61,13 @@ final class YouTubeMusicController: MediaControllerProtocol {
     private var updateTimer: Timer?
     private var appStateObserver: Task<Void, Never>?
     private var reconnectDelay: TimeInterval = 1.0
+    /// Written from whichever task last heard from the server, read inside
+    /// the media key tap.
+    private let apiReachable = OSAllocatedUnfairLock(initialState: false)
+
+    private func noteServerResponse(_ reachable: Bool) {
+        apiReachable.withLock { $0 = reachable }
+    }
     
     // MARK: - Initialization
     init(configuration: YouTubeMusicConfiguration = .default) {
@@ -124,10 +139,13 @@ final class YouTubeMusicController: MediaControllerProtocol {
         do {
             let token = try await authManager.authenticate()
             let response = try await httpClient.getPlaybackInfo(token: token)
+            noteServerResponse(true)
             await updatePlaybackState(with: response)
         } catch YouTubeMusicError.authenticationRequired {
+            noteServerResponse(false)
             await authManager.invalidateToken()
         } catch {
+            noteServerResponse(false)
             print("[YouTubeMusicController] Failed to update playback info: \(error)")
         }
     }
@@ -173,6 +191,8 @@ final class YouTubeMusicController: MediaControllerProtocol {
               app.bundleIdentifier == configuration.bundleIdentifier else {
             return
         }
+        // A relaunch has to prove the server is up again.
+        noteServerResponse(false)
         
         Task { @MainActor in
             stopPeriodicUpdates()
@@ -198,6 +218,7 @@ final class YouTubeMusicController: MediaControllerProtocol {
             await startPeriodicUpdates()
             await updatePlaybackInfo()
         } catch {
+            noteServerResponse(false)
             print("[YouTubeMusicController] Failed to initialize: \(error)")
             await scheduleReconnect()
         }
@@ -235,6 +256,7 @@ final class YouTubeMusicController: MediaControllerProtocol {
     }
     
     private func handleWebSocketMessage(_ data: Data) async {
+        noteServerResponse(true)
         guard let message = WebSocketMessage(from: data) else {
             if let response = try? JSONDecoder().decode(PlaybackResponse.self, from: data) {
                 await updatePlaybackState(with: response)
@@ -313,6 +335,8 @@ final class YouTubeMusicController: MediaControllerProtocol {
     private func handleWebSocketDisconnect(closeCode: URLSessionWebSocketTask.CloseCode?, closeReason: Data?) async {
         // Check if this was an auth failure (close code 1008)
         let wasAuthFailure = closeCode?.rawValue == 1008
+        // Not ready again until a poll or the reconnect gets through.
+        noteServerResponse(false)
         
         webSocketClient = nil
         await startPeriodicUpdates() // Fallback to polling
@@ -377,6 +401,7 @@ final class YouTubeMusicController: MediaControllerProtocol {
                 body: body,
                 token: token
             )
+            noteServerResponse(true)
             // Lightweight endpoint-specific parsing
             if endpoint == "/shuffle" {
                 var shuffleState: Bool? = nil
@@ -418,8 +443,10 @@ final class YouTubeMusicController: MediaControllerProtocol {
                 await updatePlaybackInfo()
             }
         } catch YouTubeMusicError.authenticationRequired {
+            noteServerResponse(false)
             await authManager.invalidateToken()
         } catch {
+            noteServerResponse(false)
             print("[YouTubeMusicController] Command failed: \(error)")
         }
     }

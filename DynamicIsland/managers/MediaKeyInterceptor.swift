@@ -37,6 +37,14 @@ private let NX_KEYTYPE_MUTE: Int32 = 7
 // remappers such as Karabiner-Elements send these for "illumination up/down".
 private let NX_KEYTYPE_ILLUMINATION_UP: Int32 = 21
 private let NX_KEYTYPE_ILLUMINATION_DOWN: Int32 = 22
+private let NX_KEYTYPE_PLAY: Int32 = 16
+private let NX_KEYTYPE_NEXT: Int32 = 17
+private let NX_KEYTYPE_PREVIOUS: Int32 = 18
+// What Apple keyboards actually send from F9 and F7: a tap is next or
+// previous track, holding the key scans. NEXT and PREVIOUS come from
+// third-party keyboards.
+private let NX_KEYTYPE_FAST: Int32 = 19
+private let NX_KEYTYPE_REWIND: Int32 = 20
 
 extension Notification.Name {
     /// Posted when the media key tap comes up or goes away, so settings can
@@ -99,6 +107,75 @@ enum MediaKeyTapRetryPolicy {
     }
 }
 
+/// A playback key from the keyboard's media row.
+enum MediaKeyPlaybackCommand: Equatable {
+    case playPause
+    case nextTrack
+    case previousTrack
+}
+
+/// Decides what happens to each playback key while an app is pinned.
+///
+/// A key-up, and the repeats of a held key, follow their key-down: swallowed
+/// if it was, passed on if it was not. So macOS never sees half a press, even
+/// when the pin or the app's state changes while the key is down.
+struct PinnedPlaybackKeyRouter {
+    enum Decision: Equatable {
+        case passThrough
+        case swallow
+        case dispatch(MediaKeyPlaybackCommand)
+    }
+
+    /// Keys whose key-down was swallowed and whose key-up has not arrived.
+    private(set) var swallowedKeys: Set<Int32> = []
+
+    static func command(forKeyCode keyCode: Int32) -> MediaKeyPlaybackCommand? {
+        switch keyCode {
+        case NX_KEYTYPE_PLAY: return .playPause
+        case NX_KEYTYPE_NEXT, NX_KEYTYPE_FAST: return .nextTrack
+        case NX_KEYTYPE_PREVIOUS, NX_KEYTYPE_REWIND: return .previousTrack
+        default: return nil
+        }
+    }
+
+    /// - Parameter targetAcceptsKeys: asked only for a fresh key-down, and
+    ///   only while something is pinned.
+    mutating func route(
+        keyCode: Int32,
+        isKeyDown: Bool,
+        isRepeat: Bool,
+        isPinned: Bool,
+        targetAcceptsKeys: () -> Bool
+    ) -> Decision {
+        guard let command = Self.command(forKeyCode: keyCode) else { return .passThrough }
+
+        guard isKeyDown else {
+            return swallowedKeys.remove(keyCode) != nil ? .swallow : .passThrough
+        }
+        // Holding the key: the press already went where it was going. Scanning
+        // through the track is not supported while pinned.
+        if isRepeat {
+            return swallowedKeys.contains(keyCode) ? .swallow : .passThrough
+        }
+        guard isPinned, targetAcceptsKeys() else {
+            swallowedKeys.remove(keyCode)
+            return .passThrough
+        }
+        swallowedKeys.insert(keyCode)
+        return .dispatch(command)
+    }
+}
+
+/// Takes the playback keys while an app is pinned.
+protocol MediaKeyPlaybackHandler: AnyObject {
+    /// Whether the pinned app can take a command right now. Asked inside the
+    /// event tap callback, on the main thread, so it must only read state
+    /// already at hand -- no IPC, no network, no AppleScript.
+    var acceptsPlaybackKeys: Bool { get }
+    /// Called on the main thread, after the tap callback has returned.
+    func handlePlaybackKey(_ command: MediaKeyPlaybackCommand)
+}
+
 protocol MediaKeyInterceptorDelegate: AnyObject {
     func mediaKeyInterceptor(
         _ interceptor: MediaKeyInterceptor,
@@ -127,11 +204,34 @@ final class MediaKeyInterceptor {
     static let shared = MediaKeyInterceptor()
 
     weak var delegate: MediaKeyInterceptorDelegate?
+    /// The HUDs' keys: volume, brightness, keyboard backlight. Owned by
+    /// `SystemChangesObserver`, between `start()` and `stop()`.
     var configuration: MediaKeyConfiguration = .disabled {
         didSet {
             updateTapState()
         }
     }
+
+    /// Who gets play/pause, next and previous. Set only while an app is
+    /// pinned; nil leaves those keys to macOS, untouched.
+    ///
+    /// Independent of the HUDs: a pin keeps the tap alive with every HUD off,
+    /// and `stop()` from the HUD side does not take the pin's keys with it.
+    weak var playbackHandler: MediaKeyPlaybackHandler? {
+        didSet {
+            guard playbackHandler !== oldValue else { return }
+            if playbackHandler != nil {
+                ensureTap()
+            } else {
+                // The router keeps any key still down, so its key-up is
+                // swallowed like its key-down while the tap stays up.
+                releaseTapIfUnused()
+            }
+        }
+    }
+    private var playbackRouter = PinnedPlaybackKeyRouter()
+    /// Between `start()` and `stop()`: the HUDs want the tap.
+    private var hudWantsTap = false
 
     /// False while the event tap could not be created — almost always because
     /// Accessibility has not been granted yet. The media keys then reach macOS
@@ -159,10 +259,16 @@ final class MediaKeyInterceptor {
     private let systemDefinedEventType = CGEventType(rawValue: NX_SYSDEFINED_EVENT_TYPE)
     private let eventTapLocations: [CGEventTapLocation] = [.cghidEventTap, .cgSessionEventTap]
 
-    private var shouldEnableTap: Bool {
+    /// Whether any HUD key is taken, and so whether the native OSD has to be
+    /// kept suppressed. A pin alone never touches the OSD.
+    private var interceptsHUDKeys: Bool {
         configuration.interceptVolume
             || configuration.interceptBrightness
             || configuration.interceptCommandModifiedBrightness
+    }
+
+    private var shouldEnableTap: Bool {
+        interceptsHUDKeys || playbackHandler != nil
     }
 
     private init() {}
@@ -176,6 +282,12 @@ final class MediaKeyInterceptor {
     /// restarts the observer and so retries the tap by accident (#601).
     @discardableResult
     func start() -> Bool {
+        hudWantsTap = true
+        return ensureTap()
+    }
+
+    @discardableResult
+    private func ensureTap() -> Bool {
         guard eventTap == nil else {
             updateTapState()
             return true
@@ -301,7 +413,9 @@ final class MediaKeyInterceptor {
         updateTapState()
         // This tap missed every key until now, and the native HUD has been
         // drawing in its place — take the HUD back immediately.
-        SystemOSDManager.suppressNativeOSDNow()
+        if interceptsHUDKeys {
+            SystemOSDManager.suppressNativeOSDNow()
+        }
     }
 
     private func cancelTapRetry() {
@@ -311,7 +425,23 @@ final class MediaKeyInterceptor {
         retryAttempts = 0
     }
 
+    /// The HUDs are done with the tap. Their keys go back to macOS; a pin, if
+    /// there is one, keeps the tap for its own keys.
     func stop() {
+        hudWantsTap = false
+        configuration = .disabled
+        releaseTapIfUnused()
+    }
+
+    private func releaseTapIfUnused() {
+        guard !hudWantsTap, playbackHandler == nil else {
+            updateTapState()
+            return
+        }
+        tearDownTap()
+    }
+
+    private func tearDownTap() {
         cancelTapRetry()
         isInterceptionAvailable = false
         if let tap = eventTap {
@@ -324,6 +454,7 @@ final class MediaKeyInterceptor {
         eventTap = nil
         runLoopSource = nil
         isTapEnabled = false
+        playbackRouter = PinnedPlaybackKeyRouter()
     }
 
     private func updateTapState() {
@@ -340,7 +471,9 @@ final class MediaKeyInterceptor {
             if shouldEnableTap, let eventTap {
                 CGEvent.tapEnable(tap: eventTap, enable: true)
                 isTapEnabled = true
-                SystemOSDManager.suppressNativeOSDNow()
+                if interceptsHUDKeys {
+                    SystemOSDManager.suppressNativeOSDNow()
+                }
                 NSLog(
                     "Media key event tap was disabled by %@; re-enabled",
                     type == .tapDisabledByTimeout ? "timeout" : "user input"
@@ -363,6 +496,10 @@ final class MediaKeyInterceptor {
         let isRepeat = (keyFlags & 0x0001) == 1
         let step = step(for: nsEvent)
         let modifiers = nsEvent.modifierFlags
+
+        if PinnedPlaybackKeyRouter.command(forKeyCode: Int32(keyCode)) != nil {
+            return routePlaybackKey(Int32(keyCode), isKeyDown: keyState, isRepeat: isRepeat, cgEvent: cgEvent)
+        }
 
         guard keyState else {
             // Swallow key-up events only when intercepting, otherwise let them pass through
@@ -403,6 +540,34 @@ final class MediaKeyInterceptor {
             return nil
         default:
             return Unmanaged.passUnretained(cgEvent)
+        }
+    }
+
+    private func routePlaybackKey(
+        _ keyCode: Int32,
+        isKeyDown: Bool,
+        isRepeat: Bool,
+        cgEvent: CGEvent
+    ) -> Unmanaged<CGEvent>? {
+        let handler = playbackHandler
+        let decision = playbackRouter.route(
+            keyCode: keyCode,
+            isKeyDown: isKeyDown,
+            isRepeat: isRepeat,
+            isPinned: handler != nil,
+            targetAcceptsKeys: { handler?.acceptsPlaybackKeys ?? false }
+        )
+        switch decision {
+        case .passThrough:
+            return Unmanaged.passUnretained(cgEvent)
+        case .swallow:
+            return nil
+        case .dispatch(let command):
+            // The command itself is AppleScript or HTTP: never in the callback.
+            DispatchQueue.main.async { [weak handler] in
+                handler?.handlePlaybackKey(command)
+            }
+            return nil
         }
     }
 

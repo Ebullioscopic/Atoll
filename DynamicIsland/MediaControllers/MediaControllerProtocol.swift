@@ -38,6 +38,12 @@ protocol MediaControllerProtocol: ObservableObject {
     func isActive() -> Bool
     func updatePlaybackInfo() async
 
+    /// Whether a command sent now would reach the app. A pin uses it to
+    /// decide, inside the media key tap, whether to take a key or leave it to
+    /// macOS -- so it must answer from state already at hand, never by asking
+    /// the app.
+    var isReadyForCommands: Bool { get }
+
     // MARK: - Favouriting
 
     /// Whether favouriting applies to this source at all.
@@ -71,6 +77,10 @@ protocol MediaControllerProtocol: ObservableObject {
 }
 
 extension MediaControllerProtocol {
+    /// The app is running. Right for AppleScript sources, which reach any
+    /// running app.
+    var isReadyForCommands: Bool { isActive() }
+
     @MainActor var canEverFavorite: Bool { false }
     @MainActor var supportsFavoriting: Bool { false }
 

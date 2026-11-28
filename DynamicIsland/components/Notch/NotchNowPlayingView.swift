@@ -35,7 +35,7 @@ struct NotchNowPlayingView: View {
     var body: some View {
         Group {
             if !coordinator.firstLaunch {
-                MusicPlayerView(albumArtNamespace: albumArtNamespace)
+                MusicPlayerView(albumArtNamespace: albumArtNamespace, showsPinChip: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.trailing, enablePerAppVolume ? mixerReservedWidth : 0)
                     // An overlay, so the column takes the player's height and
