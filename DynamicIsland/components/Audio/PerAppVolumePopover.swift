@@ -23,8 +23,21 @@ import SwiftUI
 /// Per-app volume sliders for whatever is currently making noise.
 struct PerAppVolumePopover: View {
     @ObservedObject private var manager = PerAppVolumeManager.shared
+    @Default(.perAppVolumeHiddenApps) private var hiddenApps
+    /// Same rule as the Now Playing column: a row keeps its slot while the
+    /// popover is open.
+    @State private var rowOrder: [String] = []
+
+    private var rows: [AudioApp] {
+        PerAppVolumeManager.stablyOrdered(
+            manager.apps.filter { !hiddenApps.contains($0.bundleIdentifier) },
+            following: rowOrder
+        )
+    }
 
     var body: some View {
+        let rows = rows
+
         VStack(alignment: .leading, spacing: 12) {
             header
 
@@ -35,7 +48,7 @@ struct PerAppVolumePopover: View {
                 permissionCallout
             }
 
-            if manager.apps.isEmpty {
+            if rows.isEmpty {
                 Text("No apps are playing audio.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -44,7 +57,7 @@ struct PerAppVolumePopover: View {
             } else {
                 ScrollView {
                     VStack(spacing: 10) {
-                        ForEach(manager.apps) { app in
+                        ForEach(rows) { app in
                             AppVolumeRow(app: app)
                         }
                     }
@@ -63,6 +76,10 @@ struct PerAppVolumePopover: View {
         }
         .onDisappear {
             manager.stopTracking()
+            rowOrder = []
+        }
+        .onChange(of: rows.map(\.id), initial: true) { _, identifiers in
+            rowOrder = PerAppVolumeManager.mergedOrder(rowOrder, appending: identifiers)
         }
     }
 
@@ -196,6 +213,14 @@ struct AppVolumeRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isMuted ? "Unmute \(app.name)" : "Mute \(app.name)")
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            // The level stays as it is; Settings lists hidden apps to bring
+            // them back.
+            Button("Hide from Mixer") {
+                manager.hide(app.bundleIdentifier)
+            }
         }
         .onAppear {
             // Seeded here rather than in the initialiser: the row is rebuilt

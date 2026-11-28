@@ -51,6 +51,8 @@ enum SettingsPorter {
         "calendarSelectionState", "selectedCameraID", "localSendSelectedDeviceID",
         "extensionAuthorizationEntries", "extensionRateLimitRecords",
         "appleNotesLastSyncDate", "newAPIAccounts", "firstLaunch", "LastVersionRun", "releaseName",
+        // Live per-app volume taps of the running instance, read by other processes.
+        "perAppVolumeActiveTaps", "perAppVolumeActiveTapsOwnerPID",
     ]
 
     /// System/framework state (window frames, panels, Sparkle), migration flags and caches.

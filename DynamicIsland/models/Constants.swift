@@ -1465,6 +1465,8 @@ extension Defaults.Keys {
     static let showPerAppVolumeIcon = Key<Bool>("showPerAppVolumeIcon", default: true)
     static let perAppVolumeLevels = Key<[String: Double]>("perAppVolumeLevels", default: [:])
     static let perAppVolumeMuted = Key<Set<String>>("perAppVolumeMuted", default: [])
+    /// Bundle ids left out of the mixer lists. Their levels still apply.
+    static let perAppVolumeHiddenApps = Key<Set<String>>("perAppVolumeHiddenApps", default: [])
     // MARK: Caffeinate Feature
     static let enableCaffeinate = Key<Bool>("enableCaffeinate", default: true)
     static let showCaffeinateIcon = Key<Bool>("showCaffeinateIcon", default: true)

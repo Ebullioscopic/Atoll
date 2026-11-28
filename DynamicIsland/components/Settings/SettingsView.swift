@@ -288,6 +288,7 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .battery, title: "Full charge threshold", keywords: ["battery", "threshold", "full"], highlightID: SettingsTab.battery.highlightID(for: "Full charge threshold")),
         SettingsSearchEntry(tab: .devices, title: "Enable per-app volume", keywords: ["per app volume", "app volume", "mixer", "audio", "mute app", "now playing"], highlightID: SettingsTab.devices.highlightID(for: "Enable per-app volume")),
         SettingsSearchEntry(tab: .devices, title: "Reset all app volumes", keywords: ["per app volume", "reset", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Reset all app volumes")),
+        SettingsSearchEntry(tab: .devices, title: "Hidden from the mixer", keywords: ["per app volume", "hide", "show", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Hidden from the mixer")),
 
         // HUDs
         SettingsSearchEntry(tab: .devices, title: "Show Bluetooth device connections", keywords: ["bluetooth", "hud"], highlightID: SettingsTab.devices.highlightID(for: "Show Bluetooth device connections")),
@@ -3010,6 +3011,83 @@ private struct HUDSelectionCard<Preview: View>: View {
     }
 }
 
+/// Apps hidden from the mixer with "Hide from Mixer", each with a way back.
+/// A hidden app keeps its level, so one that is still turned down or muted
+/// says so -- otherwise it would be quieter with nothing on screen to explain
+/// why.
+private struct PerAppVolumeHiddenAppsList: View {
+    @Default(.perAppVolumeHiddenApps) private var hiddenApps
+    @Default(.perAppVolumeLevels) private var levels
+    @Default(.perAppVolumeMuted) private var mutedApps
+
+    var body: some View {
+        if !hiddenApps.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Hidden from the mixer")
+                    .font(.system(size: 13, weight: .semibold))
+                ForEach(sortedHidden, id: \.identifier) { entry in
+                    row(entry.identifier, name: entry.name)
+                }
+            }
+        }
+    }
+
+    private var sortedHidden: [(identifier: String, name: String)] {
+        hiddenApps
+            .map { ($0, Self.displayName(for: $0)) }
+            .sorted { $0.1.localizedCaseInsensitiveCompare($1.1) == .orderedAscending }
+    }
+
+    private func row(_ identifier: String, name: String) -> some View {
+        HStack(spacing: 8) {
+            Group {
+                if let image = AppIconAsNSImage(for: identifier) {
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                } else {
+                    Image(systemName: "app.dashed").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 18, height: 18)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                if let note = adjustmentNote(for: identifier) {
+                    Label(note, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            Spacer()
+            Button("Show") {
+                PerAppVolumeManager.shared.unhide(identifier)
+            }
+        }
+    }
+
+    private func adjustmentNote(for identifier: String) -> String? {
+        if mutedApps.contains(identifier) {
+            return "Muted, and still applied while hidden"
+        }
+        let volume = levels[identifier] ?? 1.0
+        guard PerAppVolumeManager.needsTap(volume: volume, isMuted: false) else { return nil }
+        return "At \(PerAppVolumeManager.percentLabel(volume)), and still applied while hidden"
+    }
+
+    private static func displayName(for identifier: String) -> String {
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: identifier).first,
+           let name = running.localizedName {
+            return name
+        }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
+            let bundle = Bundle(url: url)
+            let name = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+                ?? bundle?.object(forInfoDictionaryKey: "CFBundleName") as? String
+            return name ?? url.deletingPathExtension().lastPathComponent
+        }
+        return PerAppVolumeManager.fallbackName(for: identifier)
+    }
+}
+
 private struct DevicesSettingsView: View {
     @Default(.progressBarStyle) var progressBarStyle
     @Default(.useBluetoothHUD3DIcon) private var useBluetoothHUD3DIcon
@@ -3036,10 +3114,13 @@ private struct DevicesSettingsView: View {
                 }
                 .disabled(!enablePerAppVolume)
                 .settingsHighlight(id: highlightID("Reset all app volumes"))
+
+                PerAppVolumeHiddenAppsList()
+                    .settingsHighlight(id: highlightID("Hidden from the mixer"))
             } header: {
                 Text("App Volume")
             } footer: {
-                Text("Gives each app its own volume and mute, independent of the system volume. The mixer sits beside the player on the Now Playing tab, listing the apps playing now and any app you have turned down or muted; in minimalistic mode, or with the media controls off, it opens from a button in the notch header. macOS will ask for audio recording permission the first time an app's level is changed: routing an app's audio through Atoll is the only way it can be adjusted, and nothing is ever recorded or written to disk. Apps left at 100% and unmuted keep their normal, untouched path to the speakers.")
+                Text("Gives each app its own volume and mute, independent of the system volume. The mixer sits beside the player on the Now Playing tab, listing the apps playing now and any app you have turned down or muted; in minimalistic mode, or with the media controls off, it opens from a button in the notch header. macOS will ask for audio recording permission the first time an app's level is changed: routing an app's audio through Atoll is the only way it can be adjusted, and nothing is ever recorded or written to disk. Apps left at 100% and unmuted keep their normal, untouched path to the speakers. Right-click an app in the mixer to hide it; a hidden app keeps its level.")
             }
 
             Section {

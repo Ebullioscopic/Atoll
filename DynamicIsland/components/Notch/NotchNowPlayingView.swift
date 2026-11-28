@@ -87,10 +87,15 @@ private struct NowPlayingMixerColumn: View {
     // manager keeps both in Defaults and publishes nothing for them.
     @Default(.perAppVolumeLevels) private var levels
     @Default(.perAppVolumeMuted) private var mutedApps
+    @Default(.perAppVolumeHiddenApps) private var hiddenApps
 
     /// Apps already on screen, kept until the column closes. See
-    /// ``PerAppVolumeManager/mixerApps(_:adjusted:keeping:)``.
+    /// ``PerAppVolumeManager/mixerApps(_:adjusted:hidden:keeping:)``.
     @State private var shownIdentifiers: Set<String> = []
+    /// The order rows first appeared in, held until the column closes so a
+    /// row never moves while it is on screen. See
+    /// ``PerAppVolumeManager/stablyOrdered(_:following:)``.
+    @State private var rowOrder: [String] = []
     /// Guards the reference count against an unpaired appear or disappear.
     @State private var isTracking = false
 
@@ -101,7 +106,7 @@ private struct NowPlayingMixerColumn: View {
     @State private var isSuppressing = false
 
     private var rows: [AudioApp] {
-        PerAppVolumeManager.mixerApps(
+        let listed = PerAppVolumeManager.mixerApps(
             manager.apps,
             adjusted: { identifier in
                 PerAppVolumeManager.needsTap(
@@ -109,8 +114,10 @@ private struct NowPlayingMixerColumn: View {
                     isMuted: mutedApps.contains(identifier)
                 )
             },
+            hidden: hiddenApps,
             keeping: shownIdentifiers
         )
+        return PerAppVolumeManager.stablyOrdered(listed, following: rowOrder)
     }
 
     var body: some View {
@@ -133,6 +140,7 @@ private struct NowPlayingMixerColumn: View {
         .onDisappear(perform: stopTracking)
         .onChange(of: rows.map(\.id), initial: true) { _, identifiers in
             shownIdentifiers.formUnion(identifiers)
+            rowOrder = PerAppVolumeManager.mergedOrder(rowOrder, appending: identifiers)
         }
     }
 
@@ -195,6 +203,9 @@ private struct NowPlayingMixerColumn: View {
         guard isTracking else { return }
         isTracking = false
         manager.stopTracking()
+        // Reopening starts from the manager's ranking again.
+        shownIdentifiers = []
+        rowOrder = []
         isHovering = false
         updateSuppression()
     }

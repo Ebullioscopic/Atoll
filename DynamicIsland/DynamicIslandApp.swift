@@ -314,6 +314,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Stop AudioTap capture
         AudioTap.shared.stopCapture()
 
+        // Drop the per-app volume taps and clear the pids published for them.
+        PerAppVolumeManager.shared.prepareForTermination()
+
         // Restore Lunar's native OSD if integration was active
         LunarManager.shared.appWillTerminate()
 
@@ -761,6 +764,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         extensionXPCServiceHost.start()
         extensionRPCServer.start()
         MediaAutoPauseManager.shared.start()
+        // Apply stored per-app levels from launch, not from the first time the
+        // mixer opens.
+        PerAppVolumeManager.shared.start()
         
         // Migrate legacy progress bar settings
         Defaults.Keys.migrateProgressBarStyle()

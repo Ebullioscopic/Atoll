@@ -37,6 +37,16 @@ final class AppVolumeTap {
     let bundleIdentifier: String
     let processObjectIDs: [AudioObjectID]
     let outputDeviceUID: String
+    /// The Unix pids behind `processObjectIDs`, looked up once at creation:
+    /// a tap is rebuilt whenever its process set changes, so these never go
+    /// stale while the tap is alive.
+    let processIDs: [pid_t]
+
+    /// Called on the main queue when the tap starts rendering late (its
+    /// aggregate came alive after `activate()`) or stops for good because that
+    /// late start failed -- the two changes the owner cannot see from the
+    /// return of `activate()`.
+    var onStateChange: (() -> Void)?
 
     /// Linear gain, 0...1. Read on the realtime thread, written from the main
     /// thread; a 32-bit aligned store cannot tear on arm64, so the realtime
@@ -53,7 +63,7 @@ final class AppVolumeTap {
     private var tapID: AudioObjectID = kAudioObjectUnknown
     private var aggregateDeviceID: AudioObjectID = kAudioObjectUnknown
     private var ioProcID: AudioDeviceIOProcID?
-    private var isInvalidated = false
+    private(set) var isInvalidated = false
     private var isRunning = false
     private var aliveListener: AudioObjectPropertyListenerBlock?
 
@@ -61,6 +71,7 @@ final class AppVolumeTap {
         self.bundleIdentifier = bundleIdentifier
         self.processObjectIDs = processObjectIDs
         self.outputDeviceUID = outputDeviceUID
+        self.processIDs = processObjectIDs.compactMap(AudioProcessQuery.pid(for:))
 
         let description = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
         description.uuid = UUID()
@@ -134,6 +145,12 @@ final class AppVolumeTap {
         }
     }
 
+    /// Whether the IOProc is running, which is when `mutedWhenTapped` actually
+    /// silences the app at source and the app is heard only through this tap.
+    var isRendering: Bool {
+        isRunning && !isInvalidated
+    }
+
     private func start(_ ioProcID: AudioDeviceIOProcID) throws {
         let status = AudioDeviceStart(aggregateDeviceID, ioProcID)
         guard status == noErr else {
@@ -175,6 +192,7 @@ final class AppVolumeTap {
                 os_log(.error, log: volumeTapLog, "Could not start %{public}@ once alive: %{public}@",
                        self.bundleIdentifier, String(describing: error))
             }
+            self.onStateChange?()
         }
         let status = AudioObjectAddPropertyListenerBlock(aggregateDeviceID, &address, DispatchQueue.main, listener)
         guard status == noErr else {

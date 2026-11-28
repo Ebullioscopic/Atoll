@@ -65,11 +65,19 @@ final class PerAppVolumeManager: ObservableObject {
     private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
     private var pollTimer: Timer?
     private var pollInterval: TimeInterval?
+    /// Views showing a live app list (the mixer column, the popover).
     private var trackers = 0
-    private var featureCancellable: AnyCancellable?
+    /// Set while some app is adjusted, so its level applies from launch and
+    /// the moment the app starts -- not only once a mixer has been opened.
+    private var keepsAdjustedAppsApplied = false
+    private var cancellables: Set<AnyCancellable> = []
+    private var activeTapsPublisher = PerAppVolumeActiveTapsPublisher(
+        defaults: .standard,
+        ownerPID: Int(ProcessInfo.processInfo.processIdentifier)
+    )
 
     private init() {
-        featureCancellable = Defaults.publisher(.enablePerAppVolume, options: [])
+        Defaults.publisher(.enablePerAppVolume, options: [])
             .sink { [weak self] change in
                 Task { @MainActor in
                     guard let self else { return }
@@ -80,8 +88,41 @@ final class PerAppVolumeManager: ObservableObject {
                         // keep apps muted with no UI left to unmute them.
                         self.tearDownAllTaps()
                     }
+                    self.updateAdjustedAppTracking()
                 }
             }
+            .store(in: &cancellables)
+
+        // Levels and mutes change from the rows, Reset All and Settings alike;
+        // whichever wrote them, the first adjustment starts tracking and the
+        // last one cleared stops it.
+        Defaults.publisher(.perAppVolumeLevels, options: [])
+            .sink { [weak self] _ in Task { @MainActor in self?.updateAdjustedAppTracking() } }
+            .store(in: &cancellables)
+        Defaults.publisher(.perAppVolumeMuted, options: [])
+            .sink { [weak self] _ in Task { @MainActor in self?.updateAdjustedAppTracking() } }
+            .store(in: &cancellables)
+    }
+
+    // MARK: - App lifecycle
+
+    /// Called once at launch: clears whatever an earlier run published (it may
+    /// have crashed with taps up) and re-applies stored levels straight away.
+    func start() {
+        publishActiveTaps()
+        updateAdjustedAppTracking()
+    }
+
+    /// Called from `applicationWillTerminate`. The taps die with the process
+    /// anyway; dropping them here is what lets the published set say so
+    /// before anything reads it.
+    func prepareForTermination() {
+        // A relaunch opens the new instance before this one quits; once it
+        // has taken the keys over, clearing them here would erase its taps.
+        activeTapsPublisher.isTerminating = true
+        tearDownAllTaps()
+        publishActiveTaps()
+        activeTapsPublisher.defaults.synchronize()
     }
 
     // MARK: - Stored levels
@@ -147,6 +188,22 @@ final class PerAppVolumeManager: ObservableObject {
         Self.needsTap(volume: volume(for: bundleIdentifier), isMuted: isMuted(for: bundleIdentifier))
     }
 
+    // MARK: - Hidden apps
+
+    func isHidden(_ bundleIdentifier: String) -> Bool {
+        Defaults[.perAppVolumeHiddenApps].contains(bundleIdentifier)
+    }
+
+    /// Takes an app out of the mixer lists. Its level is left exactly as it
+    /// is, tap included: hiding is about the list, not the audio.
+    func hide(_ bundleIdentifier: String) {
+        Defaults[.perAppVolumeHiddenApps].insert(bundleIdentifier)
+    }
+
+    func unhide(_ bundleIdentifier: String) {
+        Defaults[.perAppVolumeHiddenApps].remove(bundleIdentifier)
+    }
+
     // MARK: - Tracking lifecycle
 
     /// Reference counted so several views can ask for a live app list without
@@ -165,7 +222,11 @@ final class PerAppVolumeManager: ObservableObject {
         trackers = max(0, trackers - 1)
         guard trackers == 0 else { return }
 
-        removeListeners()
+        // An adjusted app still needs to hear about processes coming and
+        // going, so the listeners stay for it.
+        if !keepsAdjustedAppsApplied {
+            removeListeners()
+        }
         // Taps outlive tracking on purpose: a level the user set should keep
         // applying after the popover closes. Reconciliation therefore has to
         // outlive it too. A tap is bound to the process object IDs it was
@@ -176,12 +237,43 @@ final class PerAppVolumeManager: ObservableObject {
         rescheduleReconciliation()
     }
 
+    /// Follows the audio apps on its own while any app is adjusted, so a
+    /// lowered or muted app is tapped from launch and as soon as it starts,
+    /// with no mixer open. Kept apart from `trackers`, which counts views: it
+    /// needs the process-list listener, not the visible list's polling rate.
+    /// With nothing adjusted, nothing runs.
+    private func updateAdjustedAppTracking() {
+        let shouldTrack = Self.shouldKeepAdjustedAppsApplied(
+            isEnabled: Defaults[.enablePerAppVolume],
+            levels: Defaults[.perAppVolumeLevels],
+            muted: Defaults[.perAppVolumeMuted]
+        )
+        guard shouldTrack != keepsAdjustedAppsApplied else { return }
+        keepsAdjustedAppsApplied = shouldTrack
+
+        if shouldTrack {
+            installListeners()
+            refreshApps()
+        } else if trackers == 0 {
+            removeListeners()
+        }
+        rescheduleReconciliation()
+    }
+
     /// Runs the refresh timer at the cadence the current situation needs, and
     /// not at all when nothing is watching and no tap is attached.
     private func rescheduleReconciliation() {
-        // A visible list should feel live; keeping existing taps bound to
-        // their apps does not need anything like that rate.
-        let interval: TimeInterval? = trackers > 0 ? 1.5 : (taps.isEmpty ? nil : 5)
+        // A visible list should feel live; keeping adjusted apps bound to
+        // their taps does not need anything like that rate -- the process-list
+        // listener catches an app starting, the timer is the safety net.
+        let interval: TimeInterval?
+        if trackers > 0 {
+            interval = 1.5
+        } else if keepsAdjustedAppsApplied || !taps.isEmpty {
+            interval = 5
+        } else {
+            interval = nil
+        }
         // Called from `syncTaps`, so on every refresh -- leave a timer that is
         // already running at the right rate alone rather than restarting it.
         guard interval != pollInterval else { return }
@@ -278,16 +370,19 @@ final class PerAppVolumeManager: ObservableObject {
 
         // Drop taps that are no longer wanted, whose app has gone away, or
         // whose process set or output device has changed underneath them.
+        // A tap whose late start failed has already torn itself down.
+        var dropped: [AppVolumeTap] = []
         for (identifier, tap) in taps {
             let stillWanted = hasAdjustment(for: identifier)
             let processObjects = processesByIdentifier[identifier]
             let unchanged = tap.processObjectIDs == processObjects && tap.outputDeviceUID == deviceUID
 
-            if !stillWanted || processObjects == nil || !unchanged {
-                tap.invalidate()
+            if !stillWanted || processObjects == nil || !unchanged || tap.isInvalidated {
                 taps.removeValue(forKey: identifier)
+                dropped.append(tap)
             }
         }
+        invalidateAfterUnpublishing(dropped)
 
         for app in apps {
             let identifier = app.bundleIdentifier
@@ -302,6 +397,9 @@ final class PerAppVolumeManager: ObservableObject {
                     outputDeviceUID: deviceUID
                 )
                 tap.gain = Self.effectiveGain(volume: volume(for: identifier), isMuted: isMuted(for: identifier))
+                tap.onStateChange = { [weak self] in
+                    MainActor.assumeIsolated { self?.publishActiveTaps() }
+                }
                 try tap.activate()
                 taps[identifier] = tap
                 isPermissionBlocked = false
@@ -318,13 +416,37 @@ final class PerAppVolumeManager: ObservableObject {
         // The set of taps just changed, and it is what decides whether
         // reconciliation still needs to run once nothing is watching.
         rescheduleReconciliation()
+        publishActiveTaps()
     }
 
     private func tearDownAllTaps() {
-        for tap in taps.values {
+        let dropped = Array(taps.values)
+        taps.removeAll()
+        invalidateAfterUnpublishing(dropped)
+    }
+
+    /// Withdraws the taps' pids from the published set first, then destroys
+    /// them. The other way round, a reader that excludes those pids would
+    /// leave the app unheard by it -- and at full level on the device -- for
+    /// as long as it takes to notice; this way the worst case is the app
+    /// sounding twice for an instant. Callers have already taken `dropped`
+    /// out of `taps`.
+    private func invalidateAfterUnpublishing(_ dropped: [AppVolumeTap]) {
+        guard !dropped.isEmpty else { return }
+        publishActiveTaps()
+        for tap in dropped {
             tap.invalidate()
         }
-        taps.removeAll()
+    }
+
+    /// Tells other processes which pids Atoll has silenced at source, so an
+    /// app-wide capture (an output attenuator, say) can leave them out instead
+    /// of playing them a second time at full level. On the main actor, never
+    /// the audio thread; the publisher writes only when the content changes.
+    private func publishActiveTaps() {
+        activeTapsPublisher.publish(Self.activeTapsPayload(
+            taps.mapValues { (isRendering: $0.isRendering, processIDs: $0.processIDs.map(Int.init)) }
+        ))
     }
 
     // MARK: - Listeners
@@ -438,6 +560,32 @@ final class PerAppVolumeManager: ObservableObject {
         return best ?? identifier
     }
 
+    /// Whether the manager should follow audio apps with no mixer open: the
+    /// feature is on and at least one stored level actually needs a tap.
+    nonisolated static func shouldKeepAdjustedAppsApplied(
+        isEnabled: Bool,
+        levels: [String: Double],
+        muted: Set<String>
+    ) -> Bool {
+        guard isEnabled else { return false }
+        if !muted.isEmpty { return true }
+        return levels.values.contains { needsTap(volume: $0, isMuted: false) }
+    }
+
+    /// What goes in `perAppVolumeActiveTaps`: for each app whose tap is
+    /// rendering -- the only state in which `mutedWhenTapped` has actually
+    /// silenced its processes -- the sorted pids inside that tap.
+    nonisolated static func activeTapsPayload(
+        _ taps: [String: (isRendering: Bool, processIDs: [Int])]
+    ) -> [String: [Int]] {
+        var payload: [String: [Int]] = [:]
+        for (identifier, tap) in taps where tap.isRendering {
+            let pids = Array(Set(tap.processIDs)).sorted()
+            if !pids.isEmpty { payload[identifier] = pids }
+        }
+        return payload
+    }
+
     /// Playing apps first, then apps the user has already adjusted, then the
     /// rest alphabetically -- so the row someone opened the popover to reach is
     /// at the top.
@@ -460,14 +608,50 @@ final class PerAppVolumeManager: ObservableObject {
     /// `keeping` holds apps the column is already showing. Without it, a
     /// silent app dragged back to 100% would vanish from under the pointer
     /// mid-drag; the column lets it go once it closes.
+    ///
+    /// Apps in `hidden` never show, whatever their state.
     nonisolated static func mixerApps(
         _ apps: [AudioApp],
         adjusted: (String) -> Bool,
+        hidden: Set<String> = [],
         keeping shown: Set<String> = []
     ) -> [AudioApp] {
         apps.filter { app in
-            app.isPlaying || adjusted(app.bundleIdentifier) || shown.contains(app.bundleIdentifier)
+            guard !hidden.contains(app.bundleIdentifier) else { return false }
+            return app.isPlaying || adjusted(app.bundleIdentifier) || shown.contains(app.bundleIdentifier)
         }
+    }
+
+    /// Puts rows in the order they first appeared while a list is open.
+    ///
+    /// `sorted(_:adjusted:)` ranks playing apps first, and "playing" flickers
+    /// with every pause between tracks -- re-sorting on each refresh made rows
+    /// jump about under the pointer. Rows already in `order` keep their slot;
+    /// newcomers follow in the order they arrive.
+    nonisolated static func stablyOrdered(_ apps: [AudioApp], following order: [String]) -> [AudioApp] {
+        let rank = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        return apps.enumerated()
+            .sorted { lhs, rhs in
+                switch (rank[lhs.element.bundleIdentifier], rank[rhs.element.bundleIdentifier]) {
+                case let (l?, r?): return l < r
+                case (.some, nil): return true
+                case (nil, .some): return false
+                case (nil, nil): return lhs.offset < rhs.offset
+                }
+            }
+            .map(\.element)
+    }
+
+    /// The order to remember after showing `identifiers`: everything seen so
+    /// far, in place, then anything new. Apps that drop out keep their slot,
+    /// so one that briefly loses its audio process comes back where it was.
+    nonisolated static func mergedOrder(_ order: [String], appending identifiers: [String]) -> [String] {
+        var seen = Set(order)
+        var merged = order
+        for identifier in identifiers where seen.insert(identifier).inserted {
+            merged.append(identifier)
+        }
+        return merged
     }
 
     /// Whether the mixer has the Now Playing tab to live in. Minimalistic mode
@@ -481,5 +665,46 @@ final class PerAppVolumeManager: ObservableObject {
     /// Last resort label for an app that is not in `runningApplications`.
     nonisolated static func fallbackName(for identifier: String) -> String {
         identifier.split(separator: ".").last.map(String.init) ?? identifier
+    }
+}
+
+/// Writes the active-tap contract read by other processes, only when its
+/// content changes.
+///
+/// Contract, in Atoll's own defaults domain (`com.Ebullioscopic.Atoll`):
+/// - `perAppVolumeActiveTaps`: canonical bundle id -> the pids, helpers
+///   included, that are inside a live, muting tap. Empty when there is none,
+///   including right after launch and at a normal quit.
+/// - `perAppVolumeActiveTapsOwnerPID`: the pid of the Atoll that wrote it, so
+///   a reader can discard what a crashed instance left behind.
+struct PerAppVolumeActiveTapsPublisher {
+    static let tapsKey = "perAppVolumeActiveTaps"
+    static let ownerPIDKey = "perAppVolumeActiveTapsOwnerPID"
+
+    let defaults: UserDefaults
+    let ownerPID: Int
+    /// Nil until the first write, so the first publish always lands -- that
+    /// is what clears a previous run's entries at launch.
+    private(set) var lastPublished: [String: [Int]]?
+    /// Set while quitting: from then on, write only if no other instance
+    /// has since claimed the keys.
+    var isTerminating = false
+
+    init(defaults: UserDefaults, ownerPID: Int) {
+        self.defaults = defaults
+        self.ownerPID = ownerPID
+    }
+
+    @discardableResult
+    mutating func publish(_ payload: [String: [Int]]) -> Bool {
+        guard payload != lastPublished else { return false }
+        if isTerminating,
+           let owner = defaults.object(forKey: Self.ownerPIDKey) as? Int, owner != ownerPID {
+            return false
+        }
+        defaults.set(payload, forKey: Self.tapsKey)
+        defaults.set(ownerPID, forKey: Self.ownerPIDKey)
+        lastPublished = payload
+        return true
     }
 }
