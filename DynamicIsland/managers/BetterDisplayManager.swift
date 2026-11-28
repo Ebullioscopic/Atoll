@@ -324,22 +324,24 @@ final class BetterDisplayManager: ObservableObject {
     private func dispatchVolumeHUD(value: CGFloat, isMuted: Bool, onScreen targetScreen: NSScreen? = nil) {
         if HUDSuppressionCoordinator.shared.shouldSuppressVolumeHUD { return }
 
-        // Past the suppression check a volume HUD may be shown, so a combined-brightness reply
-        // still in flight is now the older update.
-        combinedBrightnessQueryGeneration += 1
-
+        // Each branch that shows a volume HUD makes a combined-brightness reply still in flight
+        // the older update. A volume event that shows nothing leaves that reply alone.
         if Defaults[.enableCircularHUD] {
+            combinedBrightnessQueryGeneration += 1
             CircularHUDWindowManager.shared.show(type: .volume, value: value, onScreen: targetScreen)
             return
         }
         if Defaults[.enableVerticalHUD] {
+            combinedBrightnessQueryGeneration += 1
             VerticalHUDWindowManager.shared.show(type: .volume, value: value, icon: "", onScreen: targetScreen)
             return
         }
         if Defaults[.enableCustomOSD] && Defaults[.enableOSDVolume] {
+            combinedBrightnessQueryGeneration += 1
             CustomOSDWindowManager.shared.showVolume(value: value, onScreen: targetScreen)
         }
         if Defaults[.enableSystemHUD] && !Defaults[.enableCustomOSD] && !Defaults[.enableVerticalHUD] && !Defaults[.enableCircularHUD] {
+            combinedBrightnessQueryGeneration += 1
             coordinator?.toggleSneakPeek(
                 status: true,
                 type: .volume,
