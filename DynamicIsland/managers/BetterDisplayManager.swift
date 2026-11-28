@@ -93,7 +93,12 @@ final class BetterDisplayManager: ObservableObject {
     /// to the OSD payload's own `value / maxValue`. A reply normally arrives within a few milliseconds.
     private static let combinedBrightnessQueryTimeout: TimeInterval = 0.15
 
-    /// Counts combined-brightness OSD events, so that only the newest one's reply reaches the HUD.
+    /// Upper bound on a combined brightness reply, as a fraction of hardware maximum. Far above any
+    /// real boost, it only keeps a nonsensical reply from reaching the integer conversion in the HUD.
+    private static let maximumPlausibleCombinedBrightness: Double = 100
+
+    /// Bumped by every HUD dispatch and when listening stops, so that a combined-brightness reply
+    /// still in flight is dropped once something newer has been shown.
     private var combinedBrightnessQueryGeneration = 0
 
     // Notification names
@@ -207,6 +212,8 @@ final class BetterDisplayManager: ObservableObject {
             osdObserver = nil
             NSLog("⏹ BetterDisplay OSD listener stopped")
         }
+        // A query still in flight must not show a HUD once the integration is off.
+        combinedBrightnessQueryGeneration += 1
     }
 
     // MARK: - OSD Handling
@@ -273,6 +280,7 @@ final class BetterDisplayManager: ObservableObject {
             // for the level it is actually showing, and fall back to `value / maxValue` if it does
             // not answer. Other brightness targets keep the plain 0...1 normalization.
             guard osd.controlTarget == "combinedBrightness", let displayID = osd.displayID else {
+                combinedBrightnessQueryGeneration += 1
                 dispatchBrightnessHUD(value: normalizedValue, customSymbol: icon, onScreen: targetScreen)
                 return
             }
@@ -283,7 +291,10 @@ final class BetterDisplayManager: ObservableObject {
             combinedBrightnessQueryGeneration += 1
             let generation = combinedBrightnessQueryGeneration
             fetchCombinedBrightness(displayID: displayID) { [weak self] reported in
-                guard let self, generation == self.combinedBrightnessQueryGeneration else { return }
+                guard let self,
+                      generation == self.combinedBrightnessQueryGeneration,
+                      self.isBetterDisplayIntegrationEnabled, self.isRunning
+                else { return }
                 self.dispatchBrightnessHUD(
                     value: reported ?? normalizedValue,
                     customSymbol: icon,
@@ -297,12 +308,14 @@ final class BetterDisplayManager: ObservableObject {
                 return
             }
             let isMuted = osd.controlTarget == "mute" || osd.systemIconID == 4
+            combinedBrightnessQueryGeneration += 1
             dispatchVolumeHUD(value: normalizedValue, isMuted: isMuted, onScreen: targetScreen)
 
         case .other:
             // For unsupported control targets (contrast, gamma, temperature, etc.),
             // show a generic brightness-style HUD if the user has brightness HUD enabled
             let icon = isExternalDisplay ? "display" : osd.customSymbol
+            combinedBrightnessQueryGeneration += 1
             dispatchBrightnessHUD(value: normalizedValue, customSymbol: icon, onScreen: targetScreen)
         }
     }
@@ -373,7 +386,7 @@ final class BetterDisplayManager: ObservableObject {
             guard response?.result == true,
                   let payload = response?.payload,
                   let level = Double(payload.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  level.isFinite, level >= 0
+                  level.isFinite, level >= 0, level <= Self.maximumPlausibleCombinedBrightness
             else {
                 completion(nil)
                 return
@@ -510,6 +523,7 @@ final class BetterDisplayManager: ObservableObject {
                     DistributedNotificationCenter.default().removeObserver(obs)
                     state.observer = nil
                 }
+                state.timeoutItem = nil
                 Task { @MainActor in
                     completion(nil)
                 }
@@ -530,6 +544,7 @@ final class BetterDisplayManager: ObservableObject {
                 else { return }
 
                 state.timeoutItem?.cancel()
+                state.timeoutItem = nil
                 if let obs = state.observer {
                     DistributedNotificationCenter.default().removeObserver(obs)
                     state.observer = nil
