@@ -308,7 +308,6 @@ final class BetterDisplayManager: ObservableObject {
                 return
             }
             let isMuted = osd.controlTarget == "mute" || osd.systemIconID == 4
-            combinedBrightnessQueryGeneration += 1
             dispatchVolumeHUD(value: normalizedValue, isMuted: isMuted, onScreen: targetScreen)
 
         case .other:
@@ -324,6 +323,10 @@ final class BetterDisplayManager: ObservableObject {
 
     private func dispatchVolumeHUD(value: CGFloat, isMuted: Bool, onScreen targetScreen: NSScreen? = nil) {
         if HUDSuppressionCoordinator.shared.shouldSuppressVolumeHUD { return }
+
+        // Past the suppression check a volume HUD may be shown, so a combined-brightness reply
+        // still in flight is now the older update.
+        combinedBrightnessQueryGeneration += 1
 
         if Defaults[.enableCircularHUD] {
             CircularHUDWindowManager.shared.show(type: .volume, value: value, onScreen: targetScreen)
