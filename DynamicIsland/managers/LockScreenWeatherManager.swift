@@ -30,6 +30,9 @@ final class LockScreenWeatherManager: ObservableObject {
     /// the lock screen widget and carries no weather while that widget is off;
     /// Home shows weather either way.
     @Published private(set) var homeWeather: HomeWeather?
+    /// The next hours for Home's third column, from the same
+    /// fetch and cache as `homeWeather`. Nil when the provider sent none.
+    @Published private(set) var homeForecast: HomeForecast?
 
     private let provider = LockScreenWeatherProvider()
     private let locationProvider = LockScreenWeatherLocationProvider()
@@ -299,6 +302,7 @@ final class LockScreenWeatherManager: ObservableObject {
         // Made under the old setting: in the old unit, or for the old place.
         weatherSettingsGeneration &+= 1
         homeWeather = nil
+        homeForecast = nil
         _ = await refresh(force: true)
         guard homeWeatherRequested, !Defaults[.enableLockScreenWeatherWidget] else { return }
         await refreshForHome()
@@ -316,10 +320,17 @@ final class LockScreenWeatherManager: ObservableObject {
             condition: Bundle.main.localizedString(forKey: payload.description, value: payload.description, table: nil),
             locationName: locationName,
             high: temperature?.displayMaximum.map { "\($0)°" },
-            low: temperature?.displayMinimum.map { "\($0)°" }
+            low: temperature?.displayMinimum.map { "\($0)°" },
+            rangePosition: temperature.flatMap {
+                HomeWeather.rangePosition(current: $0.current, low: $0.minimum, high: $0.maximum)
+            },
+            fetchedAt: lastFetchDate ?? Date()
         )
         if homeWeather != weather {
             homeWeather = weather
+        }
+        if homeForecast != payload.homeForecast {
+            homeForecast = payload.homeForecast
         }
     }
 
@@ -665,6 +676,14 @@ final class LockScreenWeatherManager: ObservableObject {
 /// The weather the Home tab draws: now, the place, and today's range, in the
 /// lock screen widget's temperature unit.
 struct HomeWeather: Equatable {
+    /// Now between today's low and high, 0 to 1: outside the range clamps to
+    /// its end, a flat day sits in the middle, and a missing end gives nil.
+    static func rangePosition(current: Double, low: Double?, high: Double?) -> Double? {
+        guard let low, let high, high >= low else { return nil }
+        guard high > low else { return 0.5 }
+        return min(max((current - low) / (high - low), 0), 1)
+    }
+
     let symbolName: String
     /// "22°"
     let temperature: String
@@ -673,6 +692,12 @@ struct HomeWeather: Equatable {
     /// "28°"
     let high: String?
     let low: String?
+    /// Where now falls between today's low (0) and high (1), for the dot on
+    /// the range bar.
+    let rangePosition: Double?
+    /// When the provider was asked, so the forecast's "Now" can tell whether
+    /// this is still the current slot's weather.
+    let fetchedAt: Date
 }
 
 struct LockScreenWeatherSnapshot: Equatable {
@@ -789,6 +814,9 @@ struct LockScreenWeatherSnapshot: Equatable {
     /// False when only the battery/Bluetooth/calendar parts of the widget are
     /// enabled; the panel then hides the weather segments (#523).
     var showsWeather: Bool = true
+    /// The next hours, for the Home tab only. Set on what
+    /// the providers fetch; the lock screen's own snapshots leave it out.
+    var homeForecast: HomeForecast? = nil
 }
 
 extension LockScreenWeatherSnapshot.AirQualityInfo.Category {
@@ -962,7 +990,7 @@ private actor LockScreenWeatherProvider {
             airQualityInfo = nil
         }
 
-        return LockScreenWeatherSnapshot(
+        var snapshot = LockScreenWeatherSnapshot(
             temperatureText: temperatureText,
             symbolName: symbol,
             description: description,
@@ -979,6 +1007,9 @@ private actor LockScreenWeatherProvider {
             sunCycle: nil,
             showsSunrise: false
         )
+        // Home's three-hour slots, from the same response.
+        snapshot.homeForecast = HomeForecastParser.wttr(data, usesMetric: usesMetric)
+        return snapshot
     }
 
     private func fetchOpenMeteoSnapshot(location: CLLocation) async throws -> LockScreenWeatherSnapshot {
@@ -993,6 +1024,9 @@ private actor LockScreenWeatherProvider {
             URLQueryItem(name: "longitude", value: longitude),
             URLQueryItem(name: "current", value: "temperature_2m,weather_code,is_day,pressure_msl"),
             URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min,sunrise,sunset"),
+            // Home's next hours, in the same call. Two days reach past
+            // midnight whenever the fetch runs.
+            URLQueryItem(name: "hourly", value: HomeForecastParser.openMeteoHourlyFields),
             URLQueryItem(name: "forecast_days", value: "2"),
             URLQueryItem(name: "timezone", value: "auto")
         ]
@@ -1053,7 +1087,7 @@ private actor LockScreenWeatherProvider {
             airQualityInfo = try? await fetchOpenMeteoAirQuality(latitude: latitude, longitude: longitude, scale: selectedScale)
         }
 
-        return LockScreenWeatherSnapshot(
+        var snapshot = LockScreenWeatherSnapshot(
             temperatureText: temperatureText,
             symbolName: symbolName,
             description: mapping.description,
@@ -1070,6 +1104,8 @@ private actor LockScreenWeatherProvider {
             sunCycle: sunCycle,
             showsSunrise: false
         )
+        snapshot.homeForecast = HomeForecastParser.openMeteo(weatherData)
+        return snapshot
     }
 
     private func fetchOpenMeteoAirQuality(latitude: String, longitude: String, scale: LockScreenWeatherAirQualityScale) async throws -> LockScreenWeatherSnapshot.AirQualityInfo? {
@@ -1298,7 +1334,8 @@ private struct OpenMeteoAirQualityResponse: Decodable {
     let current: Current?
 }
 
-private enum OpenMeteoSymbolMapper {
+/// Also maps Home's hourly forecast (``HomeForecastParser``).
+enum OpenMeteoSymbolMapper {
     static func mapping(for code: Int) -> (symbol: String, description: String) {
         switch code {
         case 0:
@@ -1335,7 +1372,8 @@ private enum OpenMeteoSymbolMapper {
     }
 }
 
-private enum WeatherSymbolMapper {
+/// wttr.in's codes. Also maps Home's hourly forecast (``HomeForecastParser``).
+enum WeatherSymbolMapper {
     static func symbol(for code: Int) -> String {
         switch code {
         case 113:
@@ -1360,7 +1398,7 @@ private enum WeatherSymbolMapper {
     }
 }
 
-private func symbolAdjustedForDaylight(_ symbol: String, isDaytime: Bool) -> String {
+func symbolAdjustedForDaylight(_ symbol: String, isDaytime: Bool) -> String {
     guard !isDaytime else { return symbol }
     switch symbol {
     case "sun.max.fill":

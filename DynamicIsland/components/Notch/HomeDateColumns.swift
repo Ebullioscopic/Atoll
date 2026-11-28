@@ -90,6 +90,12 @@ enum HomePalette {
     static let secondary = Color(red: 142 / 255, green: 142 / 255, blue: 147 / 255)
     static let track = Color.white.opacity(0.16)
     static let eventDot = Color(red: 100 / 255, green: 210 / 255, blue: 1)
+    /// The calendar page under the day.
+    static let page = Color(red: 28 / 255, green: 28 / 255, blue: 30 / 255)
+    /// Today's temperature range, from the low to the high.
+    static let cool = Color(red: 100 / 255, green: 210 / 255, blue: 1)
+    static let mild = Color(red: 1, green: 214 / 255, blue: 10 / 255)
+    static let warm = Color(red: 1, green: 159 / 255, blue: 10 / 255)
 }
 
 private enum HomeDateFormat {
@@ -109,40 +115,34 @@ private enum HomeDateFormat {
     static let weekday = formatter("EEEE")
     static let monthYear = formatter("LLLL y")
     static let month = formatter("LLLL", sentenceCase: false)
+    private static let shortMonth = formatter("LLL", sentenceCase: false)
+
+    /// "NOV" for the calendar page: the locale's short month, without the
+    /// period some locales add ("nov.").
+    static func monthAbbreviation(from date: Date) -> String {
+        shortMonth.string(from: date)
+            .replacingOccurrences(of: ".", with: "")
+            .uppercased(with: .autoupdatingCurrent)
+    }
 }
 
 // MARK: - Date and weather
 
-/// Home's first column: the day, the weather and how far the year has gone.
+/// Home's first column, weighted on a diagonal: the day as a calendar page at
+/// the top left, and the weather at the foot, flush right, over today's range
+/// and the place. The foot is level with the other columns' feet. The year's
+/// progress sits at the third column's foot.
 struct HomeDayColumn: View {
     let date: Date
     @ObservedObject private var weatherManager = LockScreenWeatherManager.shared
 
     var body: some View {
-        let calendar = Calendar.current
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: "\(calendar.component(.day, from: date))")
-                    .font(.system(size: 40, weight: .bold))
-                    .fixedSize()
-                Text(verbatim: HomeDateFormat.weekday.string(from: date))
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(HomePalette.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            Text(verbatim: HomeDateFormat.monthYear.string(from: date))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(HomePalette.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            weather
-                .padding(.top, 8)
+            dayHeader
 
             Spacer(minLength: 4)
 
-            HomeYearProgressView(progress: HomeYearProgress(for: date, calendar: calendar))
+            weather
         }
         .frame(width: HomeLayout.dayColumnWidth, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -151,70 +151,126 @@ struct HomeDayColumn: View {
         }
     }
 
+    /// A calendar page, after the Calendar app's icon, with the weekday in red
+    /// and the month and year beside it.
+    private var dayHeader: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(spacing: 0) {
+                Text(verbatim: HomeDateFormat.monthAbbreviation(from: date))
+                    .font(.system(size: 8.5, weight: .heavy))
+                    .tracking(0.5)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 14)
+                    .background(HomePalette.accent)
+                Text(verbatim: "\(Calendar.current.component(.day, from: date))")
+                    .font(.system(size: 24, weight: .bold))
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(width: 46, height: 48)
+            .background(HomePalette.page)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: HomeDateFormat.weekday.string(from: date))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(HomePalette.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Text(verbatim: HomeDateFormat.monthYear.string(from: date))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(HomePalette.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    /// "Nublado" over "☁ 27°", flush right; then today's low and high around
+    /// a bar with a dot at the temperature now, and the place. With no data,
+    /// "--°" and the same rows, quietly empty, so nothing moves.
     @ViewBuilder
     private var weather: some View {
         let current = weatherManager.homeWeather
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .trailing, spacing: 0) {
+            Text(verbatim: current?.condition ?? " ")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(HomePalette.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(height: 13)
+
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: current?.symbolName ?? "cloud")
                     .symbolRenderingMode(current == nil ? .monochrome : .multicolor)
-                    .font(.system(size: 16))
+                    .font(.system(size: 17))
                     .foregroundStyle(current == nil ? HomePalette.secondary : .white)
-                    .frame(width: 22, alignment: .leading)
-                // No data or no place yet: the same rows, quietly empty, so the
-                // column keeps its shape.
                 Text(verbatim: current?.temperature ?? "--°")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.system(size: 26, weight: .semibold))
+                    .monospacedDigit()
                     .foregroundStyle(current == nil ? HomePalette.secondary : .white)
                     .fixedSize()
-                if let condition = current?.condition, !condition.isEmpty {
-                    Text(verbatim: condition)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(HomePalette.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
             }
-            placeAndRange(current)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(HomePalette.secondary)
-                .frame(height: 14, alignment: .leading)
-        }
-    }
 
-    /// "Vila Velha · 28° / 21°" on one line: the place gives way to the range,
-    /// truncating rather than wrapping.
-    private func placeAndRange(_ weather: HomeWeather?) -> some View {
-        let range: String? = {
-            switch (weather?.high, weather?.low) {
-            case let (high?, low?): return "\(high) / \(low)"
-            case let (high?, nil): return high
-            case let (nil, low?): return low
-            case (nil, nil): return nil
-            }
-        }()
-        let place = weather?.locationName.flatMap { $0.isEmpty ? nil : $0 }
-        return HStack(spacing: 0) {
-            if let place {
-                Text(verbatim: place)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if range != nil {
-                    Text(verbatim: " · ")
-                        .fixedSize()
-                }
-            }
-            if let range {
-                Text(verbatim: range)
-                    .monospacedDigit()
-                    .fixedSize()
-            }
+            HomeTemperatureRangeView(weather: current)
+                .padding(.top, 4)
+
+            Text(verbatim: current?.locationName ?? " ")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(HomePalette.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(height: 13)
+                .padding(.top, 3)
         }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
-/// "2026" over "91% · day 332", with a thin bar.
-private struct HomeYearProgressView: View {
+/// "22° ━━━●━ 27°": today's low and high around a bar, with a dot at the
+/// temperature now. Kept at its height, empty, when the range is missing.
+private struct HomeTemperatureRangeView: View {
+    let weather: HomeWeather?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let weather, let low = weather.low, let high = weather.high, let position = weather.rangePosition {
+                Text(verbatim: low)
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(LinearGradient(
+                                colors: [HomePalette.cool, HomePalette.mild, HomePalette.warm],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ))
+                            .frame(height: 4)
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(Color.black, lineWidth: 2))
+                            .offset(x: (geometry.size.width - 8) * position)
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+                Text(verbatim: high)
+            } else {
+                Color.clear
+            }
+        }
+        .font(.system(size: 10, weight: .semibold))
+        .monospacedDigit()
+        .foregroundStyle(HomePalette.secondary)
+        .frame(height: 12)
+    }
+}
+
+/// "2026" and "91% · day 332", with a thin bar under them, at the foot of
+/// Home's third column.
+struct HomeYearProgressView: View {
     let progress: HomeYearProgress
 
     var body: some View {

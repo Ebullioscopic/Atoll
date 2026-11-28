@@ -104,6 +104,9 @@ final class NotchTabRoutingTests: XCTestCase {
         // The date and month columns leave the third column its minimum on
         // the narrowest notch, so Home asks for no width of its own either.
         XCTAssertLessThanOrEqual(homeContentMinimumWidth, recommendedMinimumNotchWidth(forTabCount: 1))
+        // 160 + 160 + two separators with their gaps + 192, inside 39pt of
+        // padding a side: exactly the narrowest notch, 640pt.
+        XCTAssertEqual(homeContentMinimumWidth, 640)
     }
 
     func testThePlayerKeepsItsMinimumWidthBesideTheMixer() {

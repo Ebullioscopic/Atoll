@@ -94789,6 +94789,39 @@
           }
         }
       }
+    },
+    "Next hours" : {
+      "comment" : "Home tab, title of the hourly forecast column, shown in capitals.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Próximas horas"
+          }
+        }
+      }
+    },
+    "Now" : {
+      "comment" : "Home tab, hourly forecast: the first slot, the weather now.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agora"
+          }
+        }
+      }
+    },
+    "No forecast" : {
+      "comment" : "Home tab, hourly forecast: shown when there is no location, no network or no hourly forecast from the provider.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sem previsão"
+          }
+        }
+      }
     }
   },
   "version" : "1.2"

@@ -987,10 +987,11 @@ struct NotchHomeView: View {
                     MinimalisticMusicPlayerView(albumArtNamespace: albumArtNamespace)
                 }
             } else {
-                // Normal mode: the date and weather, the month, and a third
-                // column (the mirror, when on). The music player has its own
-                // tab (NotchNowPlayingView). The 3-day/week/month agenda,
-                // StandaloneCalendarView, is no longer drawn here.
+                // Normal mode: the date and weather, the month, and the next
+                // hours over the year's progress (or the mirror, when on). The music
+                // player has its own tab (NotchNowPlayingView). The
+                // 3-day/week/month agenda, StandaloneCalendarView, is no
+                // longer drawn here.
                 HStack(alignment: .top, spacing: HomeLayout.columnSpacing) {
                     HomeDayColumn(date: dayClock.today)
 
@@ -999,16 +1000,8 @@ struct NotchHomeView: View {
                         HomeMonthColumn(date: dayClock.today)
                     }
 
-                    // The third column's room. Left empty rather than given
-                    // to the first two, so they keep their widths when it is
-                    // filled; the mirror sits at its end meanwhile.
-                    Spacer(minLength: 0)
-
-                    if mirrorIsVisible {
-                        homeColumnSeparator
-                        cameraPreview
-                            .frame(maxHeight: .infinity, alignment: .top)
-                    }
+                    homeColumnSeparator
+                    thirdColumn
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 // The notch is black whatever the system appearance.
@@ -1044,6 +1037,24 @@ struct NotchHomeView: View {
 
     private var mirrorIsVisible: Bool {
         showMirror && webcamManager.cameraAvailable && vm.notchState == .open
+    }
+
+    /// The next hours and the year's progress, or the mirror in their place
+    /// while it is on: it is as tall as the row and about as wide as the
+    /// column, so beside the forecast it would squeeze the other columns or
+    /// grow the notch.
+    @ViewBuilder
+    private var thirdColumn: some View {
+        if mirrorIsVisible {
+            cameraPreview
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
+            // Wider notches (or Home without the month) leave more room than
+            // the forecast reads well across; the rest stays empty.
+            HomeForecastColumn(date: dayClock.today)
+                .frame(maxWidth: HomeLayout.thirdColumnMaximumWidth)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
     }
 
     private var homeColumnSeparator: some View {
