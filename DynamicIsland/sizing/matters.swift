@@ -68,6 +68,35 @@ let nowPlayingWithMixerContentMinimumWidth: CGFloat = nowPlayingContentMinimumWi
     + NowPlayingMixerLayout.separatorWidth
     + NowPlayingMixerLayout.columnWidth
 
+/// The Home tab's row: the date and weather, the month, and a third column.
+///
+/// Every column has a fixed width and the row takes the standard open height,
+/// so Home never asks the notch to grow either way. The widths are chosen so
+/// the third column keeps ``thirdColumnMinimumWidth`` on the narrowest open
+/// notch; until that column is filled, the room is left empty (or holds the
+/// mirror) rather than handed to the first two, so they keep their size when
+/// it arrives.
+enum HomeLayout {
+    static let dayColumnWidth: CGFloat = 160
+    static let monthColumnWidth: CGFloat = 160
+    /// Gap on either side of a separator.
+    static let columnSpacing: CGFloat = 12
+    static let separatorWidth: CGFloat = 1
+    /// Room the third column (hourly forecast and the sun) needs.
+    static let thirdColumnMinimumWidth: CGFloat = 230
+
+    /// Width the date and month columns take with their separators, up to
+    /// where the third column starts.
+    static var leadingColumnsWidth: CGFloat {
+        dayColumnWidth + monthColumnWidth + (columnSpacing * 2 + separatorWidth) * 2
+    }
+}
+
+/// Width Home needs for all three columns, with the insets around the row.
+let homeContentMinimumWidth: CGFloat = HomeLayout.leadingColumnsWidth
+    + HomeLayout.thirdColumnMinimumWidth
+    + SideLyricsLayout.combinedInset
+
 var openNotchSize: CGSize {
     let storedWidth = Defaults[.openNotchWidth]
     let minWidth = currentRecommendedMinimumNotchWidth()
@@ -103,10 +132,8 @@ func maxAllowedNotchWidth() -> CGFloat {
 func enabledStandardTabCount() -> Int {
     var count = 0
 
-    // Home tab
-    if Defaults[.showCalendar] || Defaults[.showMirror] {
-        count += 1
-    }
+    // Home tab: always there, since the date and weather column always is.
+    count += 1
 
     // Now Playing tab
     if Defaults[.showStandardMediaControls] {
@@ -193,6 +220,8 @@ let statsGridSpacingHeight: CGFloat = 12
 let statsAdditionalRowHeight: CGFloat = statsSecondRowContentHeight + statsGridSpacingHeight
 /// Height the month calendar needs to show every week row at a readable size.
 /// 6 rows at ~27pt plus the title row, weekday row and the notch's own chrome.
+/// Belongs to ``StandaloneCalendarView``'s month mode, which Home no longer
+/// draws; Home keeps the standard height (``HomeLayout``).
 let calendarFullMonthNotchHeight: CGFloat = 340
 let notchShadowPaddingStandard: CGFloat = 18
 let notchShadowPaddingMinimalistic: CGFloat = 12
@@ -267,14 +296,6 @@ func notchTerminalBottomCornerRadii(
         outerBottom = active.closed.bottom
     }
     return (outerBottom, max(0, outerBottom - p))
-}
-
-/// Whether the home tab draws the full-width ``StandaloneCalendarView``, the
-/// only calendar that owns a month grid and can spend extra height. The music
-/// player moved to its own tab, so the calendar has Home to itself whenever it
-/// is on; the minimalistic UI draws its player there instead.
-func standaloneCalendarActive() -> Bool {
-    Defaults[.showCalendar] && !Defaults[.enableMinimalisticUI]
 }
 
 /// Header height the 200pt open notch was laid out for. The open header is as

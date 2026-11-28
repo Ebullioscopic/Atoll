@@ -56,9 +56,8 @@ struct TabSelectionView: View {
     @Default(.enableThirdPartyExtensions) private var enableThirdPartyExtensions
     @Default(.enableExtensionNotchExperiences) private var enableExtensionNotchExperiences
     @Default(.enableExtensionNotchTabs) private var enableExtensionNotchTabs
-    // Observed so the tab list refreshes when the Home tab's content toggles change.
-    @Default(.showCalendar) private var showCalendar
-    @Default(.showMirror) private var showMirror
+    // Observed so the tab list refreshes when Now Playing comes or goes. Home
+    // is always there, so its calendar and mirror toggles no longer matter here.
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.enableMinimalisticUI) private var enableMinimalisticUI
     @Default(.tabBarPosition) private var tabBarPosition

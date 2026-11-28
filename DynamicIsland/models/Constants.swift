@@ -1117,6 +1117,9 @@ extension Defaults.Keys {
     static let showCalendarBesideMusicPlayer = Key<Bool>("showCalendarBesideMusicPlayer", default: true)
     static let calendarViewMode = Key<CalendarViewMode>("calendarViewMode", default: .week)
     static let showCalendarDatePicker = Key<Bool>("showCalendarDatePicker", default: true)
+    /// Dots under the days with events in the Home tab's month. The only part
+    /// of Home that reads the calendar, so the only one that needs its access.
+    static let showHomeCalendarEventDots = Key<Bool>("showHomeCalendarEventDots", default: false)
     static let hideCompletedReminders = Key<Bool>("hideCompletedReminders", default: true)
     static let hideAllDayEvents = Key<Bool>("hideAllDayEvents", default: false)
     static let sliderColor = Key<SliderColorEnum>(

@@ -280,25 +280,6 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         // `@Published` fires on willSet, so `currentView` still holds the old
         // value at emission time; `receive(on:)` hops a run loop tick so the
         // new one is read.
-        // Same reasoning as the tab-switch sink below, including the lack of an
-        // animation: the mode changes the height, so notchSize has to follow it,
-        // and it has to land on the same frame the window does. Tweening this
-        // while the window moved separately left the container sized for one
-        // mode around content laid out for the other, and the old grid painted
-        // on over the new one. The window is left to AppDelegate's observer.
-        Defaults.publisher(.calendarViewMode, options: [])
-            .map { $0.newValue }
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                guard self.notchState == .open else { return }
-                let updatedTarget = self.calculateDynamicNotchSize()
-                guard self.notchSize != updatedTarget else { return }
-                self.notchSize = updatedTarget
-            }
-            .store(in: &cancellables)
-
         coordinator.$currentView
             .removeDuplicates()
             .receive(on: RunLoop.main)
@@ -355,33 +336,8 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             }
             .store(in: &cancellables)
 
-        // The Home tab's height follows the calendar and its date picker. The
-        // player and the lyrics no longer share Home, so their settings and the
-        // playback state no longer change its size.
-        Publishers.MergeMany(
-            Defaults.publisher(.showCalendar, options: []).map { _ in () }.eraseToAnyPublisher(),
-            Defaults.publisher(.showCalendarDatePicker, options: []).map { _ in () }.eraseToAnyPublisher()
-        )
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.updateHomeNotchSizeIfNeeded()
-            }
-            .store(in: &cancellables)
-    }
-
-    private func updateHomeNotchSizeIfNeeded() {
-        guard notchState == .open, !Defaults[.enableMinimalisticUI] else { return }
-
-        let updatedTarget = calculateDynamicNotchSize()
-        guard notchSize != updatedTarget else { return }
-        withAnimation(.smooth) {
-            notchSize = updatedTarget
-        }
-        AppDelegate.shared?.ensureWindowSize(
-            addShadowPadding(to: updatedTarget, isMinimalistic: false),
-            animated: true,
-            force: false
-        )
+        // Home keeps the standard height whatever its columns are, so the
+        // calendar settings no longer resize the notch.
     }
 
     private func handleMinimalisticTimerHeightChange() {

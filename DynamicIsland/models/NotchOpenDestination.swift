@@ -11,19 +11,18 @@ enum NotchOpenDestination: String, CaseIterable {
         return Self(rawValue: raw) ?? .automatic
     }
 
-    /// Returns nil for the existing automatic and last-used paths.
+    /// The tab a fixed destination opens: itself, or Home when it is not
+    /// available. Returns nil for the existing automatic and last-used paths.
     func resolved(available: [Self]) -> Self? {
         guard isFixed else { return nil }
-        return available.contains(self) ? self : (available.contains(.home) ? .home : available.first)
+        return available.contains(self) ? self : .home
     }
 
-    /// The tab Automatic opens to: Now Playing while music plays, Home otherwise.
-    /// Each stands in for the other when it is not available -- Home is gone when
-    /// the calendar and the mirror are both off, Now Playing when the media
-    /// controls are. Nil when neither is, which leaves the choice to the tab bar.
-    static func automaticTab(isPlaying: Bool, available: [Self]) -> Self? {
-        let preferred: [Self] = isPlaying ? [.nowPlaying, .home] : [.home, .nowPlaying]
-        return preferred.first(where: available.contains)
+    /// The tab Automatic opens to: Now Playing while music plays, Home
+    /// otherwise, and Home while Now Playing is missing (the media controls
+    /// off). Home is always there: its date and weather column is.
+    static func automaticTab(isPlaying: Bool, available: [Self]) -> Self {
+        isPlaying && available.contains(.nowPlaying) ? .nowPlaying : .home
     }
 
     /// The notch view this tab opens. Nil for the two modes that are not a tab.
@@ -42,8 +41,9 @@ enum NotchOpenDestination: String, CaseIterable {
     }
 }
 
+/// The standard tabs that are switched on. Home has no switch: its date and
+/// weather column always shows, so it is always first.
 struct StandardNotchTabAvailability {
-    var home: Bool
     var nowPlaying: Bool
     var shelf: Bool
     var timer: Bool
@@ -53,7 +53,7 @@ struct StandardNotchTabAvailability {
     var terminal: Bool
 
     var available: [NotchOpenDestination] {
-        let tabs: [(NotchOpenDestination, Bool)] = [(.home, home), (.nowPlaying, nowPlaying), (.shelf, shelf), (.timer, timer),
+        let tabs: [(NotchOpenDestination, Bool)] = [(.home, true), (.nowPlaying, nowPlaying), (.shelf, shelf), (.timer, timer),
          (.stats, stats), (.llmUsage, llmUsage), (.notes, notes), (.terminal, terminal)]
         return tabs.compactMap { $0.1 ? $0.0 : nil }
     }

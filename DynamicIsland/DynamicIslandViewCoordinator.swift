@@ -110,15 +110,6 @@ class DynamicIslandViewCoordinator: ObservableObject {
                 currentView = .home
                 return
             }
-            // Home lost the player to the Now Playing tab, so with the calendar
-            // and the mirror both off it has nothing to draw. Every "back to
-            // Home" in the app lands on Now Playing instead.
-            if currentView == .home, !Defaults[.enableMinimalisticUI] {
-                let available = availableStandardTabs
-                if !available.contains(.home), available.contains(.nowPlaying) {
-                    currentView = .nowPlaying
-                }
-            }
             // Track direction before SwiftUI re-renders
             let oldIdx = Self.tabOrder.firstIndex(of: oldValue) ?? 0
             let newIdx = Self.tabOrder.firstIndex(of: currentView) ?? 0
@@ -176,9 +167,9 @@ class DynamicIslandViewCoordinator: ObservableObject {
 
     var availableStandardTabs: [NotchOpenDestination] {
         StandardNotchTabAvailability(
-            // The standard player has its own tab; Home keeps the calendar and
-            // the mirror. Minimalistic mode has no tab bar and draws its player on Home.
-            home: Defaults[.enableMinimalisticUI] || Defaults[.showCalendar] || Defaults[.showMirror],
+            // Home is always available: its date and weather column always
+            // shows. The standard player has its own tab; minimalistic mode
+            // has no tab bar and draws its player on Home.
             nowPlaying: !Defaults[.enableMinimalisticUI] && Defaults[.showStandardMediaControls],
             shelf: Defaults[.dynamicShelf],
             timer: Defaults[.enableTimerFeature] && Defaults[.timerDisplayMode] == .tab,
@@ -197,8 +188,7 @@ class DynamicIslandViewCoordinator: ObservableObject {
         case .lastUsed:
             return
         case .automatic:
-            // Closing parks Automatic on Home (or on Now Playing, when Home is
-            // empty). Anything else was chosen on purpose -- the shelf when it
+            // Closing parks Automatic on Home. Anything else was chosen on purpose -- the shelf when it
             // holds files and "open shelf by default" is on, or a file dropped
             // onto the closed notch -- and is kept.
             guard currentView == .home || currentView == .nowPlaying else { return }
@@ -311,8 +301,6 @@ class DynamicIslandViewCoordinator: ObservableObject {
         // Observe all tab-affecting settings to enforce minimum notch width
         Publishers.MergeMany(
             Defaults.publisher(.showStandardMediaControls).map { _ in () }.eraseToAnyPublisher(),
-            Defaults.publisher(.showCalendar).map { _ in () }.eraseToAnyPublisher(),
-            Defaults.publisher(.showMirror).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.dynamicShelf).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.enableTimerFeature).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.timerDisplayMode).map { _ in () }.eraseToAnyPublisher(),
@@ -364,16 +352,12 @@ class DynamicIslandViewCoordinator: ObservableObject {
         }
     }
 
-    /// Home and Now Playing come and go with the media, calendar and mirror
-    /// settings. Leave whichever of them was just switched off rather than keep
-    /// drawing it; re-assigning Home lets `currentView` hand an empty Home over
-    /// to Now Playing.
+    /// Now Playing comes and goes with the media controls setting. Leave it
+    /// for Home when it is switched off rather than keep drawing it. Home
+    /// itself is always there.
     private func leaveUnavailableMediaTab() {
         guard !Defaults[.enableMinimalisticUI] else { return }
-        let available = availableStandardTabs
-        if currentView == .nowPlaying, !available.contains(.nowPlaying) {
-            currentView = .home
-        } else if currentView == .home, !available.contains(.home) {
+        if currentView == .nowPlaying, !availableStandardTabs.contains(.nowPlaying) {
             currentView = .home
         }
     }

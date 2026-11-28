@@ -94598,7 +94598,198 @@
     "Server API key" : {},
     "Sent only to the base URL above. Your OpenAI API key is only ever sent to OpenAI." : {},
     "Swipe between tabs" : {},
-    "Swipe two fingers left or right over the tab bar to move to the tab on that side. Swipes over the notch's content are unchanged." : {}
+    "Swipe two fingers left or right over the tab bar to move to the tab on that side. Swipes over the notch's content are unchanged." : {},
+    "day %lld" : {
+      "comment" : "Home tab, beside the year's progress bar: today's day of the year, as in “91% · day 332”.",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "dia %lld"
+          }
+        }
+      }
+    },
+    "Clear sky" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Céu limpo"
+          }
+        }
+      }
+    },
+    "Mainly clear" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Predominantemente limpo"
+          }
+        }
+      }
+    },
+    "Partly cloudy" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parcialmente nublado"
+          }
+        }
+      }
+    },
+    "Overcast" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nublado"
+          }
+        }
+      }
+    },
+    "Cloudy" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nublado"
+          }
+        }
+      }
+    },
+    "Fog" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neblina"
+          }
+        }
+      }
+    },
+    "Drizzle" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garoa"
+          }
+        }
+      }
+    },
+    "Freezing drizzle" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Garoa congelante"
+          }
+        }
+      }
+    },
+    "Rain" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuva"
+          }
+        }
+      }
+    },
+    "Freezing rain" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chuva congelante"
+          }
+        }
+      }
+    },
+    "Snow" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neve"
+          }
+        }
+      }
+    },
+    "Rain showers" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pancadas de chuva"
+          }
+        }
+      }
+    },
+    "Snow showers" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pancadas de neve"
+          }
+        }
+      }
+    },
+    "Thunderstorm" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trovoada"
+          }
+        }
+      }
+    },
+    "Thunderstorm with hail" : {
+      "comment" : "A weather condition as the weather provider reports it, shown on the Home tab beside the temperature.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trovoada com granizo"
+          }
+        }
+      }
+    }
   },
   "version" : "1.2"
 }

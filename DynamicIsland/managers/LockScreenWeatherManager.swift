@@ -26,12 +26,27 @@ final class LockScreenWeatherManager: ObservableObject {
     static let shared = LockScreenWeatherManager()
 
     @Published private(set) var snapshot: LockScreenWeatherSnapshot?
+    /// What the Home tab shows. Kept apart from `snapshot`, which belongs to
+    /// the lock screen widget and carries no weather while that widget is off;
+    /// Home shows weather either way.
+    @Published private(set) var homeWeather: HomeWeather?
 
     private let provider = LockScreenWeatherProvider()
     private let locationProvider = LockScreenWeatherLocationProvider()
     private var lastFetchDate: Date?
     private var latestWeatherPayload: LockScreenWeatherSnapshot?
+    /// The location `latestWeatherPayload` was fetched for, nil when the
+    /// provider placed it itself.
+    private var latestWeatherLocation: CLLocation?
     private var cancellables = Set<AnyCancellable>()
+    /// Set once Home has asked for weather, so settings changes refetch it
+    /// even while the lock screen widget, which refetches on its own, is off.
+    private var homeWeatherRequested = false
+    private var isFetchingHomeWeather = false
+    /// Bumped when a unit, provider or location change makes weather already
+    /// on its way wrong, so that fetch is dropped instead of cached.
+    private var weatherSettingsGeneration = 0
+    private var geocodedLocality: (location: CLLocation, name: String)?
 
     private init() {
         observeAccessoryChanges()
@@ -81,7 +96,7 @@ final class LockScreenWeatherManager: ObservableObject {
         Defaults[.lockScreenWeatherCustomLatitude] = location.latitude
         Defaults[.lockScreenWeatherCustomLongitude] = location.longitude
         latestWeatherPayload = nil
-        _ = await refresh(force: true)
+        await refreshAfterWeatherSettingChange()
         return location
     }
 
@@ -172,21 +187,12 @@ final class LockScreenWeatherManager: ObservableObject {
         }
 
         do {
-            let location = await weatherLocation()
-            let provider = Defaults[.lockScreenWeatherProviderSource]
-            NSLog(
-                "LockScreenWeatherManager: fetching weather from %@ (location %@)",
-                provider.displayName,
-                location != nil ? "available" : "missing"
-            )
-            let payload = try await fetchWeatherPayload(location: location)
-            latestWeatherPayload = payload
+            let payload = try await fetchAndStoreWeather()
             if Defaults[.lockScreenBatteryShowsBluetooth] {
                 BluetoothAudioManager.shared.refreshConnectedDeviceBatteries()
             }
             let snapshot = makeSnapshot(from: payload)
             self.snapshot = snapshot
-            lastFetchDate = Date()
             deliver(snapshot, forceShow: false)
             NSLog("LockScreenWeatherManager: weather refresh succeeded")
             return snapshot
@@ -224,6 +230,121 @@ final class LockScreenWeatherManager: ObservableObject {
             deliver(fallback, forceShow: false)
             return fallback
         }
+    }
+
+    /// Fetches weather for the current location, keeps it as the latest
+    /// payload for both the lock screen and Home, and refreshes Home's copy.
+    private func fetchAndStoreWeather() async throws -> LockScreenWeatherSnapshot {
+        let generation = weatherSettingsGeneration
+        let location = await weatherLocation()
+        let provider = Defaults[.lockScreenWeatherProviderSource]
+        NSLog(
+            "LockScreenWeatherManager: fetching weather from %@ (location %@)",
+            provider.displayName,
+            location != nil ? "available" : "missing"
+        )
+        let payload = try await fetchWeatherPayload(location: location)
+        // Asked for under settings that have changed since: keep nothing.
+        guard generation == weatherSettingsGeneration else { throw CancellationError() }
+        latestWeatherPayload = payload
+        latestWeatherLocation = location
+        lastFetchDate = Date()
+        await publishHomeWeather(from: payload, location: location)
+        return payload
+    }
+
+    // MARK: - Home tab
+
+    /// Weather for the Home tab, whether or not the lock screen widget is on.
+    /// Shares the widget's cache and refresh interval, so opening Home does
+    /// not fetch more often than the widget would; the unit, provider and
+    /// custom location are the widget's settings.
+    @MainActor
+    func refreshForHome() async {
+        homeWeatherRequested = true
+        let interval = Defaults[.lockScreenWeatherRefreshInterval]
+        if let payload = latestWeatherPayload,
+           let lastFetchDate,
+           Date().timeIntervalSince(lastFetchDate) < interval {
+            if homeWeather == nil {
+                await publishHomeWeather(from: payload, location: latestWeatherLocation)
+            }
+            return
+        }
+
+        guard !isFetchingHomeWeather else { return }
+        isFetchingHomeWeather = true
+        defer { isFetchingHomeWeather = false }
+        prepareLocationAccess()
+        var generation: Int
+        repeat {
+            // A settings change during the fetch drops its result; fetch again
+            // under the new settings rather than leave Home empty.
+            generation = weatherSettingsGeneration
+            do {
+                _ = try await fetchAndStoreWeather()
+            } catch {
+                // Home keeps what it had, or its quiet empty state.
+                NSLog("LockScreenWeatherManager: Home weather fetch failed - \(error.localizedDescription)")
+            }
+        } while generation != weatherSettingsGeneration
+    }
+
+    /// A unit, provider or location change made the cached weather wrong
+    /// (the caller has dropped `latestWeatherPayload`). The widget refetches
+    /// for itself when it is on, and Home's copy comes along; with it off,
+    /// Home refetches here, once Home has been opened.
+    @MainActor
+    private func refreshAfterWeatherSettingChange() async {
+        // Made under the old setting: in the old unit, or for the old place.
+        weatherSettingsGeneration &+= 1
+        homeWeather = nil
+        _ = await refresh(force: true)
+        guard homeWeatherRequested, !Defaults[.enableLockScreenWeatherWidget] else { return }
+        await refreshForHome()
+    }
+
+    @MainActor
+    private func publishHomeWeather(from payload: LockScreenWeatherSnapshot, location: CLLocation?) async {
+        let locationName = await homeLocationName(for: payload, location: location)
+        let temperature = payload.temperatureInfo
+        let weather = HomeWeather(
+            symbolName: payload.symbolName,
+            temperature: payload.temperatureText,
+            // The providers report conditions in English; Home looks them up
+            // in the string catalog so they follow the date's language.
+            condition: Bundle.main.localizedString(forKey: payload.description, value: payload.description, table: nil),
+            locationName: locationName,
+            high: temperature?.displayMaximum.map { "\($0)°" },
+            low: temperature?.displayMinimum.map { "\($0)°" }
+        )
+        if homeWeather != weather {
+            homeWeather = weather
+        }
+    }
+
+    /// The place Home names: the custom location, the one the provider
+    /// reported (wttr.in), or the town the location services fix falls in.
+    /// Open-Meteo reports no place, so that last one is looked up, once per
+    /// couple of kilometres moved.
+    @MainActor
+    private func homeLocationName(for payload: LockScreenWeatherSnapshot, location: CLLocation?) async -> String? {
+        if let custom = Self.customLocation, !custom.name.isEmpty {
+            return custom.name
+        }
+        if let name = payload.locationName, !name.isEmpty {
+            return name
+        }
+        guard let location else { return nil }
+        if let geocodedLocality, geocodedLocality.location.distance(from: location) < 2_000 {
+            return geocodedLocality.name
+        }
+        let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first
+        guard let name = placemark?.locality ?? placemark?.subAdministrativeArea ?? placemark?.administrativeArea,
+              !name.isEmpty
+        else { return nil }
+        geocodedLocality = (location, name)
+        return name
     }
 
     private func fetchWeatherPayload(location: CLLocation?) async throws -> LockScreenWeatherSnapshot {
@@ -317,7 +438,7 @@ final class LockScreenWeatherManager: ObservableObject {
                 self.latestWeatherPayload = nil
                 Task { @MainActor in
                     NSLog("LockScreenWeatherManager: provider changed, forcing refresh")
-                    _ = await self.refresh(force: true)
+                    await self.refreshAfterWeatherSettingChange()
                 }
             }
             .store(in: &cancellables)
@@ -328,7 +449,7 @@ final class LockScreenWeatherManager: ObservableObject {
                 self.latestWeatherPayload = nil
                 Task { @MainActor in
                     NSLog("LockScreenWeatherManager: temperature unit changed, forcing refresh")
-                    _ = await self.refresh(force: true)
+                    await self.refreshAfterWeatherSettingChange()
                 }
             }
             .store(in: &cancellables)
@@ -339,7 +460,7 @@ final class LockScreenWeatherManager: ObservableObject {
                 self.latestWeatherPayload = nil
                 Task { @MainActor in
                     self.prepareLocationAccess()
-                    _ = await self.refresh(force: true)
+                    await self.refreshAfterWeatherSettingChange()
                 }
             }
             .store(in: &cancellables)
@@ -539,6 +660,19 @@ final class LockScreenWeatherManager: ObservableObject {
     private func clampBluetoothBatteryLevel(_ level: Int) -> Int {
         min(max(level, 0), 100)
     }
+}
+
+/// The weather the Home tab draws: now, the place, and today's range, in the
+/// lock screen widget's temperature unit.
+struct HomeWeather: Equatable {
+    let symbolName: String
+    /// "22°"
+    let temperature: String
+    let condition: String
+    let locationName: String?
+    /// "28°"
+    let high: String?
+    let low: String?
 }
 
 struct LockScreenWeatherSnapshot: Equatable {

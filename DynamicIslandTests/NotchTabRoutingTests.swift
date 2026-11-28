@@ -14,9 +14,19 @@ import XCTest
 /// Which tab the notch opens to, and which tabs treat themselves as the player.
 final class NotchTabRoutingTests: XCTestCase {
     private let allTabs = StandardNotchTabAvailability(
-        home: true, nowPlaying: true, shelf: true, timer: true,
+        nowPlaying: true, shelf: true, timer: true,
         stats: true, llmUsage: true, notes: true, terminal: true
     ).available
+
+    // MARK: - Home
+
+    func testHomeIsAvailableWithEveryOtherTabOff() {
+        let none = StandardNotchTabAvailability(
+            nowPlaying: false, shelf: false, timer: false,
+            stats: false, llmUsage: false, notes: false, terminal: false
+        ).available
+        XCTAssertEqual(none, [.home])
+    }
 
     // MARK: - Automatic
 
@@ -33,16 +43,6 @@ final class NotchTabRoutingTests: XCTestCase {
         XCTAssertEqual(NotchOpenDestination.automaticTab(isPlaying: true, available: available), .home)
     }
 
-    func testAutomaticFallsBackToNowPlayingWhenHomeIsEmpty() {
-        let available = allTabs.filter { $0 != .home }
-        XCTAssertEqual(NotchOpenDestination.automaticTab(isPlaying: false, available: available), .nowPlaying)
-    }
-
-    func testAutomaticLeavesTheChoiceToTheTabBarWithNeitherTab() {
-        let available = allTabs.filter { $0 != .home && $0 != .nowPlaying }
-        XCTAssertNil(NotchOpenDestination.automaticTab(isPlaying: true, available: available))
-        XCTAssertNil(NotchOpenDestination.automaticTab(isPlaying: false, available: available))
-    }
 
     // MARK: - Fixed destinations
 
@@ -56,9 +56,10 @@ final class NotchTabRoutingTests: XCTestCase {
         XCTAssertEqual(NotchOpenDestination.nowPlaying.resolved(available: available), .home)
     }
 
-    func testFixedHomeFallsBackToNowPlayingWhenHomeIsEmpty() {
-        let available = allTabs.filter { $0 != .home }
-        XCTAssertEqual(NotchOpenDestination.home.resolved(available: available), .nowPlaying)
+    func testAFixedTabThatIsOffOpensHome() {
+        let available = allTabs.filter { $0 != .shelf }
+        XCTAssertEqual(NotchOpenDestination.shelf.resolved(available: available), .home)
+        XCTAssertEqual(NotchOpenDestination.home.resolved(available: available), .home)
     }
 
     func testStoredNowPlayingPreferenceRoundTrips() {
@@ -97,6 +98,12 @@ final class NotchTabRoutingTests: XCTestCase {
     func testThePlayerFitsTheNarrowestOpenNotch() {
         // Now Playing asks for no width of its own; this keeps that true.
         XCTAssertLessThanOrEqual(nowPlayingContentMinimumWidth, recommendedMinimumNotchWidth(forTabCount: 1))
+    }
+
+    func testHomeColumnsFitTheNarrowestOpenNotch() {
+        // The date and month columns leave the third column its minimum on
+        // the narrowest notch, so Home asks for no width of its own either.
+        XCTAssertLessThanOrEqual(homeContentMinimumWidth, recommendedMinimumNotchWidth(forTabCount: 1))
     }
 
     func testThePlayerKeepsItsMinimumWidthBesideTheMixer() {

@@ -70,17 +70,13 @@ func notchTabContentSize(
             size.height = preferred
         }
     case .home:
+        // The date, the month and the mirror all fit the standard height
+        // (``HomeLayout``), so only the minimalistic UI's extension
+        // replacement changes it. The calendar's month mode no longer grows
+        // the notch: Home stopped drawing ``StandaloneCalendarView``.
         if Defaults[.enableMinimalisticUI],
            let preferred = extensionMinimalisticPreferredHeight(baseSize: baseSize) {
             size.height = preferred
-        } else if isNotchOpen, standaloneCalendarActive(), Defaults[.showCalendarDatePicker] {
-            // Gated on the open state: a closed notch draws nothing that needs
-            // the month's height, and sizing the window for it would leave a
-            // tall transparent slab over the top of the screen while the notch
-            // is a sliver. Opening does not depend on this -- the view model
-            // computes the expanded target and applies it before it sets
-            // `notchState`.
-            size.height = max(size.height, Defaults[.calendarViewMode].notchHeight)
         }
     case .nowPlaying:
         // The standard open height, like the tabs below. The player gives up
@@ -98,7 +94,8 @@ func notchTabContentSize(
     // No tab asks for a width of its own: the tab-count minimum in
     // `recommendedMinimumNotchWidth` already fits the player, with or without
     // the mixer column beside it (`nowPlayingWithMixerContentMinimumWidth`),
-    // and allows for the leading rail.
+    // and Home's three columns (`homeContentMinimumWidth`), and allows for
+    // the leading rail.
 
     // Both adjustments below no-op unless their own tab is the active one, so
     // applying them to every tab is the same as the per-tab returns they replaced.

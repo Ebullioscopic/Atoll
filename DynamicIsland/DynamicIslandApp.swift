@@ -915,17 +915,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.debouncedUpdateWindowSize()
         }.store(in: &cancellables)
 
-        // The calendar's view mode decides the notch height. Applied through the
-        // tab-switch path, which resizes at once and without animating: this is
-        // the direct response to a click, and the content and vm.notchSize both
-        // change on one frame, so a tweened window would be the only thing
-        // out of step.
-        Defaults.publisher(.calendarViewMode, options: []).sink { [weak self] _ in
-            DispatchQueue.main.async {
-                self?.updateWindowSizeForTabSwitch()
-            }
-        }.store(in: &cancellables)
-
         Defaults.publisher(.openNotchWidth, options: []).sink { [weak self] _ in
             self?.debouncedUpdateWindowSize()
         }.store(in: &cancellables)

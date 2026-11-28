@@ -351,11 +351,9 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .calendar, title: "Show time remaining", keywords: ["calendar widget", "remaining"], highlightID: SettingsTab.calendar.highlightID(for: "Show time remaining")),
         SettingsSearchEntry(tab: .calendar, title: "Show start time after event begins", keywords: ["calendar widget", "start time"], highlightID: SettingsTab.calendar.highlightID(for: "Show start time after event begins")),
         SettingsSearchEntry(tab: .calendar, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.calendar.highlightID(for: "Chip color")),
-        SettingsSearchEntry(tab: .calendar, title: "Show date picker", keywords: ["calendar", "minimal", "month", "week"], highlightID: SettingsTab.calendar.highlightID(for: "Show date picker")),
+        SettingsSearchEntry(tab: .calendar, title: "Show event dots", keywords: ["calendar", "events", "home", "month"], highlightID: SettingsTab.calendar.highlightID(for: "Show event dots")),
         SettingsSearchEntry(tab: .calendar, title: "Hide all-day events", keywords: ["calendar", "all-day"], highlightID: SettingsTab.calendar.highlightID(for: "Hide all-day events")),
         SettingsSearchEntry(tab: .calendar, title: "Hide completed reminders", keywords: ["reminder", "completed"], highlightID: SettingsTab.calendar.highlightID(for: "Hide completed reminders")),
-        SettingsSearchEntry(tab: .calendar, title: "Show full event titles", keywords: ["calendar", "titles"], highlightID: SettingsTab.calendar.highlightID(for: "Show full event titles")),
-        SettingsSearchEntry(tab: .calendar, title: "Auto-scroll to next event", keywords: ["calendar", "scroll"], highlightID: SettingsTab.calendar.highlightID(for: "Auto-scroll to next event")),
 
         // Shelf
         SettingsSearchEntry(tab: .shelf, title: "Enable shelf", keywords: ["shelf", "dock"], highlightID: SettingsTab.shelf.highlightID(for: "Enable shelf")),
@@ -3933,8 +3931,7 @@ struct Media: View {
 struct CalendarSettings: View {
     @ObservedObject private var calendarManager = CalendarManager.shared
     @Default(.showCalendar) var showCalendar: Bool
-    @Default(.calendarViewMode) var calendarViewMode: CalendarViewMode
-    @Default(.showCalendarDatePicker) private var showCalendarDatePicker
+    @Default(.showHomeCalendarEventDots) private var showHomeCalendarEventDots
     @Default(.enableReminderLiveActivity) var enableReminderLiveActivity
     @Default(.reminderPresentationStyle) var reminderPresentationStyle
     @Default(.reminderLeadTime) var reminderLeadTime
@@ -3943,8 +3940,6 @@ struct CalendarSettings: View {
     @Default(.lockScreenReminderChipStyle) var lockScreenReminderChipStyle
     @Default(.hideAllDayEvents) var hideAllDayEvents
     @Default(.hideCompletedReminders) var hideCompletedReminders
-    @Default(.showFullEventTitles) var showFullEventTitles
-    @Default(.autoScrollToNextEvent) var autoScrollToNextEvent
     @Default(.lockScreenShowCalendarCountdown) private var lockScreenShowCalendarCountdown
     @Default(.lockScreenShowCalendarEvent) private var lockScreenShowCalendarEvent
     @Default(.lockScreenShowCalendarEventEntireDuration) private var lockScreenShowCalendarEventEntireDuration
@@ -3991,6 +3986,39 @@ struct CalendarSettings: View {
 
     var body: some View {
         Form {
+            // The Home tab's month needs no calendar access, so these sit
+            // outside the permission gate below; only the dots read events.
+            Section(header: Text("Home")) {
+                Defaults.Toggle(key: .showCalendar) {
+                    Text("Show calendar")
+                }
+                .settingsHighlight(id: highlightID("Show calendar"))
+                Text("Shows this month beside the date and weather on the Home tab.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Defaults.Toggle(key: .showHomeCalendarEventDots) {
+                    Text("Show event dots")
+                }
+                .disabled(!showCalendar)
+                .settingsHighlight(id: highlightID("Show event dots"))
+                Text("Marks the days that have events from the selected calendars. Needs calendar access.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                // The 3-day/week/month agenda's controls -- "Show date picker",
+                // "Calendar view", "Show full event titles" and "Auto-scroll to
+                // next event" -- are hidden with the agenda, which Home no
+                // longer draws, as is "Show beside music player" since the
+                // player got its own tab. Their Defaults keys stay, so stored
+                // values and upstream's references keep working.
+            }
+            .onChange(of: showHomeCalendarEventDots) { _, isOn in
+                guard isOn, CalendarAccess.canRequest(calendarManager.calendarAuthorizationStatus) else { return }
+                Task { await calendarManager.checkCalendarAuthorization() }
+            }
+
             Section(header: Text("Permissions")) {
                 CalendarPermissionRow(entity: .event, status: calendarManager.calendarAuthorizationStatus) {
                     await calendarManager.checkCalendarAuthorization()
@@ -4001,58 +4029,13 @@ struct CalendarSettings: View {
             }
 
             if calendarManager.access.canShowSettings {
-                Defaults.Toggle(key: .showCalendar) {
-                    Text("Show calendar")
-                }
-                .settingsHighlight(id: highlightID("Show calendar"))
-                // "Show beside music player" is gone: the player moved to the
-                // Now Playing tab, so the calendar has Home to itself. The
-                // `showCalendarBesideMusicPlayer` key stays, unread, so the
-                // stored value and upstream's references to it keep working.
-
-                Defaults.Toggle(key: .showCalendarDatePicker) {
-                    Text("Show date picker")
-                }
-                .disabled(!showCalendar)
-                .settingsHighlight(id: highlightID("Show date picker"))
-                Text("When the calendar has the Home tab to itself, turn this off to show only the day's events.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Picker("Calendar view", selection: $calendarViewMode) {
-                        ForEach(CalendarViewMode.allCases) { viewMode in
-                            Text(viewMode.displayName).tag(viewMode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .disabled(!showCalendar || !showCalendarDatePicker)
-
-                    Text(calendarViewMode.description)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .settingsHighlight(id: highlightID("Calendar view"))
-
-                Section(header: Text("Event List")) {
-                    Toggle("Hide completed reminders", isOn: $hideCompletedReminders)
-                        .settingsHighlight(id: highlightID("Hide completed reminders"))
-                        .disabled(!calendarManager.hasReminderAccess)
-                    Toggle("Show full event titles", isOn: $showFullEventTitles)
-                        .settingsHighlight(id: highlightID("Show full event titles"))
-                    Toggle("Auto-scroll to next event", isOn: $autoScrollToNextEvent)
-                        .settingsHighlight(id: highlightID("Auto-scroll to next event"))
-                }
 
                 Section(header: Text("All-Day Events")) {
                     Toggle("Hide all-day events", isOn: $hideAllDayEvents)
                         .settingsHighlight(id: highlightID("Hide all-day events"))
                         .disabled(!showCalendar)
 
-                    Text("Turn this off to include all-day entries in the notch calendar and reminder live activity.")
+                    Text("Turn this off to include all-day entries in the Home tab's event dots and the reminder live activity.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -4063,6 +4046,12 @@ struct CalendarSettings: View {
                         Text("Enable reminder live activity")
                     }
                     .settingsHighlight(id: highlightID("Enable reminder live activity"))
+
+                    // Moved here from the retired "Event List" section: the
+                    // live activity is what still reads it.
+                    Toggle("Hide completed reminders", isOn: $hideCompletedReminders)
+                        .settingsHighlight(id: highlightID("Hide completed reminders"))
+                        .disabled(!calendarManager.hasReminderAccess)
 
                     SettingsSegmentedPicker(
                         "Countdown style",

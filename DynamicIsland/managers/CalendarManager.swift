@@ -226,6 +226,30 @@ class CalendarManager: ObservableObject {
         await updateLockScreenEvents(force: true)
     }
 
+    /// Days in `range` that hold at least one event from the selected
+    /// calendars, for the dots in the Home tab's month. Reminders are left out
+    /// and all-day events follow "Hide all-day events". Empty without calendar
+    /// access; this never asks for it.
+    func eventDays(in range: DateInterval) async -> Set<Date> {
+        // Read from EventKit rather than `calendarAuthorizationStatus`, which
+        // stays at its initial `.notDetermined` until something refreshes it
+        // (the Calendar settings page): right after launch the dots would
+        // otherwise be missing although access was granted.
+        guard CalendarAccess.canRead(EKEventStore.authorizationStatus(for: .event)) else { return [] }
+        let hideAllDay = Defaults[.hideAllDayEvents]
+        let events = await calendarService.events(
+            from: range.start,
+            to: range.end,
+            calendars: selectedCalendars.map { $0.id }
+        )
+        let intervals = events.compactMap { event -> (start: Date, end: Date)? in
+            if case .reminder = event.type { return nil }
+            if hideAllDay, event.isAllDay { return nil }
+            return (event.start, event.end)
+        }
+        return HomeEventDays.days(covering: intervals, within: range, calendar: .current)
+    }
+
     static func startOfDay(_ date: Date) -> Date {
         Calendar.current.startOfDay(for: date)
     }

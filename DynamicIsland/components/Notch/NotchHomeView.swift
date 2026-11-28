@@ -954,11 +954,11 @@ struct NotchHomeView: View {
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
     @ObservedObject private var extensionNotchExperienceManager = ExtensionNotchExperienceManager.shared
+    @ObservedObject private var dayClock = HomeDayClock.shared
     @Default(.showCalendar) private var showCalendar
+    @Default(.showMirror) private var showMirror
     @Default(.lyricsPanelWidth) private var lyricsPanelWidth
     @Default(.lyricsPanelOffset) private var lyricsPanelOffset
-    @State private var showCalendarDeferred = false
-    @State private var calendarSyncGeneration = 0
     let albumArtNamespace: Namespace.ID
 
     var body: some View {
@@ -966,28 +966,13 @@ struct NotchHomeView: View {
             if !coordinator.firstLaunch {
                 mainContent
                     .onAppear {
-                        syncCalendarDeferred()
-                    }
-                    .onChange(of: showCalendar) { _, newValue in
-                        syncCalendarDeferred()
+                        // Opening on a new day turns the page even if the
+                        // day-change notification was missed.
+                        dayClock.refresh()
                     }
             }
         }
         .transition(.opacity)
-    }
-
-    private func syncCalendarDeferred() {
-        guard showCalendar else {
-            showCalendarDeferred = false
-            calendarSyncGeneration &+= 1
-            return
-        }
-        let generation = calendarSyncGeneration
-        DispatchQueue.main.async {
-            if generation == calendarSyncGeneration {
-                showCalendarDeferred = true
-            }
-        }
     }
 
     private var mainContent: some View {
@@ -1002,22 +987,32 @@ struct NotchHomeView: View {
                     MinimalisticMusicPlayerView(albumArtNamespace: albumArtNamespace)
                 }
             } else {
-                // Normal mode: the calendar and the mirror. The music player
-                // has its own tab (NotchNowPlayingView).
-                HStack(alignment: .top, spacing: SideLyricsLayout.hStackSpacing) {
-                    if showCalendar && showCalendarDeferred {
-                        StandaloneCalendarView()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .onHover { isHovering in
-                                vm.isHoveringCalendar = isHovering
-                            }
-                            .environmentObject(vm)
+                // Normal mode: the date and weather, the month, and a third
+                // column (the mirror, when on). The music player has its own
+                // tab (NotchNowPlayingView). The 3-day/week/month agenda,
+                // StandaloneCalendarView, is no longer drawn here.
+                HStack(alignment: .top, spacing: HomeLayout.columnSpacing) {
+                    HomeDayColumn(date: dayClock.today)
+
+                    if showCalendar {
+                        homeColumnSeparator
+                        HomeMonthColumn(date: dayClock.today)
                     }
 
+                    // The third column's room. Left empty rather than given
+                    // to the first two, so they keep their widths when it is
+                    // filled; the mirror sits at its end meanwhile.
+                    Spacer(minLength: 0)
+
                     if mirrorIsVisible {
+                        homeColumnSeparator
                         cameraPreview
+                            .frame(maxHeight: .infinity, alignment: .top)
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                // The notch is black whatever the system appearance.
+                .environment(\.colorScheme, .dark)
             }
         }
         .transition(.opacity.animation(.smooth.speed(0.9))
@@ -1048,7 +1043,14 @@ struct NotchHomeView: View {
     }
 
     private var mirrorIsVisible: Bool {
-        Defaults[.showMirror] && webcamManager.cameraAvailable && vm.notchState == .open
+        showMirror && webcamManager.cameraAvailable && vm.notchState == .open
+    }
+
+    private var homeColumnSeparator: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.1))
+            .frame(width: HomeLayout.separatorWidth)
+            .frame(maxHeight: .infinity)
     }
 
     private var cameraPreview: some View {
