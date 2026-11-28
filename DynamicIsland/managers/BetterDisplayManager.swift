@@ -97,9 +97,34 @@ final class BetterDisplayManager: ObservableObject {
     /// real boost, it only keeps a nonsensical reply from reaching the integer conversion in the HUD.
     private static let maximumPlausibleCombinedBrightness: Double = 100
 
-    /// Bumped by every HUD dispatch and when listening stops, so that a combined-brightness reply
-    /// still in flight is dropped once something newer has been shown.
-    private var combinedBrightnessQueryGeneration = 0
+    /// Staleness markers for combined-brightness replies still in flight. Each display has its own
+    /// generation, bumped whenever a HUD is shown for it, so a reply is dropped once that display
+    /// has shown something newer while another display's events leave it alone. The epoch
+    /// invalidates every display at once.
+    private var brightnessQueryEpoch = 0
+    private var brightnessQueryGenerations: [Int: Int] = [:]
+
+    private struct BrightnessQueryToken: Equatable {
+        let epoch: Int
+        let generation: Int
+    }
+
+    /// Marks any combined-brightness reply in flight for `displayID` as superseded. An event with
+    /// no display ID is shown on every screen, so it supersedes them all.
+    private func supersedeBrightnessQuery(displayID: Int?) {
+        if let displayID {
+            brightnessQueryGenerations[displayID, default: 0] += 1
+        } else {
+            brightnessQueryEpoch += 1
+        }
+    }
+
+    private func brightnessQueryToken(displayID: Int) -> BrightnessQueryToken {
+        BrightnessQueryToken(
+            epoch: brightnessQueryEpoch,
+            generation: brightnessQueryGenerations[displayID, default: 0]
+        )
+    }
 
     // Notification names
     private static let osdNotificationName = NSNotification.Name("com.betterdisplay.BetterDisplay.osd")
@@ -213,7 +238,7 @@ final class BetterDisplayManager: ObservableObject {
             NSLog("⏹ BetterDisplay OSD listener stopped")
         }
         // A query still in flight must not show a HUD once the integration is off.
-        combinedBrightnessQueryGeneration += 1
+        brightnessQueryEpoch += 1
     }
 
     // MARK: - OSD Handling
@@ -280,7 +305,7 @@ final class BetterDisplayManager: ObservableObject {
             // for the level it is actually showing, and fall back to `value / maxValue` if it does
             // not answer. Other brightness targets keep the plain 0...1 normalization.
             guard osd.controlTarget == "combinedBrightness", let displayID = osd.displayID else {
-                combinedBrightnessQueryGeneration += 1
+                supersedeBrightnessQuery(displayID: osd.displayID)
                 dispatchBrightnessHUD(value: normalizedValue, customSymbol: icon, onScreen: targetScreen)
                 return
             }
@@ -288,11 +313,11 @@ final class BetterDisplayManager: ObservableObject {
             // number never flickers between two scales. Replies normally arrive in order; if one
             // for an older key press does turn up late, it is dropped instead of overwriting the
             // newer level.
-            combinedBrightnessQueryGeneration += 1
-            let generation = combinedBrightnessQueryGeneration
+            supersedeBrightnessQuery(displayID: displayID)
+            let token = brightnessQueryToken(displayID: displayID)
             fetchCombinedBrightness(displayID: displayID) { [weak self] reported in
                 guard let self,
-                      generation == self.combinedBrightnessQueryGeneration,
+                      token == self.brightnessQueryToken(displayID: displayID),
                       self.isBetterDisplayIntegrationEnabled, self.isRunning
                 else { return }
                 self.dispatchBrightnessHUD(
@@ -308,40 +333,40 @@ final class BetterDisplayManager: ObservableObject {
                 return
             }
             let isMuted = osd.controlTarget == "mute" || osd.systemIconID == 4
-            dispatchVolumeHUD(value: normalizedValue, isMuted: isMuted, onScreen: targetScreen)
+            dispatchVolumeHUD(value: normalizedValue, isMuted: isMuted, displayID: osd.displayID, onScreen: targetScreen)
 
         case .other:
             // For unsupported control targets (contrast, gamma, temperature, etc.),
             // show a generic brightness-style HUD if the user has brightness HUD enabled
             let icon = isExternalDisplay ? "display" : osd.customSymbol
-            combinedBrightnessQueryGeneration += 1
+            supersedeBrightnessQuery(displayID: osd.displayID)
             dispatchBrightnessHUD(value: normalizedValue, customSymbol: icon, onScreen: targetScreen)
         }
     }
 
     // MARK: - HUD Dispatch (mirrors SystemChangesObserver logic)
 
-    private func dispatchVolumeHUD(value: CGFloat, isMuted: Bool, onScreen targetScreen: NSScreen? = nil) {
+    private func dispatchVolumeHUD(value: CGFloat, isMuted: Bool, displayID: Int?, onScreen targetScreen: NSScreen? = nil) {
         if HUDSuppressionCoordinator.shared.shouldSuppressVolumeHUD { return }
 
         // Each branch that shows a volume HUD makes a combined-brightness reply still in flight
         // the older update. A volume event that shows nothing leaves that reply alone.
         if Defaults[.enableCircularHUD] {
-            combinedBrightnessQueryGeneration += 1
+            supersedeBrightnessQuery(displayID: displayID)
             CircularHUDWindowManager.shared.show(type: .volume, value: value, onScreen: targetScreen)
             return
         }
         if Defaults[.enableVerticalHUD] {
-            combinedBrightnessQueryGeneration += 1
+            supersedeBrightnessQuery(displayID: displayID)
             VerticalHUDWindowManager.shared.show(type: .volume, value: value, icon: "", onScreen: targetScreen)
             return
         }
         if Defaults[.enableCustomOSD] && Defaults[.enableOSDVolume] {
-            combinedBrightnessQueryGeneration += 1
+            supersedeBrightnessQuery(displayID: displayID)
             CustomOSDWindowManager.shared.showVolume(value: value, onScreen: targetScreen)
         }
         if Defaults[.enableSystemHUD] && !Defaults[.enableCustomOSD] && !Defaults[.enableVerticalHUD] && !Defaults[.enableCircularHUD] {
-            combinedBrightnessQueryGeneration += 1
+            supersedeBrightnessQuery(displayID: displayID)
             coordinator?.toggleSneakPeek(
                 status: true,
                 type: .volume,
