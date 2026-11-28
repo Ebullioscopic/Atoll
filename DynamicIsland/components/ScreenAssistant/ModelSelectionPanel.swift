@@ -129,6 +129,9 @@ struct ModelSelectionView: View {
     @State private var claudeApiKey: String = KeychainAIKeyStore.shared.value(.claude)
     @State private var localEndpoint: String = Defaults[.localModelEndpoint]
     @State private var groqApiKey: String = KeychainAIKeyStore.shared.value(.groq)
+    @State private var openaiBaseURL: String = Defaults[.openaiBaseURL]
+    @State private var openaiCompatibleApiKey: String = KeychainAIKeyStore.shared.value(.openaiCompatible)
+    @State private var openaiCustomModelID: String = Defaults[.openaiCustomModelID]
     
     @State private var showingApiKeyAlert = false
     /// Set when a Keychain write fails, which keeps the panel open — see
@@ -259,7 +262,10 @@ struct ModelSelectionView: View {
                             openaiApiKey: $openaiApiKey,
                             claudeApiKey: $claudeApiKey,
                             localEndpoint: $localEndpoint,
-                            groqApiKey: $groqApiKey
+                            groqApiKey: $groqApiKey,
+                            openaiBaseURL: $openaiBaseURL,
+                            openaiCompatibleApiKey: $openaiCompatibleApiKey,
+                            openaiCustomModelID: $openaiCustomModelID
                         )
                     }
                 }
@@ -307,7 +313,9 @@ struct ModelSelectionView: View {
         case .gemini:
             return !geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .openai:
+            guard OpenAICompatibleEndpoint.chatCompletionsURL(baseURL: openaiBaseURL) != nil else { return false }
             return !openaiApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                || !OpenAICompatibleEndpoint.isOpenAI(openaiBaseURL)
         case .claude:
             return !claudeApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .local:
@@ -328,13 +336,16 @@ struct ModelSelectionView: View {
         claudeApiKey = keyStore.value(.claude)
         localEndpoint = Defaults[.localModelEndpoint]
         groqApiKey = keyStore.value(.groq)
+        openaiBaseURL = Defaults[.openaiBaseURL]
+        openaiCompatibleApiKey = keyStore.value(.openaiCompatible)
+        openaiCustomModelID = Defaults[.openaiCustomModelID]
     }
     
     private func saveConfiguration() {
         ensureValidModelSelection()
 
         // Snapshot what is there before writing anything, so a failure partway
-        // through the four accounts can be rolled back instead of leaving some
+        // through the accounts can be rolled back instead of leaving some
         // accounts on the new value and others still on the old one.
         let previousValues: [AIKeyAccount: String] = Dictionary(
             uniqueKeysWithValues: AIKeyAccount.allCases.map { ($0, keyStore.value($0)) }
@@ -343,7 +354,8 @@ struct ModelSelectionView: View {
             (.gemini, geminiApiKey),
             (.openai, openaiApiKey),
             (.claude, claudeApiKey),
-            (.groq, groqApiKey)
+            (.groq, groqApiKey),
+            (.openaiCompatible, openaiCompatibleApiKey)
         ]
 
         var succeeded: [AIKeyAccount] = []
@@ -381,6 +393,8 @@ struct ModelSelectionView: View {
         Defaults[.selectedAIModel] = selectedModel
         Defaults[.enableThinkingMode] = enableThinking
         Defaults[.localModelEndpoint] = localEndpoint
+        Defaults[.openaiBaseURL] = openaiBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        Defaults[.openaiCustomModelID] = openaiCustomModelID.trimmingCharacters(in: .whitespacesAndNewlines)
 
         closePanel()
 
@@ -523,6 +537,9 @@ struct ApiConfigurationSection: View {
     @Binding var claudeApiKey: String
     @Binding var localEndpoint: String
     @Binding var groqApiKey: String
+    @Binding var openaiBaseURL: String
+    @Binding var openaiCompatibleApiKey: String
+    @Binding var openaiCustomModelID: String
     
     var body: some View {
         VStack(spacing: 12) {
@@ -541,6 +558,31 @@ struct ApiConfigurationSection: View {
                     placeholder: "Enter your OpenAI API key",
                     value: $openaiApiKey,
                     helpText: "Get your API key from OpenAI Platform"
+                )
+
+                ApiKeyField(
+                    title: "Base URL",
+                    placeholder: "https://api.openai.com/v1",
+                    value: $openaiBaseURL,
+                    helpText: "Change to use an OpenAI-compatible proxy or local server. Use https, or http only for a server on this Mac.",
+                    isSecure: false
+                )
+
+                if !OpenAICompatibleEndpoint.isOpenAI(openaiBaseURL) {
+                    ApiKeyField(
+                        title: "Server API key",
+                        placeholder: "Optional",
+                        value: $openaiCompatibleApiKey,
+                        helpText: "Sent only to the base URL above. Your OpenAI API key is only ever sent to OpenAI."
+                    )
+                }
+
+                ApiKeyField(
+                    title: "Custom model ID",
+                    placeholder: "Optional",
+                    value: $openaiCustomModelID,
+                    helpText: "Sent instead of the model picked above, for example a model name on your own server.",
+                    isSecure: false
                 )
                 
             case .claude:
@@ -576,10 +618,10 @@ struct ApiConfigurationSection: View {
 
 // MARK: - API Key Field
 struct ApiKeyField: View {
-    let title: String
-    let placeholder: String
+    let title: LocalizedStringKey
+    let placeholder: LocalizedStringKey
     @Binding var value: String
-    let helpText: String
+    let helpText: LocalizedStringKey
     var isSecure: Bool = true
     
     var body: some View {

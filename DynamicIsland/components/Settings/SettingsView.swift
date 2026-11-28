@@ -236,6 +236,7 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .general, title: "Enable gestures", keywords: ["gestures", "trackpad"], highlightID: SettingsTab.general.highlightID(for: "Enable gestures")),
         SettingsSearchEntry(tab: .general, title: "Close gesture", keywords: ["pinch", "swipe"], highlightID: SettingsTab.general.highlightID(for: "Close gesture")),
         SettingsSearchEntry(tab: .general, title: "Reverse swipe gestures", keywords: ["reverse", "swipe", "media"], highlightID: SettingsTab.general.highlightID(for: "Reverse swipe gestures")),
+        SettingsSearchEntry(tab: .general, title: "Swipe between tabs", keywords: ["swipe", "tabs", "trackpad", "gesture"], highlightID: SettingsTab.general.highlightID(for: "Swipe between tabs")),
         SettingsSearchEntry(tab: .general, title: "Reverse scroll gestures", keywords: ["reverse", "scroll", "open", "close"], highlightID: SettingsTab.general.highlightID(for: "Reverse scroll gestures")),
         SettingsSearchEntry(tab: .general, title: "Arrow key seek", keywords: ["arrow", "keyboard", "key", "seek", "scrub", "rewind"], highlightID: SettingsTab.general.highlightID(for: "Arrow key seek")),
         SettingsSearchEntry(tab: .general, title: "Extend hover area", keywords: ["hover", "cursor"], highlightID: SettingsTab.general.highlightID(for: "Extend hover area")),
@@ -244,7 +245,9 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .general, title: "Open notch on hover", keywords: ["hover to open", "auto open"], highlightID: SettingsTab.general.highlightID(for: "Open notch on hover")),
         SettingsSearchEntry(tab: .general, title: "Notch animation speed", keywords: ["animation", "speed", "notch"], highlightID: SettingsTab.general.highlightID(for: "Notch animation speed")),
         SettingsSearchEntry(tab: .general, title: "External display style", keywords: ["dynamic island", "pill", "external display", "non-notch", "floating", "capsule"], highlightID: SettingsTab.general.highlightID(for: "External display style")),
+        SettingsSearchEntry(tab: .general, title: "Island top margin", keywords: ["dynamic island", "pill", "gap", "offset", "menu bar", "external display"], highlightID: SettingsTab.general.highlightID(for: "Island top margin")),
         SettingsSearchEntry(tab: .general, title: "Hide until hovered", keywords: ["hide", "hover", "external", "non-notch", "auto hide", "slide"], highlightID: SettingsTab.general.highlightID(for: "Hide until hovered")),
+        SettingsSearchEntry(tab: .general, title: "Open the full notch when hovered", keywords: ["hide", "hover", "external", "non-notch", "open directly", "expand"], highlightID: SettingsTab.general.highlightID(for: "Open the full notch when hovered")),
         SettingsSearchEntry(tab: .general, title: "Notch display height", keywords: ["display height", "menu bar size"], highlightID: SettingsTab.general.highlightID(for: "Notch display height")),
         SettingsSearchEntry(tab: .general, title: "Export Settings", keywords: ["export", "backup", "save settings", "share settings", "json"], highlightID: nil),
         SettingsSearchEntry(tab: .general, title: "Import Settings", keywords: ["import", "restore", "load settings", "settings file", "json"], highlightID: nil),
@@ -351,6 +354,8 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .calendar, title: "Show time remaining", keywords: ["calendar widget", "remaining"], highlightID: SettingsTab.calendar.highlightID(for: "Show time remaining")),
         SettingsSearchEntry(tab: .calendar, title: "Show start time after event begins", keywords: ["calendar widget", "start time"], highlightID: SettingsTab.calendar.highlightID(for: "Show start time after event begins")),
         SettingsSearchEntry(tab: .calendar, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.calendar.highlightID(for: "Chip color")),
+        SettingsSearchEntry(tab: .calendar, title: "Show date picker", keywords: ["calendar", "minimal", "month", "week"], highlightID: SettingsTab.calendar.highlightID(for: "Show date picker")),
+        SettingsSearchEntry(tab: .calendar, title: "Show beside music player", keywords: ["calendar", "music", "hide", "home"], highlightID: SettingsTab.calendar.highlightID(for: "Show beside music player")),
         SettingsSearchEntry(tab: .calendar, title: "Hide all-day events", keywords: ["calendar", "all-day"], highlightID: SettingsTab.calendar.highlightID(for: "Hide all-day events")),
         SettingsSearchEntry(tab: .calendar, title: "Hide completed reminders", keywords: ["reminder", "completed"], highlightID: SettingsTab.calendar.highlightID(for: "Hide completed reminders")),
         SettingsSearchEntry(tab: .calendar, title: "Show full event titles", keywords: ["calendar", "titles"], highlightID: SettingsTab.calendar.highlightID(for: "Show full event titles")),
@@ -393,6 +398,7 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .lockScreen, title: "Show media app icon", keywords: ["app icon", "media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show media app icon"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Show panel border", keywords: ["panel border"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show panel border"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Always show volume control", keywords: ["volume", "slider", "lock screen", "media output", "accessibility"], highlightID: SettingsTab.lockScreen.highlightID(for: "Always show volume control"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Open player with large album art", keywords: ["expanded", "large album art", "artwork"], highlightID: SettingsTab.lockScreen.highlightID(for: "Open player with large album art"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Enable media panel blur", keywords: ["blur", "media panel"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable media panel blur"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen timer", keywords: ["timer widget", "lock screen timer"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen timer"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer surface"), lockScreenSection: .widgets),
@@ -402,6 +408,8 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen weather", keywords: ["weather widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen weather"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Widget layout", keywords: ["inline", "circular", "widget layout", "weather layout", "status widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Widget layout"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Weather data provider", keywords: ["wttr", "open meteo"], highlightID: SettingsTab.lockScreen.highlightID(for: "Weather data provider"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Hide widgets during screen saver", keywords: ["screensaver", "screen saver", "immersive"], highlightID: SettingsTab.lockScreen.highlightID(for: "Hide widgets during screen saver"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Use a custom location", keywords: ["city", "location", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use a custom location"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Temperature unit", keywords: ["celsius", "fahrenheit"], highlightID: SettingsTab.lockScreen.highlightID(for: "Temperature unit"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Show location label", keywords: ["location", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show location label"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Show charging status", keywords: ["charging", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging status"), lockScreenSection: .widgets),
@@ -427,6 +435,7 @@ private enum SettingsSearchIndex {
 
         // Shortcuts
         SettingsSearchEntry(tab: .shortcuts, title: "Enable global keyboard shortcuts", keywords: ["keyboard", "shortcut"], highlightID: SettingsTab.shortcuts.highlightID(for: "Enable global keyboard shortcuts")),
+        SettingsSearchEntry(tab: .shortcuts, title: "Close automatically after 3 seconds", keywords: ["toggle notch open", "auto close", "auto hide", "shortcut", "hotkey"], highlightID: SettingsTab.shortcuts.highlightID(for: "Close automatically after 3 seconds")),
 
         // Timer
         SettingsSearchEntry(tab: .timer, title: "Enable timer feature", keywords: ["timer", "enable"], highlightID: SettingsTab.timer.highlightID(for: "Enable timer feature")),
@@ -454,6 +463,8 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .stats, title: "OpenRouter Provider", keywords: ["llm", "openrouter", "provider", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "OpenRouter Provider")),
         SettingsSearchEntry(tab: .stats, title: "OpenRouter API Key", keywords: ["llm", "openrouter", "api", "key", "token"], highlightID: SettingsTab.stats.highlightID(for: "OpenRouter API Key")),
         SettingsSearchEntry(tab: .stats, title: "OpenRouter Per-model Analytics", keywords: ["llm", "openrouter", "management", "key", "analytics"], highlightID: SettingsTab.stats.highlightID(for: "OpenRouter Per-model Analytics")),
+        SettingsSearchEntry(tab: .stats, title: "DeepSeek Provider", keywords: ["llm", "deepseek", "provider", "balance", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "DeepSeek Provider")),
+        SettingsSearchEntry(tab: .stats, title: "DeepSeek API Key", keywords: ["llm", "deepseek", "api", "key", "token"], highlightID: SettingsTab.stats.highlightID(for: "DeepSeek API Key")),
         SettingsSearchEntry(tab: .stats, title: "New API Accounts", keywords: ["llm", "new api", "newapi", "accounts", "key", "token"], highlightID: SettingsTab.stats.highlightID(for: "New API Accounts")),
         SettingsSearchEntry(tab: .stats, title: "Stop monitoring after closing the notch", keywords: ["stats", "auto stop"], highlightID: SettingsTab.stats.highlightID(for: "Stop monitoring after closing the notch")),
         SettingsSearchEntry(tab: .stats, title: "CPU Usage", keywords: ["cpu", "graph"], highlightID: SettingsTab.stats.highlightID(for: "CPU Usage")),
@@ -473,7 +484,6 @@ private enum SettingsSearchIndex {
 
         // Screen Assistant
         SettingsSearchEntry(tab: .screenAssistant, title: "Enable Screen Assistant", keywords: ["screen assistant", "ai"], highlightID: SettingsTab.screenAssistant.highlightID(for: "Enable Screen Assistant")),
-        SettingsSearchEntry(tab: .screenAssistant, title: "Display Mode", keywords: ["screen assistant", "mode"], highlightID: SettingsTab.screenAssistant.highlightID(for: "Display Mode")),
 
         // Color Picker
         SettingsSearchEntry(tab: .colorPicker, title: "Enable Color Picker", keywords: ["color picker", "eyedropper"], highlightID: SettingsTab.colorPicker.highlightID(for: "Enable Color Picker")),
@@ -1160,6 +1170,7 @@ struct GeneralSettings: View {
     @Default(.reverseSwipeGestures) var reverseSwipeGestures
     @Default(.reverseScrollGestures) var reverseScrollGestures
     @Default(.externalDisplayStyle) var externalDisplayStyle
+    @Default(.dynamicIslandTopMargin) var dynamicIslandTopMargin
     @Default(.hideNonNotchUntilHover) var hideNonNotchUntilHover
     @Default(.enableCaffeinate) var enableCaffeinate
     @Default(.caffeinateDefaultDuration) var caffeinateDefaultDuration
@@ -1196,11 +1207,14 @@ struct GeneralSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Enable Minimalistic UI"))
 
-                Defaults.Toggle(key: .showMinimalisticBatteryIndicator) {
-                    Text("Show battery indicator")
+                // Only applies to the minimalistic layout; the standard notch uses
+                // "Show battery indicator" in Battery settings (#930).
+                if enableMinimalisticUI {
+                    Defaults.Toggle(key: .showMinimalisticBatteryIndicator) {
+                        Text("Show battery in Minimalistic UI")
+                    }
+                    .settingsHighlight(id: highlightID("Show battery indicator in Minimalistic UI"))
                 }
-                .disabled(!enableMinimalisticUI)
-                .settingsHighlight(id: highlightID("Show battery indicator in Minimalistic UI"))
 
                 Defaults.Toggle(key: .showBatteryPercentInside) {
                     Text("Show battery percentage inside icon")
@@ -1215,6 +1229,16 @@ struct GeneralSettings: View {
                 .disabled(!showBatteryIndicator
                     || (enableMinimalisticUI && !showMinimalisticBatteryIndicator))
                 .settingsHighlight(id: highlightID("Show battery percentage inside icon"))
+
+                if !showBatteryIndicator {
+                    Text("Turn on Show battery indicator in Battery settings to use this.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if enableMinimalisticUI && !showMinimalisticBatteryIndicator {
+                    Text("Turn on Show battery in Minimalistic UI to use this.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             } header: {
                 Text("UI Mode")
             } footer: {
@@ -1433,6 +1457,15 @@ struct GeneralSettings: View {
                     .settingsHighlight(id: highlightID("Reverse swipe gestures"))
                 }
 
+                Defaults.Toggle(key: .swipeBetweenTabs) {
+                    Text("Swipe between tabs")
+                }
+                .settingsHighlight(id: highlightID("Swipe between tabs"))
+
+                Text("Swipe two fingers left or right over the tab bar to move to the tab on that side. Swipes over the notch's content are unchanged.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Defaults.Toggle(key: .closeGestureEnabled) {
                     Text("Close gesture")
                 }
@@ -1573,6 +1606,20 @@ struct GeneralSettings: View {
             Text(externalDisplayStyle.description)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if externalDisplayStyle == .dynamicIsland {
+                Slider(value: $dynamicIslandTopMargin, in: 0...12, step: 1) {
+                    HStack {
+                        Text("Island top margin")
+                        Spacer()
+                        Text("\(Int(dynamicIslandTopMargin)) pt")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: dynamicIslandTopMargin) {
+                    NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
+                }
+                .settingsHighlight(id: highlightID("Island top margin"))
+            }
             Defaults.Toggle(key: .hideNonNotchUntilHover) {
                 Text("Hide until hovered on non-notch displays")
             }
@@ -1580,6 +1627,15 @@ struct GeneralSettings: View {
             Text("When enabled, the notch slides up and hides on external (non-notch) displays until you hover over it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if hideNonNotchUntilHover && openNotchOnHover {
+                Defaults.Toggle(key: .openFullNotchFromHidden) {
+                    Text("Open the full notch when hovered")
+                }
+                .settingsHighlight(id: highlightID("Open the full notch when hovered"))
+                Text("Skips revealing the closed notch first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         } header: {
             Text("Notch behavior")
         }
@@ -2360,7 +2416,8 @@ private struct HUDAndOSDSettingsView: View {
                                 },
                                 openSettingsAction: {
                                     accessibilityPermission.openSystemSettings()
-                                }
+                                },
+                                footnote: SettingsPermissionCallout.accessibilityStaleEntryHint
                             )
                         } header: {
                             Text("Accessibility")
@@ -2479,7 +2536,8 @@ private struct HUDAndOSDSettingsView: View {
                                 },
                                 openSettingsAction: {
                                     accessibilityPermission.openSystemSettings()
-                                }
+                                },
+                                footnote: SettingsPermissionCallout.accessibilityStaleEntryHint
                             )
                         } header: {
                             Text("Accessibility")
@@ -2540,6 +2598,7 @@ private struct HUDAndOSDSettingsView: View {
         }
         .navigationTitle("Controls")
         .onAppear {
+            accessibilityPermission.refreshStatus()
             if #unavailable(macOS 26.0), verticalHUDMaterial == .liquid {
                 verticalHUDMaterial = .frosted
                 verticalHUDLiquidGlassCustomizationMode = .standard
@@ -2750,7 +2809,7 @@ private struct ExternalDisplayIntegrationsSection: View {
 
                     Text(
                         enableExternalVolumeControlListener
-                        ? "Atoll's built-in volume key interception is disabled while external volume listening is on. Volume HUD/OSD will follow \(thirdPartyDDCProvider.displayName) payloads."
+                        ? "While sound plays through a display, the volume keys are left to \(thirdPartyDDCProvider.displayName) and Atoll shows its volume events. With built-in speakers or Bluetooth audio, Atoll handles the volume keys itself."
                         : "Atoll keeps native volume key interception. External provider volume payloads are ignored while this is off."
                     )
                     .font(.caption)
@@ -2902,6 +2961,7 @@ private struct DevicesSettingsView: View {
                 Defaults.Toggle(key: .showAirPodsListeningModeChanges) {
                     Text("Show AirPods listening mode changes")
                 }
+                .help("Reads the system log while AirPods are connected, so macOS may ask for Developer Tools access.")
                 .settingsHighlight(id: highlightID("Show AirPods listening mode changes"))
                 VStack(alignment: .leading, spacing: 12) {
                     Text("HUD icon style")
@@ -2994,7 +3054,8 @@ struct HUD: View {
                     SettingsPermissionCallout(
                         message: "Accessibility permission lets Dynamic Island replace the native volume, brightness, and keyboard HUDs.",
                         requestAction: { accessibilityPermission.requestAuthorizationPrompt() },
-                        openSettingsAction: { accessibilityPermission.openSystemSettings() }
+                        openSettingsAction: { accessibilityPermission.openSystemSettings() },
+                        footnote: SettingsPermissionCallout.accessibilityStaleEntryHint
                     )
                 } header: {
                     Text("Accessibility")
@@ -3807,7 +3868,9 @@ struct Media: View {
 struct CalendarSettings: View {
     @ObservedObject private var calendarManager = CalendarManager.shared
     @Default(.showCalendar) var showCalendar: Bool
+    @Default(.showCalendarBesideMusicPlayer) private var showCalendarBesideMusicPlayer
     @Default(.calendarViewMode) var calendarViewMode: CalendarViewMode
+    @Default(.showCalendarDatePicker) private var showCalendarDatePicker
     @Default(.enableLyrics) private var enableLyrics
     @Default(.enableReminderLiveActivity) var enableReminderLiveActivity
     @Default(.reminderPresentationStyle) var reminderPresentationStyle
@@ -3879,12 +3942,31 @@ struct CalendarSettings: View {
                     Text("Show calendar")
                 }
                 .settingsHighlight(id: highlightID("Show calendar"))
-                if enableLyrics {
+                Defaults.Toggle(key: .showCalendarBesideMusicPlayer) {
+                    Text("Show beside music player")
+                }
+                .disabled(!showCalendar)
+                .settingsHighlight(id: highlightID("Show beside music player"))
+                Text("Turn this off to give the music player the whole Home tab. The calendar still appears there when the player is hidden.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if enableLyrics && showCalendarBesideMusicPlayer {
                     Text("Lyrics are on too, so the two share the notch and lyrics drop to a single line under the artist name.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+
+                Defaults.Toggle(key: .showCalendarDatePicker) {
+                    Text("Show date picker")
+                }
+                .disabled(!showCalendar)
+                .settingsHighlight(id: highlightID("Show date picker"))
+                Text("When the calendar has the Home tab to itself, turn this off to show only the day's events.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 VStack(alignment: .leading, spacing: 6) {
                     Picker("Calendar view", selection: $calendarViewMode) {
@@ -3893,7 +3975,7 @@ struct CalendarSettings: View {
                         }
                     }
                     .pickerStyle(.segmented)
-                    .disabled(!showCalendar)
+                    .disabled(!showCalendar || !showCalendarDatePicker)
 
                     Text(calendarViewMode.description)
                         .font(.caption)
@@ -5125,7 +5207,8 @@ struct Appearance: View {
                     "Use music visualizer spectrogram",
                     isOn: $useMusicVisualizer.animation()
                 )
-                .disabled(true)
+                // Turning it off shows a custom animation, so there has to be one to show.
+                .disabled(useMusicVisualizer && customVisualizers.isEmpty)
                 if !useMusicVisualizer {
                     if customVisualizers.count > 0 {
                         Picker(
@@ -5137,7 +5220,7 @@ struct Appearance: View {
                                 id: \.self
                             ) { visualizer in
                                 Text(visualizer.name)
-                                    .tag(visualizer)
+                                    .tag(Optional(visualizer))
                             }
                         }
                     } else {
@@ -5150,10 +5233,7 @@ struct Appearance: View {
                     }
                 }
             } header: {
-                HStack {
-                    Text("Custom music live activity animation")
-                    customBadge(text: "Coming soon")
-                }
+                Text("Custom music live activity animation")
             }
 
             Section {
@@ -5209,9 +5289,12 @@ struct Appearance: View {
                             if selectedListVisualizer != nil {
                                 let visualizer = selectedListVisualizer!
                                 selectedListVisualizer = nil
-                                customVisualizers.remove(at: customVisualizers.firstIndex(of: visualizer)!)
-                                if visualizer == selectedVisualizer && customVisualizers.count > 0 {
-                                    selectedVisualizer = customVisualizers[0]
+                                customVisualizers.removeAll { $0 == visualizer }
+                                if visualizer == selectedVisualizer {
+                                    selectedVisualizer = customVisualizers.first
+                                }
+                                if customVisualizers.isEmpty {
+                                    useMusicVisualizer = true
                                 }
                             }
                         } label: {
@@ -5255,15 +5338,19 @@ struct Appearance: View {
                             }
 
                             Button {
+                                guard let animationURL = CustomVisualizer.animationURL(from: url) else { return }
                                 let visualizer: CustomVisualizer = .init(
                                     UUID: UUID(),
-                                    name: name,
-                                    url: URL(string: url)!,
+                                    name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    url: animationURL,
                                     speed: speed
                                 )
 
                                 if !customVisualizers.contains(visualizer) {
                                     customVisualizers.append(visualizer)
+                                }
+                                if selectedVisualizer == nil {
+                                    selectedVisualizer = visualizer
                                 }
 
                                 isPresented.toggle()
@@ -5272,6 +5359,10 @@ struct Appearance: View {
                                     .frame(maxWidth: .infinity, alignment: .center)
                             }
                             .buttonStyle(BorderedProminentButtonStyle())
+                            .disabled(
+                                name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    || CustomVisualizer.animationURL(from: url) == nil
+                            )
                         }
                     }
                     .textFieldStyle(RoundedBorderTextFieldStyle())
@@ -5797,6 +5888,57 @@ struct SettingsSegmentedPicker<Item: Hashable>: View {
     }
 }
 
+private struct LockScreenWeatherCustomLocationField: View {
+    @Default(.lockScreenWeatherCustomLocationName) private var savedName
+    @State private var query = ""
+    @State private var isSearching = false
+    @State private var didFail = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                TextField("City", text: $query, prompt: Text(savedName.isEmpty ? String(localized: "City") : savedName))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(search)
+                Button("Set", action: search)
+                    .disabled(isSearching || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            Text(statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var statusText: String {
+        if isSearching {
+            return String(localized: "Searching…")
+        }
+        if didFail {
+            return String(localized: "No city found with that name.")
+        }
+        if savedName.isEmpty {
+            return String(localized: "Weather uses this city instead of Location Services.")
+        }
+        return String(localized: "Showing weather for \(savedName).")
+    }
+
+    private func search() {
+        let text = query
+        guard !isSearching, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        isSearching = true
+        didFail = false
+        Task { @MainActor in
+            let location = await LockScreenWeatherManager.shared.setCustomLocation(named: text)
+            isSearching = false
+            didFail = location == nil
+            if location != nil {
+                query = ""
+            }
+        }
+    }
+}
+
 struct LockScreenSettings: View {
     @Default(.showMediaOutputControl) private var showMediaOutputControl
     @Default(.enableReminderLiveActivity) private var enableReminderLiveActivity
@@ -5818,6 +5960,7 @@ struct LockScreenSettings: View {
     @Default(.siriResponsivenessMode) private var siriResponsivenessMode
     @Default(.lockScreenWeatherWidgetStyle) private var lockScreenWeatherWidgetStyle
     @Default(.lockScreenWeatherProviderSource) private var lockScreenWeatherProviderSource
+    @Default(.lockScreenWeatherUsesCustomLocation) private var lockScreenWeatherUsesCustomLocation
     @Default(.lockScreenWeatherTemperatureUnit) private var lockScreenWeatherTemperatureUnit
     @Default(.lockScreenBatteryShowsCharging) private var lockScreenWeatherShowsCharging
     @Default(.lockScreenBatteryShowsBatteryGauge) private var lockScreenWeatherShowsBatteryGauge
@@ -6103,6 +6246,11 @@ struct LockScreenSettings: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+
+                    Defaults.Toggle(key: .lockScreenHideWidgetsDuringScreenSaver) {
+                        Text("Hide widgets during screen saver")
+                    }
+                    .settingsHighlight(id: highlightID("Hide widgets during screen saver"))
                 } header: {
                     Text("Appearance")
                 } footer: {
@@ -6160,6 +6308,18 @@ struct LockScreenSettings: View {
                             .opacity(enableLockScreenMediaWidget ? 1 : 0.5)
                             .settingsHighlight(id: highlightID("Enable media panel blur"))
                     }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Defaults.Toggle(key: .lockScreenMusicOpensExpanded) {
+                            Text("Open player with large album art")
+                        }
+                        .disabled(!enableLockScreenMediaWidget)
+                        .settingsHighlight(id: highlightID("Open player with large album art"))
+                        Text("Shows the expanded player as soon as the Mac locks, without changing the wallpaper. Click the album art to switch size.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
                     VStack(alignment: .leading, spacing: 4) {
                         Defaults.Toggle(key: .lockScreenMusicFullscreenArtworkEnabled) {
                             Text("Fullscreen artwork on right-click")
@@ -6272,6 +6432,15 @@ struct LockScreenSettings: View {
                         ) { $0.displayName }
                         .settingsHighlight(id: highlightID("Weather data provider"))
 
+                        Defaults.Toggle(key: .lockScreenWeatherUsesCustomLocation) {
+                            Text("Use a custom location")
+                        }
+                        .settingsHighlight(id: highlightID("Use a custom location"))
+
+                        if lockScreenWeatherUsesCustomLocation {
+                            LockScreenWeatherCustomLocationField()
+                        }
+
                         SettingsSegmentedPicker(
                             "Temperature unit",
                             selection: $lockScreenWeatherTemperatureUnit,
@@ -6318,6 +6487,10 @@ struct LockScreenSettings: View {
                             Text("Use colored gauges")
                         }
                         .settingsHighlight(id: highlightID("Use colored gauges"))
+
+                        Text("Colors the gauges in the circular layout and the icons in the inline layout.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 } header: {
                     Text("Weather Widget")
@@ -7330,6 +7503,11 @@ struct Shortcuts: View {
                 Section {
                     KeyboardShortcuts.Recorder("Toggle Notch Open:", name: .toggleNotchOpen)
                         .disabled(!enableShortcuts)
+                    Defaults.Toggle(key: .autoCloseNotchOpenedByShortcut) {
+                        Text("Close automatically after 3 seconds")
+                    }
+                    .disabled(!enableShortcuts)
+                    .settingsHighlight(id: highlightID("Close automatically after 3 seconds"))
                 } header: {
                     Text("Navigation")
                 } footer: {
@@ -7633,7 +7811,10 @@ struct TimerSettings: View {
         } header: {
             Text("Timer Feature")
         } footer: {
-            Text("Control timer availability, live activity behaviour, and whether the app mirrors timers started from the macOS Clock app.")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Control timer availability, live activity behaviour, and whether the app mirrors timers started from the macOS Clock app.")
+                Text("Mirroring Clock timers reads the system log, so macOS may ask for Developer Tools access.")
+            }
         }
     }
 
@@ -8206,6 +8387,7 @@ struct StatsSettings: View {
     @Default(.enableLLMUsageFeature) var enableLLMUsageFeature
     @Default(.enableNewAPIProvider) var enableNewAPIProvider
     @Default(.enableOpenRouterProvider) var enableOpenRouterProvider
+    @Default(.enableDeepSeekProvider) var enableDeepSeekProvider
     @Default(.statsStopWhenNotchCloses) var statsStopWhenNotchCloses
     @Default(.statsUpdateInterval) var statsUpdateInterval
     @Default(.showCpuGraph) var showCpuGraph
@@ -8223,6 +8405,9 @@ struct StatsSettings: View {
     @State private var accountPendingDeletion: NewAPIAccount?
     @State private var newAPIAccountErrorMessage: String?
     @State private var openRouterErrorMessage: String?
+    @State private var deepSeekAPIKey = ""
+    @State private var hasDeepSeekKey = false
+    @State private var deepSeekErrorMessage: String?
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.stats.highlightID(for: title)
@@ -8273,6 +8458,35 @@ struct StatsSettings: View {
             LLMUsageManager.shared.refreshAll(force: true)
         } catch {
             openRouterErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func saveDeepSeekKey() {
+        let trimmed = deepSeekAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            deepSeekErrorMessage = String(localized: "Enter a DeepSeek API key.")
+            return
+        }
+        do {
+            try DeepSeekKeychain.save(trimmed)
+            deepSeekAPIKey = ""
+            hasDeepSeekKey = true
+            deepSeekErrorMessage = nil
+            LLMUsageManager.shared.refreshAll(force: true)
+        } catch {
+            deepSeekErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func deleteDeepSeekKey() {
+        do {
+            try DeepSeekKeychain.delete()
+            deepSeekAPIKey = ""
+            hasDeepSeekKey = false
+            deepSeekErrorMessage = nil
+            LLMUsageManager.shared.refreshAll(force: true)
+        } catch {
+            deepSeekErrorMessage = error.localizedDescription
         }
     }
 
@@ -8351,6 +8565,14 @@ struct StatsSettings: View {
                     .onChange(of: enableOpenRouterProvider) { _, _ in
                         LLMUsageManager.shared.refreshAll(force: true)
                     }
+
+                    Defaults.Toggle(key: .enableDeepSeekProvider) {
+                        Text("DeepSeek")
+                    }
+                    .settingsHighlight(id: highlightID("DeepSeek Provider"))
+                    .onChange(of: enableDeepSeekProvider) { _, _ in
+                        LLMUsageManager.shared.refreshAll(force: true)
+                    }
                 } header: {
                     Text("LLM Providers")
                 } footer: {
@@ -8396,6 +8618,40 @@ struct StatsSettings: View {
                         .multilineTextAlignment(.trailing)
                         .foregroundStyle(.secondary)
                         .font(.caption)
+                }
+
+                if enableDeepSeekProvider {
+                    Section {
+                        SecureField(hasDeepSeekKey ? "Replace saved API key" : "API key", text: $deepSeekAPIKey)
+                            .textContentType(.password)
+                            .settingsHighlight(id: highlightID("DeepSeek API Key"))
+
+                        HStack {
+                            Button("Save DeepSeek Key") {
+                                saveDeepSeekKey()
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button("Remove Key", role: .destructive) {
+                                deleteDeepSeekKey()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!hasDeepSeekKey)
+                        }
+
+                        if let deepSeekErrorMessage {
+                            Text(deepSeekErrorMessage)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                    } header: {
+                        Text("DeepSeek")
+                    } footer: {
+                        Text("Shows your prepaid DeepSeek balance and warns when it is too low for API calls. The key is stored in the macOS Keychain.")
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                    }
                 }
 
                 Section {
@@ -8657,6 +8913,7 @@ struct StatsSettings: View {
         .onAppear {
             newAPIAccounts = Defaults[.newAPIAccounts]
             hasOpenRouterKey = OpenRouterKeychain.hasKey()
+            hasDeepSeekKey = DeepSeekKeychain.hasKey()
         }
         .sheet(isPresented: $isNewAPIEditorPresented) {
             NewAPIAccountEditor(account: editingNewAPIAccount) { account, apiKey in
@@ -9069,7 +9326,6 @@ struct ClipboardSettings: View {
 struct ScreenAssistantSettings: View {
     @ObservedObject var screenAssistantManager = ScreenAssistantManager.shared
     @Default(.enableScreenAssistant) var enableScreenAssistant
-    @Default(.screenAssistantDisplayMode) var screenAssistantDisplayMode
     /// The key itself lives in the Keychain, so only its presence is mirrored
     /// into view state — the secret is never held longer than an edit.
     private let keyStore: AIKeyStoring = KeychainAIKeyStore.shared
@@ -9180,19 +9436,6 @@ struct ScreenAssistantSettings: View {
                     }
 
                     HStack {
-                        Text("Display Mode")
-                        Spacer()
-                        Picker("", selection: $screenAssistantDisplayMode) {
-                            ForEach(ScreenAssistantDisplayMode.allCases, id: \.self) { mode in
-                                Text(mode.displayName).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .frame(minWidth: 100)
-                    }
-                    .settingsHighlight(id: highlightID("Display Mode"))
-
-                    HStack {
                         Text("Attached Files")
                         Spacer()
                         Text("\(screenAssistantManager.attachedFiles.count)")
@@ -9207,13 +9450,6 @@ struct ScreenAssistantSettings: View {
                     }
                 } header: {
                     Text("Configuration")
-                } footer: {
-                    switch screenAssistantDisplayMode {
-                    case .popover:
-                        Text("Popover mode shows the assistant as a dropdown attached to the AI button. Panel mode shows the assistant in a floating window near the notch.")
-                    case .panel:
-                        Text("Panel mode shows the assistant in a floating window near the notch. Popover mode shows the assistant as a dropdown attached to the AI button.")
-                    }
                 }
 
                 Section {
@@ -9462,7 +9698,8 @@ struct CustomOSDSettings: View {
                     SettingsPermissionCallout(
                         message: "Accessibility permission is needed to intercept system controls for the Custom OSD.",
                         requestAction: { accessibilityPermission.requestAuthorizationPrompt() },
-                        openSettingsAction: { accessibilityPermission.openSystemSettings() }
+                        openSettingsAction: { accessibilityPermission.openSystemSettings() },
+                        footnote: SettingsPermissionCallout.accessibilityStaleEntryHint
                     )
                 } header: {
                     Text("Accessibility")
@@ -9621,6 +9858,10 @@ struct SettingsPermissionCallout: View {
     let openSettingsButtonTitle: String
     let requestAction: () -> Void
     let openSettingsAction: () -> Void
+    let footnote: String?
+
+    /// macOS keeps showing a stale entry as enabled after the app's signature changes.
+    static let accessibilityStaleEntryHint = "Already on in System Settings? Remove Atoll from the Accessibility list with the − button, then add it again."
 
     init(
         title: String = "Accessibility permission required",
@@ -9630,7 +9871,8 @@ struct SettingsPermissionCallout: View {
         requestButtonTitle: String = "Request Access",
         openSettingsButtonTitle: String = "Open Settings",
         requestAction: @escaping () -> Void,
-        openSettingsAction: @escaping () -> Void
+        openSettingsAction: @escaping () -> Void,
+        footnote: String? = nil
     ) {
         self.title = title
         self.message = message
@@ -9640,6 +9882,7 @@ struct SettingsPermissionCallout: View {
         self.openSettingsButtonTitle = openSettingsButtonTitle
         self.requestAction = requestAction
         self.openSettingsAction = openSettingsAction
+        self.footnote = footnote
     }
 
     var body: some View {
@@ -9664,6 +9907,12 @@ struct SettingsPermissionCallout: View {
                 .buttonStyle(.bordered)
             }
             .controlSize(.small)
+
+            if let footnote {
+                Text(LocalizedStringKey(footnote))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -9840,6 +10089,16 @@ struct TerminalSettings: View {
                         }
                     }
                     .settingsHighlight(id: highlightID("Keep terminal open"))
+
+                    Defaults.Toggle(key: .terminalOpenWhileCommandRuns) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Open to terminal while a command runs")
+                            Text("The notch opens on the terminal while a command is running in it, until the command finishes or you switch to another tab.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Open to terminal while a command runs"))
                 }
             } header: {
                 Text("General")

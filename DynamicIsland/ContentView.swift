@@ -47,7 +47,10 @@ struct ContentView: View {
     @ObservedObject var timerManager = TimerManager.shared
     @ObservedObject var reminderManager = ReminderLiveActivityManager.shared
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
-    @ObservedObject var statsManager = StatsManager.shared
+    // Not observed: StatsManager publishes every second while monitoring, which
+    // re-evaluated this whole body each tick. ContentView only calls
+    // updateMonitoringState(...); the stats views observe it themselves.
+    let statsManager = StatsManager.shared
     @ObservedObject var recordingManager = ScreenRecordingManager.shared
     @ObservedObject var privacyManager = PrivacyIndicatorManager.shared
     @ObservedObject var doNotDisturbManager = DoNotDisturbManager.shared
@@ -58,6 +61,8 @@ struct ContentView: View {
     /// compared against the frontmost app's menus. Only the *size* is read --
     /// the offset that follows does not change it, so there is no feedback.
     @State private var closedContentWidth: CGFloat = 0
+    /// Whether this view holds one of `MenuBarLayout`'s tracking counts.
+    @State private var isTrackingMenuBar = false
     /// Closed content width that menu-bar placement is decided on; see
     /// `recordClosedContentWidth`.
     @State private var closedPlacementWidth: CGFloat = 0
@@ -101,6 +106,7 @@ struct ContentView: View {
     @Default(.showStandardMediaControls) var showStandardMediaControls
     @Default(.externalDisplayStyle) var externalDisplayStyle
     @Default(.hideNonNotchUntilHover) var hideNonNotchUntilHover
+    @Default(.openFullNotchFromHidden) var openFullNotchFromHidden
     @Default(.terminalStickyMode) var terminalStickyMode
     
     // Battery settings reactivity
@@ -173,21 +179,15 @@ struct ContentView: View {
                     }
                 }()
                 
-                var width = vm.closedNotchSize.width
-                var height = vm.effectiveClosedNotchHeight
-                
-                switch (kind, style) {
-                case (.charging, _), (.lowBattery, .compact), (.fullBattery, .compact):
-                    width += 180
-                case (.lowBattery, .standard):
-                    width += 100
-                    height += 75
-                case (.fullBattery, .standard):
-                    width += 80
-                    height += 70
-                }
-                
-                return CGSize(width: width, height: height)
+                let hudSize = kind.hudSize(
+                    style: style,
+                    closedNotchWidth: vm.closedNotchSize.width,
+                    baseHeight: vm.effectiveClosedNotchHeight
+                )
+                return CGSize(
+                    width: hudSize.width + closedHUDWindowAllowance.width,
+                    height: hudSize.height + closedHUDWindowAllowance.height
+                )
             }
         }
         
@@ -195,7 +195,8 @@ struct ContentView: View {
             from: baseSize,
             view: coordinator.currentView,
             isNotchOpen: vm.notchState == .open,
-            statsSecondRowProgress: coordinator.statsSecondRowExpansion
+            statsSecondRowProgress: coordinator.statsSecondRowExpansion,
+            closedNotchHeight: vm.effectiveClosedNotchHeight
         )
     }
     
@@ -207,6 +208,7 @@ struct ContentView: View {
     @State private var hoverClickLocalMonitor: Any?
     @State private var stickyTerminalClickMonitor: Any?
     @State private var hiddenEdgeHoverPollingTask: Task<Void, Never>?
+    @State private var fullscreenPointerMonitor: Any?
     @State private var retainedHoverExitWatchdogTask: Task<Void, Never>?
     @State private var retainedHoverExitWatchdogGeneration: Int = 0
     @State private var isHoveringClosedMusicWaveformControl: Bool = false
@@ -227,6 +229,7 @@ struct ContentView: View {
     @Namespace var albumArtNamespace
 
     @Default(.useMusicVisualizer) var useMusicVisualizer
+    @Default(.selectedVisualizer) private var selectedVisualizer
     @Default(.musicControlWindowEnabled) var musicControlWindowEnabled
     @Default(.showNotHumanFace) var showNotHumanFace
     @Default(.useModernCloseAnimation) var useModernCloseAnimation
@@ -271,6 +274,9 @@ struct ContentView: View {
     // MARK: - Tab switch direction for smooth transitions
     
     private var tabSwitchTransition: AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
         if coordinator.tabSwitchForward {
             return .asymmetric(
                 insertion: .move(edge: .trailing).combined(with: .opacity),
@@ -423,6 +429,13 @@ struct ContentView: View {
             hideOnClosed: vm.hideOnClosed,
             isLocked: lockScreenManager.isLocked
         )
+    }
+
+    /// Whether hovering reveals the hidden closed notch. With "Open the full notch
+    /// when hovered" it stays hidden until hover opens it, so the small notch is
+    /// never shown first (#577).
+    private var isRevealedByHover: Bool {
+        isHovering && !(openFullNotchFromHidden && Defaults[.openNotchOnHover])
     }
 
     /// Whether the fallback top-edge hover detector should run.
@@ -623,6 +636,28 @@ struct ContentView: View {
         (vm.notchState == .open || isHovering) && Defaults[.enableShadow]
     }
 
+    /// The notch's opaque black surface (plus the anti-gap fill above it) with
+    /// the notch shadow. Laid out in the same frame as the clipped content.
+    private var notchSilhouette: some View {
+        resolvedClipShape
+            .fill(.black)
+            .padding(.top, isIslandMode ? 0 : notchTopScreenBleedAmount)
+            .overlay(alignment: .top) {
+                if !isIslandMode {
+                    Rectangle()
+                        .fill(.black)
+                        .frame(height: notchTopScreenBleedAmount)
+                }
+            }
+            .compositingGroup()
+            .shadow(
+                color: isNotchShadowVisible ? .black.opacity(0.6) : .clear,
+                // A clear shadow still rasterizes and blurs the silhouette on
+                // every frame; zero radius lets SwiftUI skip the blur pass.
+                radius: isNotchShadowVisible ? (Defaults[.cornerRadiusScaling] ? 10 : 5) : 0
+            )
+    }
+
     private var mainLayoutBase: some View {
         NotchLayout()
             .frame(alignment: .top)
@@ -631,7 +666,6 @@ struct ContentView: View {
             // wider than both the root view and its NSWindow, clipping both sides.
             .padding(.horizontal, isConnectivityHUDVisible ? 0 : notchHorizontalPadding)
             .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
-            .background(.black)
             .clipShape(resolvedClipShape)
             // Keep the anti-gap fill outside the clipped notch. The window sits
             // this far above screen.maxY, so placing the spacer after clipShape
@@ -644,13 +678,11 @@ struct ContentView: View {
                         .frame(height: notchTopScreenBleedAmount)
                 }
             }
-            .compositingGroup()
-            .shadow(
-                color: isNotchShadowVisible ? .black.opacity(0.6) : .clear,
-                // A clear shadow still rasterizes and blurs the whole notch on
-                // every frame; zero radius lets SwiftUI skip the blur pass.
-                radius: isNotchShadowVisible ? (Defaults[.cornerRadiusScaling] ? 10 : 5) : 0
-            )
+            // The black surface and its shadow come from the bare silhouette.
+            // Shadowing the composited notch instead re-rendered all of its
+            // content offscreen on every frame the content changed, which held
+            // open/close animations to 60 Hz on a 120 Hz display.
+            .background { notchSilhouette }
             // Extra horizontal inset for Dynamic Island mode so the shadow
             // is not clipped by the outer frame constraint
             .padding(.horizontal, isIslandMode ? dynamicIslandShadowInset : 0)
@@ -721,7 +753,7 @@ struct ContentView: View {
             // interaction modifiers so .contentShape / .onHover only covers
             // the actual notch content, not the shadow clearance below it.
             .padding(.bottom, notchBottomPadding)
-            .offset(y: shouldHideUntilHover && !isHovering
+            .offset(y: shouldHideUntilHover && !isRevealedByHover
                 ? -(vm.closedNotchSize.height + pillTopOffset + currentShadowPadding + 10)
                 : 0
             )
@@ -744,7 +776,8 @@ struct ContentView: View {
                     let currentViewString = coordinator.currentView == .stats ? "stats" : "other"
                     statsManager.updateMonitoringState(
                         notchIsOpen: newState == .open,
-                        currentView: currentViewString
+                        currentView: currentViewString,
+                        source: vm
                     )
                 }
 
@@ -811,7 +844,8 @@ struct ContentView: View {
                     let currentViewString = newValue == .stats ? "stats" : "other"
                     statsManager.updateMonitoringState(
                         notchIsOpen: vm.notchState == .open,
-                        currentView: currentViewString
+                        currentView: currentViewString,
+                        source: vm
                     )
                 }
                 syncStickyTerminalOutsideClickMonitor()
@@ -957,8 +991,16 @@ struct ContentView: View {
                 }
             }
             .onChange(of: isHovering) { _, hovering in
+                if hovering {
+                    startHiddenEdgeHoverPolling()
+                }
                 if shouldShowMusicControlWindow() {
                     enqueueMusicControlWindowSync(forceRefresh: true, delay: hovering ? 0.05 : 0.12)
+                }
+            }
+            .onChange(of: shouldUseHiddenEdgeHoverPolling) { _, shouldPoll in
+                if shouldPoll {
+                    startHiddenEdgeHoverPolling()
                 }
             }
             .onChange(of: recordingManager.isRecording) { _, isRecording in
@@ -985,16 +1027,21 @@ struct ContentView: View {
                 }
             }
             .onAppear {
-                if vm.notchState == .closed { menuBarLayout.startTracking() }
+                syncMenuBarTracking()
             }
-            .onChange(of: vm.notchState) { _, state in
-                // An open notch covers the menu bar wholesale and is the user's
-                // own doing, so there is nothing to step around while it is up.
-                if state == .closed {
-                    menuBarLayout.startTracking()
-                } else {
-                    menuBarLayout.stopTracking()
-                }
+            .onChange(of: needsMenuBarTracking) { _, _ in
+                syncMenuBarTracking()
+            }
+            .onChange(of: vm.notchState) { _, _ in
+                resetGestureProgress()
+            }
+            // Follows every input (notch state, hide-on-closed, lock state, screen), so
+            // the monitor comes back after unlocking with the notch hidden in fullscreen.
+            .onChange(of: needsFullscreenPointerMonitor) { _, _ in
+                syncFullscreenPointerMonitor()
+            }
+            .onAppear {
+                syncFullscreenPointerMonitor()
             }
             .onDisappear {
                 performViewTeardown()
@@ -1005,6 +1052,29 @@ struct ContentView: View {
     /// the notch itself (`MusicLiveActivity` uses the same figure).
     private var closedMusicCenterWidth: CGFloat {
         max(vm.closedNotchSize.width + (isHovering ? 8 : 0), 96)
+    }
+
+    /// Whether the frontmost app's menus need measuring: only while a closed
+    /// activity has wings reaching into the menu bar. An open notch covers the
+    /// menu bar wholesale and is the user's own doing, and an idle notch or the
+    /// floating island cover nothing, so the menu scan (a cross-process
+    /// accessibility walk every few seconds) stays off then.
+    private var needsMenuBarTracking: Bool {
+        vm.notchState == .closed
+            && !vm.hideOnClosed
+            && !isIslandMode
+            && closedContentWidth > vm.closedNotchSize.width
+    }
+
+    private func syncMenuBarTracking() {
+        let needed = needsMenuBarTracking
+        guard needed != isTrackingMenuBar else { return }
+        isTrackingMenuBar = needed
+        if needed {
+            menuBarLayout.startTracking()
+        } else {
+            menuBarLayout.stopTracking()
+        }
     }
 
     /// The physical notch on `screen`, in global x. A screen without one gets
@@ -1490,22 +1560,14 @@ struct ContentView: View {
 
         // When the menus leave room on one side only, both wings move there
         // (see `closedActivityPlacement`); the surface is shifted to match.
-        HStack(spacing: 0) {
-            switch closedActivityPlacement {
-            case .trailing:
-                musicCenterSection(width: effectiveCenterWidth, height: notchContentHeight)
-                musicArtworkWing(for: secondary, artworkSize: artworkSize, wingWidth: wingBaseWidth, height: notchContentHeight, badgeSize: badgeDisplaySize, badgeOffset: badgeOffset)
-                musicTrailingWing(for: secondary, width: rightWingWidth, height: notchContentHeight)
-            case .leading:
-                musicArtworkWing(for: secondary, artworkSize: artworkSize, wingWidth: wingBaseWidth, height: notchContentHeight, badgeSize: badgeDisplaySize, badgeOffset: badgeOffset)
-                musicTrailingWing(for: secondary, width: rightWingWidth, height: notchContentHeight)
-                musicCenterSection(width: effectiveCenterWidth, height: notchContentHeight)
-            case .centered, .retracted:
-                musicArtworkWing(for: secondary, artworkSize: artworkSize, wingWidth: wingBaseWidth, height: notchContentHeight, badgeSize: badgeDisplaySize, badgeOffset: badgeOffset)
-                musicCenterSection(width: effectiveCenterWidth, height: notchContentHeight)
-                musicTrailingWing(for: secondary, width: rightWingWidth, height: notchContentHeight)
-            }
+        let placement = closedActivityPlacement
+        ClosedMusicSectionsLayout(placement: placement) {
+            musicArtworkWing(for: secondary, artworkSize: artworkSize, wingWidth: wingBaseWidth, height: notchContentHeight, badgeSize: badgeDisplaySize, badgeOffset: badgeOffset)
+            musicCenterSection(width: effectiveCenterWidth, height: notchContentHeight)
+            musicTrailingWing(for: secondary, width: rightWingWidth, height: notchContentHeight)
         }
+        // A new arrangement replaces the sections, as separate branches would.
+        .id(ClosedMusicSectionsLayout.order(for: placement))
         // The inline sneak peek widens the middle to carry text across the
         // notch, which only reads with a wing on each side.
         .preference(key: ClosedWingsGatherableKey.self, value: !inlineSneakPeekActive)
@@ -1883,8 +1945,10 @@ struct ContentView: View {
         trailingInset: CGFloat = 0,
         enableClosedPlayPauseOverlay: Bool = false
     ) -> some View {
-        if useMusicVisualizer || forceSpectrum {
-            SpectrumVisualizer(useMusicVisualizer: useMusicVisualizer, forceSpectrum: forceSpectrum)
+        // Without a custom animation to show, keep the spectrum rather than an empty slot.
+        let showsSpectrum = useMusicVisualizer || selectedVisualizer == nil
+        if showsSpectrum || forceSpectrum {
+            SpectrumVisualizer(useMusicVisualizer: showsSpectrum, forceSpectrum: forceSpectrum)
                 .blur(radius: (enableClosedPlayPauseOverlay && isHoveringClosedMusicWaveformControl) ? 2.4 : 0)
                 .overlay {
                     if enableClosedPlayPauseOverlay {
@@ -2258,11 +2322,15 @@ struct ContentView: View {
     /// Cancels every long-lived task / event monitor this view owns. Called from
     /// `.onDisappear` and from `vm.onViewTeardown` on window close. Idempotent.
     private func performViewTeardown() {
-        menuBarLayout.stopTracking()
+        if isTrackingMenuBar {
+            isTrackingMenuBar = false
+            menuBarLayout.stopTracking()
+        }
         hoverTask?.cancel()
         stopHoverClickMonitor()
         removeStickyTerminalClickMonitor()
         stopHiddenEdgeHoverPolling()
+        stopFullscreenPointerMonitor()
         stopRetainedHoverExitWatchdog()
         cancelMusicControlWindowSync()
         hideMusicControlWindow()
@@ -2284,35 +2352,78 @@ struct ContentView: View {
                     }
                 } else if self.isHovering && self.interactionsEnabled {
                     let stillInside = self.vm.notchState == .open
-                        ? self.isPointInsideNotchWindow()
+                        ? self.isMouseOverOpenNotchHitArea()
                         : self.isMouseOverClosedNotchHitArea()
                     if !stillInside {
                         self.hoverTask?.cancel()
                         self.stopHoverClickMonitor()
                         self.finishHoverExit()
                     }
+                } else {
+                    // Nothing to watch: stop instead of waking every second for
+                    // the life of the app. Hovering or hide-until-hover start
+                    // the poll again.
+                    break
                 }
 
                 try? await Task.sleep(for: .milliseconds(self.hiddenEdgeHoverPollingIntervalMs()))
             }
 
-            self.hiddenEdgeHoverPollingTask = nil
+            // A cancelled poll was already cleared by `stopHiddenEdgeHoverPolling`,
+            // which may have started its replacement since.
+            if !Task.isCancelled {
+                self.hiddenEdgeHoverPollingTask = nil
+            }
         }
     }
 
     private func hiddenEdgeHoverPollingIntervalMs() -> Int {
-        if shouldUseHiddenEdgeHoverPolling {
-            return 50
-        }
-        if isHovering && interactionsEnabled {
-            return 100
-        }
-        return 1_000
+        shouldUseHiddenEdgeHoverPolling ? 50 : 100
     }
 
     private func stopHiddenEdgeHoverPolling() {
         hiddenEdgeHoverPollingTask?.cancel()
         hiddenEdgeHoverPollingTask = nil
+    }
+
+    /// Whether hover over the closed notch has to be followed from the pointer
+    /// position. On macOS 27 a fullscreen Space keeps the top edge of a notched
+    /// display for its own menu bar reveal, so the notch panel never receives
+    /// hover there and could not be opened while hidden in fullscreen (#757).
+    private var needsFullscreenPointerMonitor: Bool {
+        guard #available(macOS 27, *) else { return false }
+        return vm.hideOnClosed
+            && vm.notchState == .closed
+            && !isNonNotchScreen
+            && interactionsEnabled
+    }
+
+    /// Follows pointer moves (event-driven, no polling) only while the closed
+    /// notch is hidden in fullscreen. Once the notch opens, the regular hover
+    /// handling and the hover-exit check of `startHiddenEdgeHoverPolling` take over.
+    private func syncFullscreenPointerMonitor() {
+        guard needsFullscreenPointerMonitor else {
+            stopFullscreenPointerMonitor()
+            return
+        }
+        guard fullscreenPointerMonitor == nil else { return }
+
+        fullscreenPointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { _ in
+            Task { @MainActor in
+                guard self.needsFullscreenPointerMonitor else { return }
+                let hovering = self.isMouseOverClosedNotchHitArea()
+                if hovering != self.isHovering {
+                    self.handleHover(hovering)
+                }
+            }
+        }
+    }
+
+    private func stopFullscreenPointerMonitor() {
+        if let fullscreenPointerMonitor {
+            NSEvent.removeMonitor(fullscreenPointerMonitor)
+            self.fullscreenPointerMonitor = nil
+        }
     }
 
     private func startHoverClickMonitor() {
@@ -2509,7 +2620,7 @@ struct ContentView: View {
         guard isHovering || vm.notchState == .open else { return false }
 
         if vm.notchState == .open {
-            return isPointInsideNotchWindow(location)
+            return isMouseOverOpenNotchHitArea(location)
         }
 
         guard let screen = currentScreen,
@@ -2535,7 +2646,10 @@ struct ContentView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(80))
                 guard !Task.isCancelled else { break }
-                guard self.vm.notchState == .open else { break }
+                // A retained exit on the closed notch has to be finished too, or
+                // `isHovering` stays set and the notch stays enlarged (or revealed
+                // with "Hide until hovered") until it is opened and closed (#487).
+                guard self.vm.notchState == .open || self.isHovering else { break }
 
                 if self.shouldRetainHoverExit() {
                     consecutiveOutsideSamples = 0
@@ -2576,24 +2690,40 @@ struct ContentView: View {
         let height = max(closedHeight, recordingSize?.height ?? 0) + 6
             + PinnedLyricsView.reservedHeight(isEligible: pinnedLyricsVisible,
                 availability: musicManager.lyricsAvailability, context: pinnedLyricContext)
-        var width = max(closedWidth, recordingSize?.width ?? 0) + 24
-        var minX = screen.frame.midX - width / 2
-        // Gathered wings sit past the side they were moved to; the pointer is
-        // still over the activity there.
-        let gatheredWings = max(0, closedContentWidth - closedMusicCenterWidth)
-        switch closedActivityPlacement {
-        case .trailing:
-            width += gatheredWings
-        case .leading:
-            width += gatheredWings
-            minX -= gatheredWings
-        case .centered, .retracted:
-            break
-        }
+        // The live activity's wings (album art, waveform, HUD text) reach well
+        // past the physical notch. Measuring only the notch made a pointer
+        // resting on a wing count as outside: the hover poll and the retained
+        // exit then dropped the hover, the surface shrank, AppKit reported a
+        // fresh enter and the activity shook in a loop (#444, #943).
+        let placement = closedActivityPlacement
+        let surfaceWidth = (placement == .retracted ? retractedClosedContentWidth : closedContentWidth)
+            + notchHorizontalPadding * 2
+        let width = max(max(closedWidth, recordingSize?.width ?? 0) + 24, surfaceWidth)
+        // Gathered wings move the whole surface to one side (see
+        // `closedSurfaceOffset`); the hit area moves with it.
+        let minX = screen.frame.midX + closedSurfaceOffset - width / 2
         let minY = screen.frame.maxY - height
 
         return location.x >= minX && location.x <= minX + width
             && location.y >= minY && location.y <= screen.frame.maxY
+    }
+
+    /// The visible open notch, not its window. The window is kept at the
+    /// largest size the notch can take (plus shadow and HUD allowances) so it
+    /// never resizes under the content; testing against it kept the notch open
+    /// for seconds after the pointer had visibly left it.
+    private func isMouseOverOpenNotchHitArea(_ location: NSPoint = NSEvent.mouseLocation) -> Bool {
+        guard let screen = currentScreen else { return isPointInsideNotchWindow(location) }
+        let tolerance: CGFloat = 4
+        // Same extents the open layout is framed with (see `rootBodyView`).
+        let size = dynamicNotchSize
+        let width = size.width + 24 + tolerance * 2
+        let height = size.height + 12 + pillTopOffset + tolerance
+        let rect = CGRect(x: screen.frame.midX - width / 2,
+                          y: screen.frame.maxY - height,
+                          width: width,
+                          height: height)
+        return frameContainsPointIncludingTopEdge(rect, location)
     }
 
     private func isPointInsideNotchWindow(_ point: CGPoint = NSEvent.mouseLocation) -> Bool {
@@ -2686,6 +2816,13 @@ struct ContentView: View {
     }
 
     private func handleScrollGesture(isDownward: Bool, translation: CGFloat, phase: NSEvent.Phase) {
+        // Reset before any guard: if the notch state, calendar hover or the
+        // gesture settings change mid-scroll, the handlers below bail out and
+        // would otherwise leave the content blurred until relaunch.
+        if phase == .ended || phase == .cancelled {
+            resetGestureProgress()
+        }
+
         let reverse = Defaults[.reverseScrollGestures]
         let shouldOpen = isDownward ? !reverse : reverse
 
@@ -2719,6 +2856,13 @@ struct ContentView: View {
                 gestureProgress = .zero
             }
             openNotch()
+        }
+    }
+
+    private func resetGestureProgress() {
+        guard gestureProgress != .zero else { return }
+        withAnimation(.smooth) {
+            gestureProgress = .zero
         }
     }
 
@@ -2790,6 +2934,7 @@ struct ContentView: View {
             && !lockScreenManager.isLocked
             && !hasAnyActivePopovers()
             && !vm.isHoveringCalendar
+            && !vm.isHoveringSwipeableTabBar
             && !vm.isScrollGestureActive
     }
 

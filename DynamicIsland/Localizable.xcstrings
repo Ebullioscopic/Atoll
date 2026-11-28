@@ -90451,6 +90451,9 @@
         }
       }
     },
+    "While sound plays through a display, the volume keys are left to %@ and Atoll shows its volume events. With built-in speakers or Bluetooth audio, Atoll handles the volume keys itself." : {
+      "comment" : "A description below the toggle that explains the effect of enabling the external volume control listener. %@ is the name of the display app (Lunar or BetterDisplay)."
+    },
     "White" : {
       "localizations" : {
         "fr" : {
@@ -94541,7 +94544,61 @@
           }
         }
       }
-    }
+    },
+    "Island top margin" : {},
+    "Open the full notch when hovered" : {},
+    "Skips revealing the closed notch first." : {},
+    "Close automatically after 3 seconds" : {},
+    "No city found with that name." : {},
+    "Showing weather for %@." : {},
+    "Hide widgets during screen saver" : {},
+    "Use a custom location" : {},
+    "Show battery in Minimalistic UI" : {},
+    "Shows the expanded player as soon as the Mac locks, without changing the wallpaper. Click the album art to switch size." : {},
+    "Colors the gauges in the circular layout and the icons in the inline layout." : {},
+    "Weather uses this city instead of Location Services." : {},
+    "Searching…" : {},
+    "Turn on Show battery indicator in Battery settings to use this." : {},
+    "Open player with large album art" : {},
+    "City" : {},
+    "Turn on Show battery in Minimalistic UI to use this." : {},
+    "When the calendar has the Home tab to itself, turn this off to show only the day's events." : {},
+    "Show beside music player" : {},
+    "Timer name" : {},
+    "Double-click to rename" : {},
+    "Turn this off to give the music player the whole Home tab. The calendar still appears there when the player is hidden." : {},
+    "Show date picker" : {},
+    "Return to Notch" : {},
+    "Terminal is in a floating window" : {},
+    "Show Window" : {},
+    "Open to terminal while a command runs" : {},
+    "The notch opens on the terminal while a command is running in it, until the command finishes or you switch to another tab." : {},
+    "Open in floating window" : {},
+    "Mirroring Clock timers reads the system log, so macOS may ask for Developer Tools access." : {},
+    "Enter a DeepSeek API key." : {},
+    "DeepSeek" : {},
+    "Custom model ID" : {},
+    "Save DeepSeek Key" : {},
+    "No balance reported" : {},
+    "Topped up %@" : {},
+    "Reads the system log while AirPods are connected, so macOS may ask for Developer Tools access." : {},
+    "DeepSeek request failed. Check the saved API key." : {},
+    "Sent instead of the model picked above, for example a model name on your own server." : {},
+    "Optional" : {},
+    "Unable to store the DeepSeek key (Keychain status %d)." : {},
+    "Change to use an OpenAI-compatible proxy or local server. The API key is optional for other servers." : {},
+    "Already on in System Settings? Remove Atoll from the Accessibility list with the − button, then add it again." : {},
+    "Granted %@" : {},
+    "Shows your prepaid DeepSeek balance and warns when it is too low for API calls. The key is stored in the macOS Keychain." : {},
+    "DeepSeek returned an invalid response" : {},
+    "Balance too low for API calls" : {},
+    "Balance" : {},
+    "DeepSeek API key not configured" : {},
+    "Change to use an OpenAI-compatible proxy or local server. Use https, or http only for a server on this Mac." : {},
+    "Server API key" : {},
+    "Sent only to the base URL above. Your OpenAI API key is only ever sent to OpenAI." : {},
+    "Swipe between tabs" : {},
+    "Swipe two fingers left or right over the tab bar to move to the tab on that side. Swipes over the notch's content are unchanged." : {}
   },
   "version" : "1.2"
 }

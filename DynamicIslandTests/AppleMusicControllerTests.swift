@@ -114,6 +114,52 @@ final class AppleMusicControllerTests: XCTestCase {
         XCTAssertEqual(queryItems["limit"], "10")
     }
 
+    private func catalogTrack(
+        _ title: String,
+        artist: String,
+        album: String = "",
+        seconds: Double? = nil,
+        artwork: String = "https://example.com/100x100.jpg"
+    ) -> ITunesTrack {
+        ITunesTrack(
+            trackName: title,
+            artistName: artist,
+            collectionName: album,
+            trackTimeMillis: seconds.map { $0 * 1000 },
+            artworkUrl100: artwork
+        )
+    }
+
+    func testCatalogArtworkMatchRejectsUnrelatedResults() {
+        let results = [
+            catalogTrack("Another Song", artist: "Some Artist", album: "Voice Memos"),
+            catalogTrack("Voice Memo", artist: "Different Artist", album: "Voice Memos")
+        ]
+
+        XCTAssertNil(bestAppleMusicCatalogArtworkMatch(
+            in: results, title: "Voice Memo", artist: "Me", album: "Voice Memos", duration: 60))
+        XCTAssertNil(bestAppleMusicCatalogArtworkMatch(
+            in: results, title: "Voice Memo", artist: "", album: "", duration: 0))
+    }
+
+    func testCatalogArtworkMatchNormalizesAndPrefersAlbumThenDuration() {
+        let single = catalogTrack("Héllo (Remastered 2011)", artist: "Adele & Friend", album: "Single", seconds: 200,
+                                  artwork: "single")
+        let albumCut = catalogTrack("Hello", artist: "ADELE", album: "25", seconds: 295, artwork: "album")
+        let closest = catalogTrack("Hello - Live", artist: "Adele", album: "Live", seconds: 240, artwork: "live")
+
+        XCTAssertEqual(bestAppleMusicCatalogArtworkMatch(
+            in: [single, albumCut, closest], title: "hello", artist: "Adele", album: "25", duration: 240
+        )?.artworkUrl100, "album")
+        XCTAssertEqual(bestAppleMusicCatalogArtworkMatch(
+            in: [single, albumCut, closest], title: "Hello", artist: "Adele", album: "Unknown", duration: 238
+        )?.artworkUrl100, "live")
+        XCTAssertEqual(bestAppleMusicCatalogArtworkMatch(
+            in: [catalogTrack("夜曲", artist: "周杰伦", artwork: "cjk")], title: "夜曲", artist: "周杰伦", album: "",
+            duration: 0
+        )?.artworkUrl100, "cjk")
+    }
+
     func testDeferredArtworkProviderWaitTimesOutWithoutRequest() async {
         let provider = DeferredArtworkProvider()
 
@@ -272,6 +318,45 @@ final class AppleMusicControllerTests: XCTestCase {
         withExtendedLifetime(cancellable) {}
     }
 
+    func testPlaybackPositionIsAnchoredToWhenTheRequestWasSent() async {
+        let controller = AppleMusicController(
+            startsObservers: false,
+            playbackInfoProvider: {
+                // A slow script: the position was read before this delay.
+                try? await Task.sleep(for: .milliseconds(300))
+                return AppleMusicPlaybackInfo(
+                    isPlaying: true,
+                    title: "Anchored Song",
+                    artist: "Anchored Artist",
+                    album: "Anchored Album",
+                    currentTime: 42,
+                    duration: 180,
+                    isShuffled: false,
+                    repeatMode: .off,
+                    artwork: nil
+                )
+            }
+        )
+        var published: PlaybackState?
+        let cancellable = controller.playbackStatePublisher
+            .dropFirst()
+            .sink { published = $0 }
+
+        let requestedAt = Date()
+        await controller.updatePlaybackInfo()
+        let appliedAt = Date()
+
+        let state = try? XCTUnwrap(published)
+        XCTAssertEqual(state?.currentTime, 42)
+        if let anchor = state?.lastUpdated {
+            XCTAssertLessThan(anchor.timeIntervalSince(requestedAt), 0.1)
+            XCTAssertGreaterThan(appliedAt.timeIntervalSince(anchor), 0.25)
+        } else {
+            XCTFail("No playback state published")
+        }
+        withExtendedLifetime(cancellable) {}
+    }
+
     func testOlderPlaybackRefreshCannotOverwriteNewerState() async {
         let provider = OutOfOrderPlaybackInfoProvider()
         let controller = AppleMusicController(
@@ -409,6 +494,65 @@ final class AppleMusicControllerTests: XCTestCase {
         await fulfillment(of: [artworkPublished], timeout: 1)
         XCTAssertEqual(states.last?.artwork, newArtwork)
 
+        withExtendedLifetime(cancellable) {}
+    }
+
+    func testRepeatedArtworkFromAnotherAlbumFallsBackToCatalog() async {
+        let libraryArtwork = Data("library-artwork".utf8)
+        let catalogArtwork = Data("catalog-artwork".utf8)
+        let catalogPublished = expectation(description: "catalog artwork published")
+        let playbackInfoProvider = PlaybackInfoProvider(values: [
+            AppleMusicPlaybackInfo(
+                isPlaying: true,
+                title: "Library Song",
+                artist: "Artist",
+                album: "Library Album",
+                currentTime: 0,
+                duration: 180,
+                isShuffled: false,
+                repeatMode: .off,
+                artwork: libraryArtwork
+            ),
+            AppleMusicPlaybackInfo(
+                isPlaying: true,
+                title: "Streamed Song",
+                artist: "Other Artist",
+                album: "Streamed Album",
+                currentTime: 0,
+                duration: 180,
+                isShuffled: false,
+                repeatMode: .off,
+                artwork: libraryArtwork
+            )
+        ])
+        let controller = AppleMusicController(
+            startsObservers: false,
+            playbackInfoProvider: { await playbackInfoProvider.next() },
+            catalogArtworkProvider: { _, _, album in
+                album == "Streamed Album" ? catalogArtwork : nil
+            }
+        )
+        var states: [PlaybackState] = []
+        let cancellable = controller.playbackStatePublisher.sink { state in
+            states.append(state)
+            if state.artwork == catalogArtwork {
+                catalogPublished.fulfill()
+            }
+        }
+
+        await controller.updatePlaybackInfo()
+        XCTAssertEqual(states.last?.artwork, libraryArtwork)
+
+        await controller.updatePlaybackInfo()
+        await fulfillment(of: [catalogPublished], timeout: 1)
+
+        let streamedStates = states.filter { $0.title == "Streamed Song" }
+        XCTAssertFalse(streamedStates.isEmpty)
+        XCTAssertFalse(
+            streamedStates.contains { $0.artwork == libraryArtwork },
+            "The previous album's poster must not be reused"
+        )
+        XCTAssertEqual(states.last?.artwork, catalogArtwork)
         withExtendedLifetime(cancellable) {}
     }
 }

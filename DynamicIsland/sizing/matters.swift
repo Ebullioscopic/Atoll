@@ -42,9 +42,15 @@ enum SideLyricsLayout {
     static let combinedInset: CGFloat = 40
 }
 
+/// Whether the home view puts the compact calendar beside the music player
+/// while the player is on screen (#920).
+func calendarShownBesidePlayer() -> Bool {
+    Defaults[.showCalendar] && Defaults[.showCalendarBesideMusicPlayer]
+}
+
 func sideLyricsRequiredNotchWidth() -> CGFloat {
     guard Defaults[.enableLyrics],
-          !Defaults[.showCalendar],
+          !calendarShownBesidePlayer(),
           !Defaults[.enableMinimalisticUI],
           Defaults[.showStandardMediaControls],
           (!Defaults[.autoHideInactiveNotchMediaPlayer] || MusicManager.shared.hasActiveSession)
@@ -66,11 +72,45 @@ func sideLyricsRequiredNotchWidth() -> CGFloat {
         + SideLyricsLayout.combinedInset
 }
 
+/// Columns the home view gives the calendar and the mirror when both sit
+/// beside the standard music player, so neither squeezes the player (#447, #800).
+enum HomeWidgetsLayout {
+    /// Width the compact calendar keeps beside the player and the mirror
+    static let calendarWidth: CGFloat = 215
+
+    /// Width of the square mirror preview beside the player and the calendar
+    static let mirrorWidth: CGFloat = 130
+}
+
+/// Whether the music player, the compact calendar and the mirror are all on the home view.
+/// Mirrors the conditions ``NotchHomeView`` lays them out under.
+func homeWidgetsShareHomeView() -> Bool {
+    calendarShownBesidePlayer()
+        && Defaults[.showMirror]
+        && WebcamManager.shared.cameraAvailable
+        && !Defaults[.enableMinimalisticUI]
+        && Defaults[.showStandardMediaControls]
+        && (!Defaults[.autoHideInactiveNotchMediaPlayer] || MusicManager.shared.hasActiveSession)
+}
+
+/// Width the open notch needs for the home view's columns, or 0 when the
+/// configured width always suffices.
+func homeContentRequiredNotchWidth() -> CGFloat {
+    let widgetsWidth = homeWidgetsShareHomeView()
+        ? SideLyricsLayout.minimumPlayerWidth
+            + HomeWidgetsLayout.calendarWidth
+            + HomeWidgetsLayout.mirrorWidth
+            + SideLyricsLayout.hStackSpacing * 2
+            + SideLyricsLayout.combinedInset
+        : 0
+    return max(sideLyricsRequiredNotchWidth(), widgetsWidth)
+}
+
 var openNotchSize: CGSize {
     let storedWidth = Defaults[.openNotchWidth]
     let minWidth = currentRecommendedMinimumNotchWidth()
     let maxWidth = maxAllowedNotchWidth()
-    let width = min(max(storedWidth, minWidth, sideLyricsRequiredNotchWidth()), maxWidth)
+    let width = min(max(storedWidth, minWidth, homeContentRequiredNotchWidth()), maxWidth)
     return .init(width: width, height: 200)
 }
 
@@ -309,7 +349,7 @@ func inlineLyricsAdjustedNotchSize(
     guard isHomeTabActive,
           !Defaults[.enableMinimalisticUI],
           Defaults[.enableLyrics],
-          Defaults[.showCalendar],
+          calendarShownBesidePlayer(),
           Defaults[.showStandardMediaControls],
           (!Defaults[.autoHideInactiveNotchMediaPlayer] || MusicManager.shared.hasActiveSession)
     else {
@@ -318,6 +358,27 @@ func inlineLyricsAdjustedNotchSize(
 
     var adjustedSize = baseSize
     adjustedSize.height += inlineLyricsLineHeight
+    return adjustedSize
+}
+
+/// Header height the 200pt open notch was laid out for. The open header is as
+/// tall as the closed notch, so a taller one -- a scaled ("More Space")
+/// resolution, a taller menu bar, or a custom notch height -- takes its extra
+/// height straight out of the music player below it.
+let openNotchHeaderBaselineHeight: CGFloat = 32
+
+/// Grows the open home tab by however much its header is taller than the
+/// baseline, so the player keeps the room its controls and time labels need
+/// instead of drawing one over the other. Minimalistic UI sizes its own player.
+func headerAdjustedNotchSize(
+    from baseSize: CGSize,
+    isHomeTabActive: Bool,
+    closedNotchHeight: CGFloat,
+    isMinimalistic: Bool
+) -> CGSize {
+    guard isHomeTabActive, !isMinimalistic else { return baseSize }
+    var adjustedSize = baseSize
+    adjustedSize.height += max(0, closedNotchHeight - openNotchHeaderBaselineHeight)
     return adjustedSize
 }
 
@@ -356,6 +417,13 @@ func statsAdjustedNotchSize(
 func notchShadowPaddingValue(isMinimalistic: Bool) -> CGFloat {
     isMinimalistic ? notchShadowPaddingMinimalistic : notchShadowPaddingStandard
 }
+
+/// Room the window must leave around a closed HUD surface (battery, recording)
+/// beyond the surface itself: the notch's side insets, which are the closed
+/// bottom corner radius on each side, plus the 8pt the surface grows on hover.
+/// A window narrower than its content used to be widened by AppKit from its
+/// left edge, pushing the notch off-centre.
+let closedHUDWindowAllowance = CGSize(width: cornerRadiusInsets.closed.bottom * 2 + 8, height: 8)
 
 func addShadowPadding(to size: CGSize, isMinimalistic: Bool) -> CGSize {
     CGSize(width: size.width, height: size.height + notchShadowPaddingValue(isMinimalistic: isMinimalistic))
@@ -406,7 +474,10 @@ func notchTopScreenBleed(for screenName: String?) -> CGFloat {
 /// Vertical offset from the top screen edge for the Dynamic Island pill.
 /// Creates a visual gap so the pill floats below the menu bar, mimicking
 /// the iPhone's Dynamic Island detachment from the physical screen edge.
-let dynamicIslandTopOffset: CGFloat = 6
+/// Adjustable in General settings ("Island top margin"); 6 pt by default.
+var dynamicIslandTopOffset: CGFloat {
+    max(0, Defaults[.dynamicIslandTopMargin])
+}
 
 /// Extra horizontal padding applied OUTSIDE the pill clip shape in Dynamic
 /// Island mode so the drop shadow has room to render without being clipped

@@ -41,6 +41,22 @@ struct CustomVisualizer: Codable, Hashable, Equatable, Defaults.Serializable {
     var name: String
     var url: URL
     var speed: CGFloat = 1.0
+
+    /// Accepts a web or file URL, or a local path such as one pasted from Finder.
+    static func animationURL(from input: String) -> URL? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+            return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
+        }
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https", "file"].contains(scheme) else {
+            return nil
+        }
+        if scheme != "file", url.host?.isEmpty ?? true { return nil }
+        return url
+    }
 }
 
 struct CustomAppIcon: Codable, Hashable, Equatable, Defaults.Serializable, Identifiable {
@@ -395,25 +411,6 @@ enum ClipboardProvider: String, CaseIterable, Codable, Defaults.Serializable, Id
             return String(localized: "Atoll keeps its own clipboard history and shows it in the notch.")
         case .maccy:
             return String(localized: "Maccy handles the clipboard. Atoll's own history and clipboard shortcut are turned off.")
-        }
-    }
-}
-
-enum ScreenAssistantDisplayMode: String, CaseIterable, Codable, Defaults.Serializable {
-    case popover = "popover"     // Traditional popover attached to button
-    case panel = "panel"         // Floating panel near notch
-    
-    var displayName: String {
-        switch self {
-        case .popover: return String(localized: "Popover")
-        case .panel: return String(localized: "Panel")
-        }
-    }
-    
-    var description: String {
-        switch self {
-        case .popover: return String(localized: "Shows screen assistant as a dropdown attached to the AI button")
-        case .panel: return String(localized: "Shows screen assistant in a floating panel near the notch")
         }
     }
 }
@@ -1061,8 +1058,10 @@ extension Defaults.Keys {
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
     static let automaticallySwitchDisplay = Key<Bool>("automaticallySwitchDisplay", default: true)
-    static let releaseName = Key<String>("releaseName", default: "Kaafu")
+    static let releaseName = Key<String>("releaseName", default: "Santorini")
     static let hideDynamicIslandFromScreenCapture = Key<Bool>("hideDynamicIslandFromScreenCapture", default: false)
+    /// Build number for which Atoll last showed the Accessibility prompt without the user asking.
+    static let didAutoPromptAccessibilityForBuild = Key<String?>("didAutoPromptAccessibilityForBuild", default: nil)
     
         // MARK: Behavior
     static let minimumHoverDuration = Key<TimeInterval>("minimumHoverDuration", default: 0.3)
@@ -1076,6 +1075,12 @@ extension Defaults.Keys {
         default: .notch
     )
     static let hideNonNotchUntilHover = Key<Bool>("hideNonNotchUntilHover", default: false)
+    /// Whether a notch opened with the "Toggle Notch Open" shortcut closes by itself after a few seconds.
+    static let autoCloseNotchOpenedByShortcut = Key<Bool>("autoCloseNotchOpenedByShortcut", default: true)
+    /// With "Hide until hovered", hovering opens the full notch without revealing the closed one first.
+    static let openFullNotchFromHidden = Key<Bool>("openFullNotchFromHidden", default: false)
+    /// Gap between the top of a non-notch display and the Dynamic Island pill.
+    static let dynamicIslandTopMargin = Key<CGFloat>("dynamicIslandTopMargin", default: 6)
     static let notchHeightMode = Key<WindowHeightMode>(
         "notchHeightMode",
         default: WindowHeightMode.matchRealNotchSize
@@ -1109,7 +1114,9 @@ extension Defaults.Keys {
     static let animationTransformOverrides = Key<[String: AnimationTransformConfig]>("animationTransformOverrides", default: [:])
     static let tileShowLabels = Key<Bool>("tileShowLabels", default: false)
     static let showCalendar = Key<Bool>("showCalendar", default: true)
+    static let showCalendarBesideMusicPlayer = Key<Bool>("showCalendarBesideMusicPlayer", default: true)
     static let calendarViewMode = Key<CalendarViewMode>("calendarViewMode", default: .week)
+    static let showCalendarDatePicker = Key<Bool>("showCalendarDatePicker", default: true)
     static let hideCompletedReminders = Key<Bool>("hideCompletedReminders", default: true)
     static let hideAllDayEvents = Key<Bool>("hideAllDayEvents", default: false)
     static let sliderColor = Key<SliderColorEnum>(
@@ -1136,6 +1143,8 @@ extension Defaults.Keys {
     static let musicGestureBehavior = Key<MusicSkipBehavior>("musicGestureBehavior", default: .track)
     static let reverseSwipeGestures = Key<Bool>("reverseSwipeGestures", default: false)
     static let reverseScrollGestures = Key<Bool>("reverseScrollGestures", default: false)
+    /// Two-finger horizontal swipes over the tab bar switch tabs (#794).
+    static let swipeBetweenTabs = Key<Bool>("swipeBetweenTabs", default: false)
     
         // MARK: Media playback
     static let coloredSpectrogram = Key<Bool>("coloredSpectrogram", default: true)
@@ -1184,6 +1193,11 @@ extension Defaults.Keys {
     static let lockScreenWeatherAQIScale = Key<LockScreenWeatherAirQualityScale>("lockScreenWeatherAQIScale", default: .us)
     static let lockScreenWeatherUsesGaugeTint = Key<Bool>("lockScreenWeatherUsesGaugeTint", default: false)
     static let lockScreenWeatherProviderSource = Key<LockScreenWeatherProviderSource>("lockScreenWeatherProviderSource", default: .openMeteo)
+    static let lockScreenHideWidgetsDuringScreenSaver = Key<Bool>("lockScreenHideWidgetsDuringScreenSaver", default: false)
+    static let lockScreenWeatherUsesCustomLocation = Key<Bool>("lockScreenWeatherUsesCustomLocation", default: false)
+    static let lockScreenWeatherCustomLocationName = Key<String>("lockScreenWeatherCustomLocationName", default: "")
+    static let lockScreenWeatherCustomLatitude = Key<Double?>("lockScreenWeatherCustomLatitude", default: nil)
+    static let lockScreenWeatherCustomLongitude = Key<Double?>("lockScreenWeatherCustomLongitude", default: nil)
     static let lockScreenWeatherVerticalOffset = Key<Double>("lockScreenWeatherVerticalOffset", default: 0)
     static let lockScreenMusicVerticalOffset = Key<Double>("lockScreenMusicVerticalOffset", default: 0)
     static let lockScreenMusicPanelWidth = Key<Double>(
@@ -1221,6 +1235,7 @@ extension Defaults.Keys {
     static let lockScreenPanelUsesBlur = Key<Bool>("lockScreenPanelUsesBlur", default: true)
     static let lockScreenMusicMergedAirPlayOutput = Key<Bool>("lockScreenMusicMergedAirPlayOutput", default: true)
     static let lockScreenMusicFullscreenArtworkEnabled = Key<Bool>("lockScreenMusicFullscreenArtworkEnabled", default: true)
+    static let lockScreenMusicOpensExpanded = Key<Bool>("lockScreenMusicOpensExpanded", default: false)
     static let lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork = Key<Bool>("lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork", default: false)
     static let lockScreenMusicFullscreenVideoArtwork = Key<Bool>("lockScreenMusicFullscreenVideoArtwork", default: true)
     static let lockScreenUseArtworkLayoutOverFullscreenCanvas = Key<Bool>("lockScreenShowCenteredAlbumArtOverFullscreenCanvas", default: true)
@@ -1374,6 +1389,7 @@ extension Defaults.Keys {
     static let enableAntigravityProvider = Key<Bool>("enableAntigravityProvider", default: true)
     static let enableNewAPIProvider = Key<Bool>("enableNewAPIProvider", default: false)
     static let enableOpenRouterProvider = Key<Bool>("enableOpenRouterProvider", default: false)
+    static let enableDeepSeekProvider = Key<Bool>("enableDeepSeekProvider", default: false)
     static let openRouterUsageAnalytics = Key<Bool>("openRouterUsageAnalytics", default: false)
     static let newAPIAccounts = Key<[NewAPIAccount]>("newAPIAccounts", default: [])
     static let autoStartStatsMonitoring = Key<Bool>("autoStartStatsMonitoring", default: true)
@@ -1402,6 +1418,7 @@ extension Defaults.Keys {
     static let terminalForegroundColor = Key<Color>("terminalForegroundColor", default: .white)
     static let terminalCursorColor = Key<Color>("terminalCursorColor", default: Color(.selectedControlColor))
     static let terminalStickyMode = Key<Bool>("terminalStickyMode", default: false)
+    static let terminalOpenWhileCommandRuns = Key<Bool>("terminalOpenWhileCommandRuns", default: false)
     
     // MARK: Tab Bar
     static let tabBarPosition = Key<TabBarPosition>("tabBarPosition", default: .top)
@@ -1469,7 +1486,6 @@ extension Defaults.Keys {
 
     // MARK: Screen Assistant Feature
     static let enableScreenAssistant = Key<Bool>("enableScreenAssistant", default: true)
-    static let screenAssistantDisplayMode = Key<ScreenAssistantDisplayMode>("screenAssistantDisplayMode", default: .panel)
     // The provider API keys live in the Keychain (see KeychainAIKeyStore);
     // these four keys remain only for the one-time migration of older builds.
     static let geminiApiKey = Key<String>("geminiApiKey", default: "")
@@ -1480,6 +1496,10 @@ extension Defaults.Keys {
     static let selectedAIModel = Key<AIModel?>("selectedAIModel", default: nil)
     static let enableThinkingMode = Key<Bool>("enableThinkingMode", default: false)
     static let localModelEndpoint = Key<String>("localModelEndpoint", default: "http://localhost:11434")
+    /// Base URL for the OpenAI provider, so OpenAI-compatible proxies and servers can be used.
+    static let openaiBaseURL = Key<String>("openaiBaseURL", default: OpenAICompatibleEndpoint.defaultBaseURL)
+    /// Model ID sent to the OpenAI provider instead of the picked model; empty uses the picked one.
+    static let openaiCustomModelID = Key<String>("openaiCustomModelID", default: "")
 
     // MARK: Third-Party Extensions
     static let enableThirdPartyExtensions = Key<Bool>("enableThirdPartyExtensions", default: true)

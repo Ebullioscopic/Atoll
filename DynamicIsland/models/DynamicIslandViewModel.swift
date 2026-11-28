@@ -44,6 +44,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     
     @Published var hideOnClosed: Bool = true
     @Published var isHoveringCalendar: Bool = false
+    /// The pointer is over the tab bar while swiping between tabs is on, so a horizontal
+    /// swipe there switches tabs instead of skipping tracks (#794).
+    @Published var isHoveringSwipeableTabBar: Bool = false
     @Published var isBatteryPopoverActive: Bool = false
     @Published var isClipboardPopoverActive: Bool = false
     @Published var isColorPickerPopoverActive: Bool = false
@@ -143,6 +146,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     /// This notch's claim on the shared arrow-key monitor. A value rather than
     /// a reference to `self`, so teardown can release it from `deinit`.
     private let seekMonitorOwner = UUID()
+
+    /// The app that was frontmost when the notch opened, given the keyboard back on close (#386).
+    private var appToRestoreOnClose: NSRunningApplication?
 
     @MainActor
     deinit {
@@ -352,6 +358,8 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         Publishers.MergeMany(
             Defaults.publisher(.enableLyrics, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.showCalendar, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.showCalendarBesideMusicPlayer, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.showCalendarDatePicker, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.showStandardMediaControls, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.autoHideInactiveNotchMediaPlayer, options: []).map { _ in () }.eraseToAnyPublisher(),
             Defaults.publisher(.showMirror, options: []).map { _ in () }.eraseToAnyPublisher(),
@@ -453,12 +461,23 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
 
     func open(target: NotchViews? = nil) {
         // Chosen before sizing, so the notch opens at the height of that tab.
+        var openedToRunningCommand = false
         if let target {
             coordinator.currentView = target
         } else if notchState == .closed {
             coordinator.selectOpenDestination()
+            if !Defaults[.enableMinimalisticUI], TerminalManager.shared.shouldOpenToTerminal() {
+                coordinator.currentView = .terminal
+                openedToRunningCommand = true
+            }
         }
         let targetSize = calculateDynamicNotchSize()
+
+        if notchState == .closed {
+            let frontmost = NSWorkspace.shared.frontmostApplication
+            let isAtoll = frontmost?.processIdentifier == NSRunningApplication.current.processIdentifier
+            appToRestoreOnClose = isAtoll ? nil : frontmost
+        }
 
         let applyWindowResize: () -> Void = {
             guard let delegate = AppDelegate.shared else { return }
@@ -482,7 +501,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
 
         // Force music information update when notch is opened
         MusicManager.shared.forceUpdate()
-        if target == nil && !coordinator.selectedOpenDestination.isFixed {
+        if target == nil && !coordinator.selectedOpenDestination.isFixed && !openedToRunningCommand {
             focusClipboardTabIfNeeded()
         }
     }
@@ -500,14 +519,18 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             from: baseSize,
             view: coordinator.currentView,
             isNotchOpen: true,
-            statsSecondRowProgress: coordinator.statsSecondRowExpansion
+            statsSecondRowProgress: coordinator.statsSecondRowExpansion,
+            closedNotchHeight: effectiveClosedNotchHeight
         )
     }
 
     func close() {
+        returnKeyboardFocusIfNeeded()
         let targetSize = getClosedNotchSize(screen: screen)
         notchSize = targetSize
-        closedNotchSize = targetSize
+        // Usually unchanged; an unconditional set publishes and makes SwiftUI
+        // update the whole notch an extra time at the start of every close.
+        if closedNotchSize != targetSize { closedNotchSize = targetSize }
         notchState = .closed
         NotchSeekKeyMonitor.shared.stop(owner: seekMonitorOwner)
         resetScrollGestureSuppression()
@@ -523,6 +546,28 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         } else if !coordinator.openLastTabByDefault {
             coordinator.currentView = .home
         }
+    }
+
+    /// A typing tab made the notch key, and the Terminal tab also activates Atoll. Hand both
+    /// back to the app that was in front, so a full-screen app doesn't keep its title bar and
+    /// the menu bar revealed (#386). Nothing happens if the user moved on to another window,
+    /// or if Atoll itself (Settings) was in front.
+    private func returnKeyboardFocusIfNeeded() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.returnKeyboardFocusIfNeeded() }
+            return
+        }
+        let app = appToRestoreOnClose
+        appToRestoreOnClose = nil
+        guard let app, !app.isTerminated,
+              let keyWindow = NSApp.keyWindow as? DynamicIslandWindow,
+              keyWindow.notchViewModel === self
+        else { return }
+
+        if NSApp.isActive {
+            NSApp.yieldActivation(to: app)
+        }
+        app.activate()
     }
 
     func closeForLockScreen() {
