@@ -55,16 +55,8 @@ struct FileShareView: View {
                 quickShare.ensureDiscovered()
                 localSend.startDiscovery()
             }
-            .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data, .image], isTargeted: $vm.dropZoneTargeting) { providers in
-                interactionNonce = .init()
-                vm.dropEvent = true
-                if selectedProvider.id == "LocalSend" {
-                    pendingDropProviders = providers
-                    showLocalSendPicker = true
-                } else {
-                    Task { await handleDrop(providers) }
-                }
-                return true
+            .notchDropZone(.share, in: vm.dropZones) { providers in
+                acceptDrop(providers)
             }
             .onTapGesture {
                 guard quickShare.availableProviders.first(where: { $0.id == quickShareProvider }) != nil else { return }
@@ -303,6 +295,17 @@ struct FileShareView: View {
     }
 
     // MARK: - Actions
+
+    private func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
+        interactionNonce = .init()
+        if selectedProvider.id == "LocalSend" {
+            pendingDropProviders = providers
+            showLocalSendPicker = true
+        } else {
+            Task { await handleDrop(providers) }
+        }
+        return true
+    }
 
     private func handleDrop(_ providers: [NSItemProvider]) async {
         isProcessing = true

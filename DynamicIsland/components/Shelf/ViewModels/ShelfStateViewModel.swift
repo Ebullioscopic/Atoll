@@ -213,24 +213,29 @@ final class ShelfStateViewModel: ObservableObject {
         }
     }
 
+    /// Drops items whose file no longer exists.
+    ///
+    /// Validation awaits a bookmark resolve per item, and drops can land while
+    /// it runs. Writing back the list captured at the start would delete those
+    /// new items, so only the IDs found invalid are removed from the *current*
+    /// list — and nothing is assigned when everything is valid, because every
+    /// `items` write saves the whole shelf and redraws every cell (this runs on
+    /// each shelf appear).
     func cleanupInvalidItems() {
+        let snapshot = items
         Task { [weak self] in
-            guard let self else { return }
-            var keep: [ShelfItem] = []
-            for item in self.items {
-                switch item.kind {
-                case .file(let data):
-                    let bookmark = Bookmark(data: data)
-                    if await bookmark.validate() {
-                        keep.append(item)
-                    } else {
-                        item.cleanupStoredData()
-                    }
-                default:
-                    keep.append(item)
+            var invalid: [ShelfItem] = []
+            for item in snapshot {
+                guard case .file(let data) = item.kind else { continue }
+                if await !Bookmark(data: data).validate() {
+                    invalid.append(item)
                 }
             }
-            await MainActor.run { self.items = keep }
+            guard let self, !invalid.isEmpty else { return }
+            let invalidIDs = Set(invalid.map(\.id))
+            for item in invalid { item.cleanupStoredData() }
+            self.items.removeAll { invalidIDs.contains($0.id) }
+            self.invalidateURLCache()
         }
     }
 

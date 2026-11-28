@@ -2240,28 +2240,36 @@ struct ContentView: View {
     var dragDetector: some View {
         if lockScreenManager.isLocked {
             EmptyView()
-        } else if Defaults[.dynamicShelf] && !Defaults[.enableMinimalisticUI] {
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onDrop(of: [.data], isTargeted: $vm.dragDetectorTargeting) { _ in true }
-                .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
-                    if isTargeted, vm.notchState == .closed {
+        } else {
+            // The notch's only drop target: it routes each drop to the zone
+            // under the pointer (see `NotchDropZoneRegistry`). Installed even
+            // without the dynamic shelf, because the Shelf and share square no
+            // longer carry their own `onDrop`.
+            GeometryReader { proxy in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onDrop(
+                        of: NotchDropZoneRegistry.acceptedTypes,
+                        delegate: NotchDropDelegate(vm: vm, origin: proxy.frame(in: .global).origin)
+                    )
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
+                // Opening on drag-in and closing on drag-out is the dynamic shelf.
+                let dynamicShelf = Defaults[.dynamicShelf] && !Defaults[.enableMinimalisticUI]
+                if isTargeted {
+                    if dynamicShelf, vm.notchState == .closed {
                         openNotch(target: .shelf)
-                    } else if !isTargeted {
-                        if vm.dropEvent {
-                            vm.dropEvent = false
-                            return
-                        }
-
-                        vm.dropEvent = false
-                        if !shouldPreventAutoClose() {
-                            vm.close()
-                        }
+                    }
+                } else {
+                    // A drop, not a drag that left: keep the notch open.
+                    let dropped = vm.dropEvent
+                    vm.dropEvent = false
+                    if dynamicShelf, !dropped, !shouldPreventAutoClose() {
+                        vm.close()
                     }
                 }
-        } else {
-            EmptyView()
+            }
         }
     }
 

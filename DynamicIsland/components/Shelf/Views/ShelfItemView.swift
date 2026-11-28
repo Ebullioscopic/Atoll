@@ -118,14 +118,6 @@ struct ShelfItemView: View {
                     .padding(.horizontal, 5)
             }
         }
-        .onChange(of: viewModel.isDropTargeted) { _, targeted in
-            vm.dragDetectorTargeting = targeted
-            // Debounce drop target state changes
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(50))
-                debouncedDropTarget = targeted
-            }
-        }
         .onAppear {
             // Metadata loading is now done in ViewModel.init via loadMetadata()
             // Pre-render drag preview once on appear

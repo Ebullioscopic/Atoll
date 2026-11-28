@@ -32,7 +32,12 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     @Published private(set) var notchState: NotchState = .closed
 
     @Published var dragDetectorTargeting: Bool = false
+    /// The AirDrop / Quick Share square is under the drag. Set by `NotchDropDelegate`.
     @Published var dropZoneTargeting: Bool = false
+    /// The Shelf panel is under the drag. Set by `NotchDropDelegate`.
+    @Published var shelfDropTargeting: Bool = false
+    /// Where a drop on the notch goes; see `NotchDropZoneRegistry`.
+    let dropZones = NotchDropZoneRegistry()
     @Published var dropEvent: Bool = false
     @Published var anyDropZoneTargeting: Bool = false
     var cancellables: Set<AnyCancellable> = []

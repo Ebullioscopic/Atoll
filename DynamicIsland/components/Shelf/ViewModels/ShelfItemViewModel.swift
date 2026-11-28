@@ -960,6 +960,7 @@ final class ShelfItemViewModel: ObservableObject {
             popup.target = binder
             popup.action = #selector(PopupBinder.changed(_:))
 
+            activateAtollForPanel()
             panel.begin { response in
                 if response == .OK, let appURL = panel.url {
                     Task {
@@ -1007,6 +1008,7 @@ final class ShelfItemViewModel: ObservableObject {
                     savePanel.prompt = String(localized: "Rename")
                     savePanel.nameFieldStringValue = fileURL.lastPathComponent
                     savePanel.directoryURL = fileURL.deletingLastPathComponent()
+                    activateAtollForPanel()
                     savePanel.begin { response in
                         if response == .OK, let newURL = savePanel.url {
                             Task {
@@ -1244,6 +1246,7 @@ final class ShelfItemViewModel: ObservableObject {
             
             alert.accessoryView = accessoryView
             
+            activateAtollForPanel()
             let response = alert.runModal()
             
             if response == .alertFirstButtonReturn {
@@ -1317,6 +1320,7 @@ final class ShelfItemViewModel: ObservableObject {
             alert.informativeText = message
             alert.alertStyle = .warning
             alert.addButton(withTitle: String(localized: "OK"))
+            activateAtollForPanel()
             alert.runModal()
         }
     }
@@ -1363,4 +1367,13 @@ fileprivate extension Sequence {
         }
         return result
     }
+}
+
+/// Atoll is an accessory app and isn't active while the notch is in use, so a
+/// panel or alert it opens lands behind the front app's windows without
+/// keyboard focus — Rename's save panel showed up under Finder, which reads as
+/// the Shelf freezing. Call before presenting one.
+@MainActor
+private func activateAtollForPanel() {
+    NSApp.activate(ignoringOtherApps: true)
 }

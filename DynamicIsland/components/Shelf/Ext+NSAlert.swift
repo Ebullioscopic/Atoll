@@ -25,6 +25,8 @@ extension NSAlert {
         alert.alertStyle = .critical
         alert.informativeText = error
         alert.addButton(withTitle: NSLocalizedString("OK", comment: ""))
+        // An accessory app's alert opens behind the front app unless Atoll is active.
+        NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
 
@@ -35,6 +37,7 @@ extension NSAlert {
         alert.informativeText = error
         alert.addButton(withTitle: NSLocalizedString("Exit", comment: ""))
         alert.addButton(withTitle: NSLocalizedString("Later", comment: ""))
+        NSApp.activate(ignoringOtherApps: true)
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
             completion()
