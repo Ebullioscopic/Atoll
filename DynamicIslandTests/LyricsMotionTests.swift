@@ -86,4 +86,22 @@ final class LyricsMotionTests: XCTestCase {
         manager.updateFromPlaybackState(state)
         XCTAssertEqual(manager.elapsedTime, 10.2)
     }
+
+    @MainActor
+    func testDelayedArtworkDoesNotPullPlaybackBackAfterASeek() {
+        let manager = MusicManager(startsControllerSetup: false)
+        defer { manager.destroy() }
+        let readAt = Date()
+        var state = PlaybackState(bundleIdentifier: "com.apple.Music", title: "Song", artist: "Artist",
+                                  album: "Album", currentTime: 60, duration: 180, lastUpdated: readAt)
+        manager.updateFromPlaybackState(state)
+
+        manager.seek(to: 10)
+
+        // The catalog artwork lands, republishing the position read before
+        // the seek alongside it.
+        state.artwork = Data("catalog-artwork".utf8)
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 10)
+    }
 }

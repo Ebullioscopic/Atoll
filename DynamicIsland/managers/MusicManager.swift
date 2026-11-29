@@ -1107,7 +1107,12 @@ class MusicManager: ObservableObject {
         // A report sampled before a seek or a "back" was made describes where
         // playback used to be; applying it would pull the progress bar and
         // the lyrics back until the player's next report.
-        let predatesAnchor = !hasContentChange && playbackAnchor.map { anchor in
+        // Only a different track is exempt. New artwork alone is not: Apple
+        // Music republishes the position it read earlier when the catalog
+        // artwork arrives, and that position predates the seek just the same.
+        let trackChanged = titleChanged || artistChanged || albumChanged
+            || bundleChanged || contentIdentifierChanged || contentURLChanged
+        let predatesAnchor = !trackChanged && playbackAnchor.map { anchor in
             Date() < anchor.holdUntil && state.lastUpdated < anchor.date
         } ?? false
         if !predatesAnchor {
