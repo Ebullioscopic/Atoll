@@ -58,6 +58,9 @@ struct FadingLyricLine<Content: View>: View {
                 trailingFade: Self.edgeFade
             ))
             .onChange(of: textWidth) { _, _ in scheduleScroll() }
+            // The room changing matters as much as the text: the same line
+            // in less space has further to go, or its end stays cut off.
+            .onChange(of: visibleWidth) { _, _ in scheduleScroll() }
             .onAppear { scheduleScroll() }
             .onDisappear { scrollTask?.cancel() }
     }

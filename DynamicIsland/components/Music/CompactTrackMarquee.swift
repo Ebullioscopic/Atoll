@@ -12,14 +12,11 @@ import SwiftUI
 
 /// The title and the artist line of the compact player, scrolled together.
 ///
-/// When a line does not fit, the longer of the two scrolls once, with no
-/// copy behind it, until its end is in view; the shorter one, if it does not
-/// fit either, goes round once -- moving left until a copy of itself,
-/// following a gap behind, has taken its place. They start together and
-/// move at one speed, easing in and out; the one that finishes first waits
-/// for the other. The longer line holds at its end, then fades back to its
-/// start, and both rest before going again. The same holds whichever of the
-/// two is the longer.
+/// Each line that does not fit goes round once: it moves left until a copy
+/// of itself, following a gap behind, has taken its place -- never more than
+/// the one copy. The lines start together and move at one speed, easing in
+/// and out; the shorter one finishes first and waits at its start for the
+/// other. Then both rest and go again.
 ///
 /// Beside the artwork, both lines scroll back towards it and fade out across
 /// the gap in front of it (sliding under it, where they run that far);
@@ -63,11 +60,6 @@ struct CompactTrackMarquee: View, Animatable {
     private static let ramp: TimeInterval = 0.8
     /// Rest between cycles, with every line at its start.
     private static let rest: TimeInterval = 2.5
-    /// How long the longer line holds at its end before going back.
-    private static let endHold: TimeInterval = 1.5
-    /// How long the longer line takes to fade out at its end, and again to
-    /// fade in at its start.
-    private static let returnFade: TimeInterval = 0.25
     /// Space between a line and the copy that follows it round.
     private static let gap: CGFloat = 40
     private static let edgeFade: CGFloat = 16
@@ -83,63 +75,37 @@ struct CompactTrackMarquee: View, Animatable {
 
     private var visibleWidth: CGFloat { max(0, rowWidth - leadingInset) }
 
-    /// How a line moves in a cycle.
-    private struct Travel {
-        /// How far it goes; 0 for a line that fits.
-        var distance: CGFloat = 0
-        /// Whether it goes round with a copy behind it (and so ends where it
-        /// started), rather than scrolling once to its end.
-        var loops = false
-    }
-
-    /// The longer line that does not fit scrolls once to its end; the other,
-    /// if it does not fit either, goes round once.
-    private var travels: (title: Travel, subtitle: Travel) {
-        let titleIsLonger = titleWidth >= subtitleWidth
-        func travel(_ width: CGFloat, isLonger: Bool) -> Travel {
-            guard width > visibleWidth else { return Travel() }
-            return isLonger
-                // Past the right edge's fade, so its end reads clearly.
-                ? Travel(distance: width - visibleWidth + Self.edgeFade, loops: false)
-                : Travel(distance: width + Self.gap, loops: true)
+    /// How far each line goes in a cycle: once round, line and gap, when it
+    /// does not fit; 0 when it does.
+    private var distances: (title: CGFloat, subtitle: CGFloat) {
+        func lap(_ width: CGFloat) -> CGFloat {
+            width > visibleWidth ? width + Self.gap : 0
         }
-        return (travel(titleWidth, isLonger: titleIsLonger), travel(subtitleWidth, isLonger: !titleIsLonger))
-    }
-
-    /// Where a cycle has got to.
-    private struct Moment {
-        /// Time into the movement; negative while resting at the start.
-        var time: TimeInterval
-        /// 0...1 while the longer line goes back to its start: fading out at
-        /// its end for the first half, in at its start for the second.
-        var returning: Double?
+        return (lap(titleWidth), lap(subtitleWidth))
     }
 
     var body: some View {
-        let travels = self.travels
-        let moving = max(Self.duration(of: travels.title.distance), Self.duration(of: travels.subtitle.distance))
+        let distances = self.distances
+        let moving = max(Self.duration(of: distances.title), Self.duration(of: distances.subtitle))
 
         // Paced by the display rather than a fixed rate: on a 120 Hz screen a
         // 60 fps marquee visibly judders.
         TimelineView(.animation(paused: moving == 0)) { timeline in
-            let moment = moment(at: timeline.date, moving: moving)
+            let elapsed = cycleTime(at: timeline.date, moving: moving)
             VStack(alignment: .leading, spacing: lineSpacing) {
-                row(title, travel: travels.title, at: moment, width: $titleWidth)
-                row(subtitle, travel: travels.subtitle, at: moment, width: $subtitleWidth)
+                row(title, distance: distances.title, elapsed: elapsed, width: $titleWidth)
+                row(subtitle, distance: distances.subtitle, elapsed: elapsed, width: $subtitleWidth)
             }
         }
         .onChange(of: title.text) { _, _ in cycleStart = Date() }
         .onChange(of: subtitle.text) { _, _ in cycleStart = Date() }
     }
 
-    /// A cycle: rest at the start, move, hold at the end, go back.
-    private func moment(at date: Date, moving: TimeInterval) -> Moment {
-        guard moving > 0 else { return Moment(time: -1) }
-        let returnStart = Self.rest + moving + Self.endHold
-        let cycle = returnStart + Self.returnFade * 2
-        let elapsed = date.timeIntervalSince(cycleStart).truncatingRemainder(dividingBy: cycle)
-        guard elapsed >= returnStart else { return Moment(time: elapsed - Self.rest) }
-        return Moment(time: moving, returning: (elapsed - returnStart) / (Self.returnFade * 2))
+    /// Time into the current cycle's movement; negative while resting.
+    private func cycleTime(at date: Date, moving: TimeInterval) -> TimeInterval {
+        guard moving > 0 else { return -1 }
+        let cycle = Self.rest + moving
+        return date.timeIntervalSince(cycleStart).truncatingRemainder(dividingBy: cycle) - Self.rest
     }
 
     /// How long a line takes to travel `distance`, easing in and out.
@@ -177,28 +143,12 @@ struct CompactTrackMarquee: View, Animatable {
         return (distance - acceleration * remaining * remaining / 2, acceleration * remaining / speed)
     }
 
-    private func row(_ line: Line, travel: Travel, at moment: Moment, width: Binding<CGFloat>) -> some View {
-        let motion = Self.motion(distance: travel.distance, at: moment.time)
-        let overflows = travel.distance > 0
-        let offset: CGFloat
-        let opacity: Double
-        // How far the line is from where it rests, for the near edge's fade.
-        let fromRest: CGFloat
-        if travel.loops {
-            // Where in its lap the line is; a whole lap looks the same as none.
-            offset = motion.travelled.truncatingRemainder(dividingBy: travel.distance)
-            opacity = 1
-            fromRest = min(motion.travelled, travel.distance - motion.travelled)
-        } else if let returning = moment.returning, overflows {
-            // Fading out at its end, then in again at its start.
-            offset = returning < 0.5 ? travel.distance : 0
-            opacity = abs(1 - returning * 2)
-            fromRest = offset
-        } else {
-            offset = motion.travelled
-            opacity = 1
-            fromRest = offset
-        }
+    private func row(_ line: Line, distance: CGFloat, elapsed: TimeInterval, width: Binding<CGFloat>) -> some View {
+        let motion = Self.motion(distance: distance, at: elapsed)
+        let overflows = distance > 0
+        // Where in its lap the line is: a whole lap looks the same as none.
+        let offset = overflows ? motion.travelled.truncatingRemainder(dividingBy: distance) : 0
+        let fromRest = min(motion.travelled, distance - motion.travelled)
         // The far edge fades whenever the line runs past it -- resting too,
         // when its end is cut there. The near edge fades as the line moves
         // off it: by how far it has gone rather than how fast, so the fade
@@ -215,7 +165,7 @@ struct CompactTrackMarquee: View, Animatable {
                             .onChange(of: proxy.size.width) { _, newWidth in width.wrappedValue = newWidth }
                     }
                 }
-            if travel.loops {
+            if overflows {
                 label(line)
             }
         }
@@ -227,7 +177,6 @@ struct CompactTrackMarquee: View, Animatable {
         .frame(width: rowWidth, alignment: .leading)
         .clipped()
         .mask { edgeMask(overflows: overflows, leftFade: leftFade) }
-        .opacity(opacity)
     }
 
     private func edgeMask(overflows: Bool, leftFade: CGFloat) -> LinearGradient {

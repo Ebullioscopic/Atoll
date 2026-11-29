@@ -3382,12 +3382,19 @@ struct Media: View {
     @Default(.lyricsPanelOffset) private var lyricsPanelOffset
     @Default(.lyricsLayout) private var lyricsLayout
     @Default(.showCalendar) private var showCalendar
+    @Default(.showCalendarBesideMusicPlayer) private var showCalendarBesideMusicPlayer
     @Default(.visualizerBarCount) private var visualizerBarCount
     @Default(.enableWaveformScrubber) private var enableWaveformScrubber
     @Default(.colorExtractionMode) private var colorExtractionMode
     @Default(.parallaxEffectIntensity) private var parallaxEffectIntensity
 
     
+    /// Whether the calendar takes the space beside the player, which puts
+    /// the classic layout's lyrics on one line under the artist name.
+    private var calendarBesidePlayer: Bool {
+        showCalendar && showCalendarBesideMusicPlayer
+    }
+
     @ObservedObject private var musicManager = MusicManager.shared
 
     private var isAppleMusicActive: Bool {
@@ -3642,9 +3649,9 @@ struct Media: View {
                 Text(
                     lyricsLayout == .large
                         ? "Lyrics get their own column between the player and the calendar, and the player switches to a compact layout to make room."
-                        : showCalendar
-                            ? "Lyrics sit on one line under the artist name, since the calendar is using the rest of the notch. Turn the calendar off to give them a full panel beside the player."
-                            : "Lyrics get their own panel beside the player. Turn the calendar on to move them under the artist name instead."
+                        : calendarBesidePlayer
+                            ? "Lyrics sit on one line under the artist name, since the calendar is using the rest of the notch. Turn the calendar off, or stop showing it beside the player, to give them a full panel."
+                            : "Lyrics get their own panel beside the player. Show the calendar beside the player to move them under the artist name instead."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -3660,7 +3667,7 @@ struct Media: View {
                         .foregroundStyle(.secondary)
                 }
                 if enableLyrics && !enableMinimalisticUI && showStandardMediaControls
-                    && (lyricsLayout == .large || !showCalendar) {
+                    && (lyricsLayout == .large || !calendarBesidePlayer) {
                     Slider(value: $lyricsPanelWidth, in: 180...420, step: 10) {
                         HStack {
                             Text("Side lyrics width")
@@ -3684,7 +3691,7 @@ struct Media: View {
                     Text(
                         lyricsLayout == .large
                             ? "Moves and sizes the lyrics column. The calendar beside it makes room for the offset."
-                            : "These controls apply when the calendar is disabled."
+                            : "These controls apply while the calendar is not beside the player."
                     )
                         .font(.caption)
                         .foregroundStyle(.secondary)

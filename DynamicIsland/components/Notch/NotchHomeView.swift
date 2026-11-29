@@ -1479,7 +1479,10 @@ struct NotchHomeView: View {
             LyricsSidePanelView(style: .classic)
                 .revealAfterLayoutMorph()
                 .frame(width: max(0, lyricsPanelWidth), alignment: .topLeading)
+                // The offset moves the panel without moving its frame, so it
+                // keeps that much room on the side it moves towards.
                 .padding(.leading, max(0, -lyricsPanelOffset))
+                .padding(.trailing, max(0, lyricsPanelOffset))
                 .offset(x: lyricsPanelOffset)
 
             if mirrorIsVisible {

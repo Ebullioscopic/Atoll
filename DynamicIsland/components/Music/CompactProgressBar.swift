@@ -23,6 +23,9 @@ import SwiftUI
 struct CompactProgressBar: View {
     @ObservedObject private var musicManager = MusicManager.shared
     @Default(.sliderColor) private var sliderColor
+    @Default(.enableRealTimeWaveform) private var enableRealTimeWaveform
+    @Default(.enableWaveformScrubber) private var enableWaveformScrubber
+    @Default(.coloredSpectrogram) private var coloredSpectrogram
 
     /// True while the bar is hovered or dragged, for the host to blur what
     /// the times are drawn over.
@@ -43,9 +46,18 @@ struct CompactProgressBar: View {
     private static let bottomInset: CGFloat = 2
     private static let timesGap: CGFloat = 5
     private static let backdropHeight: CGFloat = 46
+    /// The waveform rises out of the bar's baseline into the gap below the
+    /// times, without reaching them.
+    private static let waveformHeight: CGFloat = engagedThickness + timesGap
 
     private var isScrubbing: Bool { scrubPosition != nil }
     private var engaged: Bool { isHovering || isScrubbing }
+
+    /// While the bar is in use, the scrubbable real-time waveform takes its
+    /// place when both waveform settings are on, as in the standard slider.
+    private var showsWaveform: Bool {
+        engaged && enableRealTimeWaveform && enableWaveformScrubber && !musicManager.isLiveStream
+    }
 
     private var duration: Double {
         let duration = musicManager.songDuration
@@ -84,7 +96,13 @@ struct CompactProgressBar: View {
                     .allowsHitTesting(false)
 
                     bar(position: position, width: size.width, tint: tint)
-                        .position(x: size.width / 2, y: barCenterY(in: size.height))
+                        .position(
+                            x: size.width / 2,
+                            // The waveform stands on the bar's baseline.
+                            y: showsWaveform
+                                ? size.height - Self.bottomInset - Self.waveformHeight / 2
+                                : barCenterY(in: size.height)
+                        )
 
                     // Times above the bar while it is in use.
                     times(position: position)
@@ -119,6 +137,14 @@ struct CompactProgressBar: View {
         if musicManager.isLiveStream {
             LiveStreamProgressIndicator(tint: tint)
                 .frame(width: width, height: thickness)
+        } else if showsWaveform {
+            RealTimeWaveformScrubberView(
+                color: tint,
+                secondaryColor: coloredSpectrogram ? Color(nsColor: musicManager.secondaryColor) : nil,
+                progress: duration > 0 ? min(max(position / duration, 0), 1) : 0,
+                minHeight: thickness
+            )
+            .frame(width: width, height: Self.waveformHeight)
         } else {
             let progress = duration > 0 ? min(max(position / duration, 0), 1) : 0
             ZStack(alignment: .leading) {
