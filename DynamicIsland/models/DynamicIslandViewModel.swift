@@ -141,6 +141,12 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     @Published var screen: String?
 
     @Published var notchSize: CGSize = getClosedNotchSize()
+    /// The lyrics layout the home view is showing. Follows the setting, but
+    /// changes in the same update -- and on the same spring -- as the notch
+    /// size the layout needs. Read separately, the layout used to switch a
+    /// moment before the notch resized, so the incoming layout was first laid
+    /// out in the outgoing one's notch and its parts overshot, then pulled back.
+    @Published private(set) var lyricsLayout: LyricsLayoutStyle = Defaults[.lyricsLayout]
     @Published var closedNotchSize: CGSize = getClosedNotchSize()
     
     /// This notch's claim on the shared arrow-key monitor. A value rather than
@@ -375,6 +381,36 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
                 self?.updateSideLyricsNotchSizeIfNeeded()
             }
             .store(in: &cancellables)
+
+        Defaults.publisher(.lyricsLayout, options: [])
+            .map(\.newValue)
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] layout in
+                self?.applyLyricsLayout(layout)
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Switches the home view's lyrics layout and the notch to the size it
+    /// needs together, on the layout morph spring.
+    private func applyLyricsLayout(_ layout: LyricsLayoutStyle) {
+        guard layout != lyricsLayout else { return }
+        let resizes = notchState == .open && !Defaults[.enableMinimalisticUI]
+        let target = resizes ? calculateDynamicNotchSize() : notchSize
+        withAnimation(LyricsLayoutMotion.morph) {
+            lyricsLayout = layout
+            if resizes, notchSize != target {
+                notchSize = target
+            }
+        }
+        if resizes {
+            AppDelegate.shared?.ensureWindowSize(
+                addShadowPadding(to: target, isMinimalistic: false),
+                animated: true,
+                force: false
+            )
+        }
     }
 
     private func updateSideLyricsNotchSizeIfNeeded() {
@@ -382,7 +418,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
 
         let updatedTarget = calculateDynamicNotchSize()
         guard notchSize != updatedTarget else { return }
-        withAnimation(.smooth) {
+        // The same spring the home view moves its parts on when the lyrics
+        // layout changes, so the notch and its contents arrive together.
+        withAnimation(LyricsLayoutMotion.morph) {
             notchSize = updatedTarget
         }
         AppDelegate.shared?.ensureWindowSize(

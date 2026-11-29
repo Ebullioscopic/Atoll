@@ -105,6 +105,10 @@ func notchTabContentSize(
         from: size,
         isHomeTabActive: view == .home && isNotchOpen
     )
+    size = inlineLyricsAdjustedNotchSize(
+        from: size,
+        isHomeTabActive: view == .home && isNotchOpen
+    )
     size = headerAdjustedNotchSize(
         from: size,
         isHomeTabActive: view == .home && isNotchOpen,

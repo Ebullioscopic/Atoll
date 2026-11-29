@@ -117,7 +117,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings:** The lock screen reminder controls are disabled, with an explanation, while the reminder live activity is off. (#753)
 - **Settings:** Downloads settings explain what download detection covers. (#759)
 - **Lyrics:** Lyrics lookups fall through to the next provider when one fails, not only when it finds nothing. (#828)
-- **Lyrics:** Lyrics no longer shrink to one line under the artist name when the calendar is beside the player; the player takes a compact layout and the title and artist scroll together under the artwork.
+- **Lyrics:** Two lyrics layouts, switched from a button in the player or in Settings: Large, the lyrics column beside a compact player whose title and artist scroll together under the artwork; and Classic, the standard player with one lyric line under the artist, or the lyrics panel when the calendar is not beside it. Both use the same lyrics and the same Apple Music-style progress bar, and changing layout morphs the artwork, track info, progress bar and controls from one to the other.
+- **Media:** The glow behind the album artwork is evened out across covers: blue and purple artwork glows as clearly as red, and white artwork no longer glares.
+- **Media:** The large player names the source app in its own colour — Apple Music in red, Spotify in green — or a colour from the artwork for apps without one.
 - **LLM Usage:** The pricing table covers current Claude, GPT and Gemini models, and usage-log model IDs are matched more flexibly. (#811)
 - **LLM Usage:** Codex usage is priced by the model each session actually used. (#811)
 - **Localization:** French, Korean and Simplified Chinese are complete, and Spanish, Turkish and Dutch are improved. (#651, #666, #695, #703, #714, #789, #856, #911, #935)

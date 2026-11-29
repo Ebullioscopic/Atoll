@@ -350,6 +350,10 @@ private struct FlowingLyricsList: View {
 
     var body: some View {
         GeometryReader { geo in
+            // Worked out once for the column and its bottom fade, which both
+            // need them; each is a pass over every row.
+            let focus = rows.isEmpty ? 0 : focusPosition(for: musicManager.currentLyricIndex)
+            let shift = rows.isEmpty ? 0 : columnShift(height: geo.size.height, focus: focus)
             Group {
                 if rows.isEmpty {
                     Text(musicManager.currentLyrics.isEmpty ? style.placeholder : musicManager.currentLyrics)
@@ -359,15 +363,15 @@ private struct FlowingLyricsList: View {
                         .padding(.top, geo.size.height * style.currentLineAnchor)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
-                    column(height: geo.size.height)
+                    column(focus: focus, shift: shift)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .mask(edgeFade(bottom: rows.isEmpty ? 1 : bottomFade(height: geo.size.height, shift: shift)))
             .onAppear { viewportHeight = geo.size.height }
             .onChange(of: geo.size.height) { _, height in viewportHeight = height }
         }
         .clipped()
-        .mask(edgeFade)
         .contentShape(Rectangle())
         .onHover { hovering in
             hovering ? startScrollMonitor() : stopScrollMonitor()
@@ -406,10 +410,8 @@ private struct FlowingLyricsList: View {
         syllables = built
     }
 
-    private func column(height: CGFloat) -> some View {
+    private func column(focus: Int, shift: CGFloat) -> some View {
         let current = musicManager.currentLyricIndex
-        let focus = focusPosition(for: current)
-        let shift = height * style.currentLineAnchor - (browseTop.map(clampedBrowseTop) ?? top(ofRowAt: focus))
 
         return VStack(alignment: .leading, spacing: style.lineSpacing) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { position, row in
@@ -600,17 +602,47 @@ private struct FlowingLyricsList: View {
         distance < 0 ? 0.7 : 1
     }
 
-    private var edgeFade: some View {
+    /// Where the top of the column sits: the line being followed (the
+    /// current one, or the reader's place while browsing) at its anchor --
+    /// except near the end, where the column stops once the last line has
+    /// reached the bottom, and the lines left move down into the space rather
+    /// than the lyrics running out above an empty panel.
+    private func columnShift(height: CGFloat, focus: Int) -> CGFloat {
+        let anchor = height * style.currentLineAnchor
+        let followed = browseTop.map(clampedBrowseTop) ?? top(ofRowAt: focus)
+        let bottommost = height - contentBottom
+        // Never past the anchor at the top, so a song shorter than the panel
+        // still starts at the current line's place.
+        return min(max(anchor - followed, bottommost), anchor)
+    }
+
+    /// Bottom of the last line, from the top of the column.
+    private var contentBottom: CGFloat {
+        guard !rows.isEmpty else { return 0 }
+        return top(ofRowAt: rows.count) - style.lineSpacing
+    }
+
+    /// How strongly the bottom edge fades, 0...1: fully while more lyrics
+    /// run on below it, easing off as the last line comes up to the bottom,
+    /// so the end of the song is not left half faded.
+    private func bottomFade(height: CGFloat, shift: CGFloat) -> CGFloat {
+        guard height > 0 else { return 1 }
+        let below = contentBottom + shift - height
+        return min(max(below / (height * 0.3), 0), 1)
+    }
+
+    private func edgeFade(bottom: CGFloat) -> some View {
         LinearGradient(
             stops: [
                 .init(color: .clear, location: 0),
                 .init(color: .black, location: style.currentLineAnchor * 0.75),
                 .init(color: .black, location: 0.7),
-                .init(color: .clear, location: 1)
+                .init(color: .black.opacity(Double(1 - bottom)), location: 1)
             ],
             startPoint: .top,
             endPoint: .bottom
         )
+        .animation(.easeInOut(duration: 0.5), value: bottom)
     }
 }
 

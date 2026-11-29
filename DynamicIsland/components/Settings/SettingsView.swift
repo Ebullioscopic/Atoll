@@ -335,6 +335,8 @@ private enum SettingsSearchIndex {
         // Targets the lyrics toggle: the timing toggle only exists while
         // lyrics are on, so pointing at it would find nothing to scroll to.
         SettingsSearchEntry(tab: .media, title: "Word-by-word timing", keywords: ["lyrics", "word", "syllable", "karaoke", "netease", "yrc", "timing"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+        // The layout picker only exists while lyrics are on; target the toggle.
+        SettingsSearchEntry(tab: .media, title: "Lyrics layout", keywords: ["lyrics", "layout", "large", "classic", "panel", "apple music"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
         SettingsSearchEntry(tab: .media, title: "Side lyrics width", keywords: ["lyrics", "width", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics width")),
         SettingsSearchEntry(tab: .media, title: "Side lyrics horizontal offset", keywords: ["lyrics", "offset", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics horizontal offset")),
         SettingsSearchEntry(tab: .media, title: "Show live canvas in Dynamic Island", keywords: ["canvas", "live canvas", "album art", "dynamic island", "spotify canvas"], highlightID: SettingsTab.media.highlightID(for: "Show live canvas in Dynamic Island")),
@@ -3378,6 +3380,8 @@ struct Media: View {
     @Default(.lyricHighlightStyle) private var lyricHighlightStyle
     @Default(.lyricsPanelWidth) private var lyricsPanelWidth
     @Default(.lyricsPanelOffset) private var lyricsPanelOffset
+    @Default(.lyricsLayout) private var lyricsLayout
+    @Default(.showCalendar) private var showCalendar
     @Default(.visualizerBarCount) private var visualizerBarCount
     @Default(.enableWaveformScrubber) private var enableWaveformScrubber
     @Default(.colorExtractionMode) private var colorExtractionMode
@@ -3597,6 +3601,13 @@ struct Media: View {
                     }
                     .settingsHighlight(id: highlightID("Lyric highlight"))
 
+                    SettingsSegmentedPicker(
+                        "Layout",
+                        selection: $lyricsLayout,
+                        items: Array(LyricsLayoutStyle.allCases)
+                    ) { $0.localizedName }
+                    .settingsHighlight(id: highlightID("Lyrics layout"))
+
                     Defaults.Toggle(key: .preferWordTimedLyrics) {
                         Text("Word-by-word timing")
                     }
@@ -3628,7 +3639,13 @@ struct Media: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text("Lyrics get their own column between the player and the calendar, and the player switches to a compact layout to make room.")
+                Text(
+                    lyricsLayout == .large
+                        ? "Lyrics get their own column between the player and the calendar, and the player switches to a compact layout to make room."
+                        : showCalendar
+                            ? "Lyrics sit on one line under the artist name, since the calendar is using the rest of the notch. Turn the calendar off to give them a full panel beside the player."
+                            : "Lyrics get their own panel beside the player. Turn the calendar on to move them under the artist name instead."
+                )
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -3642,7 +3659,8 @@ struct Media: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {
+                if enableLyrics && !enableMinimalisticUI && showStandardMediaControls
+                    && (lyricsLayout == .large || !showCalendar) {
                     Slider(value: $lyricsPanelWidth, in: 180...420, step: 10) {
                         HStack {
                             Text("Side lyrics width")
@@ -3663,7 +3681,11 @@ struct Media: View {
                     }
                     .settingsHighlight(id: highlightID("Side lyrics horizontal offset"))
 
-                    Text("Moves and sizes the lyrics column. The calendar beside it makes room for the offset.")
+                    Text(
+                        lyricsLayout == .large
+                            ? "Moves and sizes the lyrics column. The calendar beside it makes room for the offset."
+                            : "These controls apply when the calendar is disabled."
+                    )
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -3879,6 +3901,7 @@ struct CalendarSettings: View {
     @Default(.calendarViewMode) var calendarViewMode: CalendarViewMode
     @Default(.showCalendarDatePicker) private var showCalendarDatePicker
     @Default(.enableLyrics) private var enableLyrics
+    @Default(.lyricsLayout) private var lyricsLayout
     @Default(.enableReminderLiveActivity) var enableReminderLiveActivity
     @Default(.reminderPresentationStyle) var reminderPresentationStyle
     @Default(.reminderLeadTime) var reminderLeadTime
@@ -3959,7 +3982,11 @@ struct CalendarSettings: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if enableLyrics && showCalendarBesideMusicPlayer {
-                    Text("Lyrics are on too, so the calendar sits to the right of the lyrics panel.")
+                    Text(
+                        lyricsLayout == .large
+                            ? "Lyrics are on too, so the calendar sits to the right of the lyrics panel."
+                            : "Lyrics are on too, so the two share the notch and lyrics drop to a single line under the artist name."
+                    )
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

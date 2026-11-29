@@ -60,14 +60,48 @@ func calendarShownBesidePlayer() -> Bool {
 /// panel and, when it sits beside the player, the compact calendar.
 /// Mirrors the conditions ``NotchHomeView`` lays the row out under.
 func lyricsRowActive() -> Bool {
+    standardPlayerShowsLyrics(in: .large)
+}
+
+/// Whether the home view shows the classic lyrics panel beside the standard
+/// player: the classic layout with the calendar not beside the player.
+func classicSideLyricsActive() -> Bool {
+    standardPlayerShowsLyrics(in: .classic) && !calendarShownBesidePlayer()
+}
+
+/// Whether the home view's player shows lyrics in `layout`: lyrics on and set
+/// to that layout, the full player rather than the minimalistic one, and the
+/// player on screen.
+private func standardPlayerShowsLyrics(in layout: LyricsLayoutStyle) -> Bool {
     Defaults[.enableLyrics]
+        && Defaults[.lyricsLayout] == layout
         && !Defaults[.enableMinimalisticUI]
         && Defaults[.showStandardMediaControls]
         && (!Defaults[.autoHideInactiveNotchMediaPlayer] || MusicManager.shared.hasActiveSession)
 }
 
+/// Width the classic lyrics panel needs beside the standard player.
+private func classicSideLyricsRequiredNotchWidth() -> CGFloat {
+    guard classicSideLyricsActive() else { return 0 }
+
+    let panelWidth = max(0, Defaults[.lyricsPanelWidth])
+    let offsetDistance = abs(Defaults[.lyricsPanelOffset])
+    let mirrorWidth = Defaults[.showMirror] && WebcamManager.shared.cameraAvailable
+        ? SideLyricsLayout.minimumMirrorWidth + SideLyricsLayout.hStackSpacing
+        : 0
+
+    // Include the home-view and notch content insets so the player receives
+    // the same usable width it had before the panel was added.
+    return SideLyricsLayout.minimumPlayerWidth
+        + panelWidth
+        + SideLyricsLayout.hStackSpacing
+        + offsetDistance
+        + mirrorWidth
+        + SideLyricsLayout.combinedInset
+}
+
 func sideLyricsRequiredNotchWidth() -> CGFloat {
-    guard lyricsRowActive() else { return 0 }
+    guard lyricsRowActive() else { return classicSideLyricsRequiredNotchWidth() }
 
     let panelWidth = max(0, Defaults[.lyricsPanelWidth])
     let offsetDistance = abs(Defaults[.lyricsPanelOffset])
@@ -342,6 +376,37 @@ func standaloneCalendarActive() -> Bool {
     let playerVisible = Defaults[.showStandardMediaControls]
         && (!Defaults[.autoHideInactiveNotchMediaPlayer] || MusicManager.shared.hasActiveSession)
     return !playerVisible
+}
+
+/// Height of the inline lyrics line shown under the artist name on the home tab,
+/// in the classic layout while the calendar sits beside the player.
+///
+/// The player column is laid out inside a greedy `GeometryReader`, so the lyrics
+/// line takes its space out of the gap above the transport controls instead of
+/// growing the notch. Handing that height back keeps the controls from being
+/// crowded when lyrics are on. It also covers the layout's wider spacing
+/// around the title, artist and line, which takes the controls down with it.
+let inlineLyricsLineHeight: CGFloat = 24
+
+/// Grows the open notch by one lyrics line when the home tab renders inline
+/// lyrics (the classic layout with the calendar beside the player).
+///
+/// Minimalistic UI is excluded: its player draws lyrics whenever they are
+/// enabled and sizes itself for them through its own resize publisher.
+func inlineLyricsAdjustedNotchSize(
+    from baseSize: CGSize,
+    isHomeTabActive: Bool
+) -> CGSize {
+    guard isHomeTabActive,
+          standardPlayerShowsLyrics(in: .classic),
+          calendarShownBesidePlayer()
+    else {
+        return baseSize
+    }
+
+    var adjustedSize = baseSize
+    adjustedSize.height += inlineLyricsLineHeight
+    return adjustedSize
 }
 
 /// Grows the open home tab while it shows the lyrics row.

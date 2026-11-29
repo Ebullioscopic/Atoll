@@ -772,24 +772,12 @@ class MusicManager: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // What was cached was resolved under the other setting -- with or
-        // without asking NetEase for word timing -- so drop it and look the
-        // current track up again.
+        // What was cached was resolved with or without asking NetEase for
+        // word timing, so drop it and look the current track up again.
         Defaults.publisher(.preferWordTimedLyrics, options: [])
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                guard let self else { return }
-                self.lyricsCache.removeAll()
-                self.lyricsCacheOrder.removeAll()
-                // A lookup already in flight was started under the old
-                // setting; stop it so the new one is not skipped as a repeat.
-                self.lyricsFetchTask?.cancel()
-                self.lyricsFetchTask = nil
-                self.lyricsFetchKey = nil
-                self.lyricsFetchID = nil
-                if Defaults[.enableLyrics] {
-                    self.prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: true)
-                }
+                self?.refetchLyricsForPreferenceChange()
             }
             .store(in: &cancellables)
 
@@ -1870,6 +1858,23 @@ class MusicManager: ObservableObject {
         prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: Defaults[.enableLyrics])
     }
 
+    /// Drops what was cached under the previous setting and looks the current
+    /// track up again. Without the "Loading lyrics..." placeholder: the lines
+    /// on screen stay until the new ones replace them.
+    private func refetchLyricsForPreferenceChange() {
+        lyricsCache.removeAll()
+        lyricsCacheOrder.removeAll()
+        // A lookup already in flight was started under the old setting; stop
+        // it so the new one is not skipped as a repeat.
+        lyricsFetchTask?.cancel()
+        lyricsFetchTask = nil
+        lyricsFetchKey = nil
+        lyricsFetchID = nil
+        if Defaults[.enableLyrics] {
+            prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: false)
+        }
+    }
+
     private func handleLyricsPreferenceChange(isEnabled: Bool) {
         showLyrics = isEnabled
 
@@ -2423,7 +2428,58 @@ extension MusicManager {
         }
     }
 
+    /// The album's colour, brightened enough to read on the notch.
+    var albumTint: Color {
+        Color(nsColor: avgColor).ensureMinimumBrightness(factor: 0.6)
+    }
+
+    /// Text tinted from the album when `tinting` (the player colour tinting
+    /// setting) is on, grey otherwise. The setting is passed in so a view
+    /// that reads it with `@Default` keeps redrawing when it changes.
+    func albumTint(tinting: Bool) -> Color {
+        tinting ? albumTint : .gray
+    }
+
+    /// The playing source's own brand colour, for text that names it -- or
+    /// nil when it has none worth showing: no brand colour of its own (the
+    /// accent colour stands in for those elsewhere), or one that is black or
+    /// white, which says nothing as a text colour on the notch.
+    var sourceBrandColor: Color? {
+        if let bundleIdentifier,
+           let color = Self.sourceBrandColor(forBundleIdentifier: bundleIdentifier) {
+            return color
+        }
+        return Self.sourceBrandColor(for: Defaults[.mediaController])
+    }
+
+    private static func sourceBrandColor(forBundleIdentifier bundleIdentifier: String) -> Color? {
+        switch bundleIdentifier {
+        case "com.apple.Music": return appleMusicPink
+        case "com.spotify.client": return spotifyGreen
+        case AmazonMusicController.bundleIdentifier: return amazonOrange
+        case NetEaseCloudMusicController.bundleIdentifier: return netEaseRed
+        case QQMusicController.bundleIdentifier: return qqMusicGreen
+        // TIDAL's brand is black and white.
+        default: return nil
+        }
+    }
+
+    private static func sourceBrandColor(for controller: MediaControllerType) -> Color? {
+        switch controller {
+        case .appleMusic: return appleMusicPink
+        case .spotify: return spotifyGreen
+        case .amazonMusic: return amazonOrange
+        case .youtubeMusic: return youTubeRed
+        case .netEaseCloudMusic: return netEaseRed
+        case .qqMusic: return qqMusicGreen
+        case .tidal, .cider, .nowPlaying: return nil
+        }
+    }
+
     private static let appleMusicPink = Color(red: 0.999, green: 0.171, blue: 0.331)
+    private static let youTubeRed = Color(red: 1.0, green: 0.0, blue: 0.0)
+    private static let netEaseRed = Color(red: 0.902, green: 0.0, blue: 0.149)
+    private static let qqMusicGreen = Color(red: 0.192, green: 0.761, blue: 0.486)
     private static let spotifyGreen = Color(red: 0.0, green: 0.857, blue: 0.302)
     private static let amazonOrange = Color(red: 1.0, green: 0.6, blue: 0.0)
 }
