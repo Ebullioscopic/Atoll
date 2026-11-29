@@ -42,4 +42,11 @@ final class YRCParserTests: XCTestCase {
         XCTAssertEqual(lines.map(\.text), ["One", "", "Two"])
         XCTAssertEqual(lines[1].timestamp, 2, accuracy: 0.0001)
     }
+
+    func testOrdinaryParenthesesStayInTheWord() throws {
+        let lines = YRCParser.parse("[1000,3000](1000,1500,0)Hello (2500,1500,0)(again)")
+        let line = try XCTUnwrap(lines.first)
+        XCTAssertEqual(line.text, "Hello (again)")
+        XCTAssertEqual(line.words?.map(\.text), ["Hello ", "(again)"])
+    }
 }

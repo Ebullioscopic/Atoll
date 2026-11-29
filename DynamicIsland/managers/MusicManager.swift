@@ -769,6 +769,27 @@ class MusicManager: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // What was cached was resolved under the other setting -- with or
+        // without asking NetEase for word timing -- so drop it and look the
+        // current track up again.
+        Defaults.publisher(.preferWordTimedLyrics, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.lyricsCache.removeAll()
+                self.lyricsCacheOrder.removeAll()
+                // A lookup already in flight was started under the old
+                // setting; stop it so the new one is not skipped as a repeat.
+                self.lyricsFetchTask?.cancel()
+                self.lyricsFetchTask = nil
+                self.lyricsFetchKey = nil
+                self.lyricsFetchID = nil
+                if Defaults[.enableLyrics] {
+                    self.prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: true)
+                }
+            }
+            .store(in: &cancellables)
+
         // Observe Pear Desktop launch/terminate for auto-detection
         setupPearDesktopAutoDetection()
 
@@ -1903,8 +1924,12 @@ class MusicManager: ObservableObject {
         let requestTitle = lookup.requestTitle
         let requestAlbum = lookup.requestAlbum
 
-        let readsLocalLyrics = bundleIdentifier == AppleMusicLocalLyrics.bundleIdentifier
-        let localTitle = songTitle
+        // The source of the update being handled. `bundleIdentifier` is only
+        // assigned after lyrics are prepared, so on the first Apple Music
+        // update it still named nothing and the local lyrics were skipped.
+        let source = lastArtworkBundleIdentifier ?? bundleIdentifier
+        let readsLocalLyrics = source == AppleMusicLocalLyrics.bundleIdentifier
+        let localTrack = AppleMusicLocalLyrics.Track(title: songTitle, artist: artistName, album: album)
 
         lyricsFetchTask = Task { [weak self] in
             guard let self else { return }
@@ -1913,7 +1938,7 @@ class MusicManager: ObservableObject {
             // player. Timed ones are used outright; plain ones only when the
             // online sources have nothing, so they never displace synced lyrics.
             let local = readsLocalLyrics
-                ? await AppleMusicLocalLyrics.fetch(expectingTitle: localTitle)
+                ? await AppleMusicLocalLyrics.fetch(expecting: localTrack)
                 : nil
             guard !Task.isCancelled else { return }
 

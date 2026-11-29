@@ -241,6 +241,7 @@ struct MusicPlayerView: View {
 struct CompactMusicPlayerView: View {
     @EnvironmentObject var vm: DynamicIslandViewModel
     @ObservedObject private var musicManager = MusicManager.shared
+    @Default(.lightingEffect) private var lightingEffect
     let albumArtNamespace: Namespace.ID
 
     static let artworkSize: CGFloat = 68
@@ -267,11 +268,13 @@ struct CompactMusicPlayerView: View {
             // glow sits under the text so it never covers a resting line;
             // a scrolling line fades out over the glow just before it would
             // pass under the artwork.
-            ZStack {
-                artworkGlow(blend: .softLight)
-                artworkGlow(blend: .hardLight)
+            if lightingEffect {
+                ZStack {
+                    artworkGlow(blend: .softLight)
+                    artworkGlow(blend: .hardLight)
+                }
+                .frame(width: Self.artworkSize, height: Self.artworkSize)
             }
-            .frame(width: Self.artworkSize, height: Self.artworkSize)
 
             VStack(alignment: .leading, spacing: 2) {
                 if let source = MediaSourceName.name(for: musicManager.bundleIdentifier) {
@@ -1187,7 +1190,11 @@ struct NotchHomeView: View {
                     maxWidth: lyricsPanelTakesSpareWidth ? .infinity : max(0, lyricsPanelWidth),
                     alignment: .topLeading
                 )
+                // The offset moves the lyrics without moving their frame, so
+                // room is made on whichever side they move towards: the
+                // calendar or the mirror after them never ends up underneath.
                 .padding(.leading, max(0, -lyricsPanelOffset))
+                .padding(.trailing, max(0, lyricsPanelOffset))
                 .offset(x: lyricsPanelOffset)
 
             if showsCalendarInLyricsRow {

@@ -31,11 +31,21 @@ enum LyricSyllables {
     ///
     /// The estimate is only that -- lrclib and plain LRC time lines, not
     /// words -- but it estimates in reading order, which is what a sweep needs.
-    static func build(text: String, words: [LyricWord]?, window: (start: TimeInterval, end: TimeInterval)?) -> [LyricSyllable] {
+    static func build(
+        text: String,
+        words: [LyricWord]?,
+        window: (start: TimeInterval, end: TimeInterval)?,
+        lineStart: TimeInterval = 0
+    ) -> [LyricSyllable] {
         if let words, !words.isEmpty {
             return timed(words)
         }
-        return estimated(text: text, window: window ?? (0, 1))
+        // With no window -- the last line of a stream that reports no
+        // duration -- estimate from the line's own start, at an easy reading
+        // pace, rather than from the top of the track, which marked the whole
+        // line as long since sung the moment it came up.
+        let fallback = (lineStart, lineStart + max(2, Double(text.count) * 0.25))
+        return estimated(text: text, window: window ?? fallback)
     }
 
     private static func timed(_ words: [LyricWord]) -> [LyricSyllable] {
@@ -72,7 +82,14 @@ enum LyricSyllables {
         var current = ""
         for character in text {
             if character.isWhitespace {
-                if !current.isEmpty { tokens.append(current + " "); current = "" }
+                if !current.isEmpty {
+                    tokens.append(current + " ")
+                    current = ""
+                } else if let last = tokens.last, last.last?.isWhitespace == false {
+                    // A space after a CJK character ("你 and 我") belongs to
+                    // that character's token, or it would be lost.
+                    tokens[tokens.count - 1] = last + " "
+                }
             } else if isCJK(character) {
                 if !current.isEmpty { tokens.append(current); current = "" }
                 tokens.append(String(character))

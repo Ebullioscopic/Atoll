@@ -338,8 +338,11 @@ private struct FlowingLyricsList: View {
     /// on every frame.
     @State private var syllables: [Int: [LyricSyllable]] = [:]
     @State private var hoveredRow: Int?
-    /// How far the reader has scrolled the column away from the current line.
-    @State private var userOffset: CGFloat = 0
+    /// While the reader is browsing, the point in the column (from its top)
+    /// held at the current line's place -- an absolute position, so the
+    /// passage being read stays put when playback moves on to another line.
+    /// Nil when the column follows the current line.
+    @State private var browseTop: CGFloat?
     @State private var scrollReturnTask: Task<Void, Never>?
     @State private var scrollMonitor: Any?
     @State private var clock = LyricClock()
@@ -375,7 +378,7 @@ private struct FlowingLyricsList: View {
         }
         .onChange(of: musicManager.syncedLyrics) { _, _ in
             rowHeights = [:]
-            userOffset = 0
+            browseTop = nil
             clock.reset()
             rebuildRows()
         }
@@ -393,7 +396,8 @@ private struct FlowingLyricsList: View {
             built[index] = LyricSyllables.build(
                 text: text,
                 words: lines[index].words,
-                window: musicManager.lyricWindow(at: index)
+                window: musicManager.lyricWindow(at: index),
+                lineStart: lines[index].timestamp
             )
         }
         syllables = built
@@ -402,8 +406,7 @@ private struct FlowingLyricsList: View {
     private func column(height: CGFloat) -> some View {
         let current = musicManager.currentLyricIndex
         let focus = focusPosition(for: current)
-        let focusTop = top(ofRowAt: focus)
-        let shift = height * style.currentLineAnchor - focusTop + clampedUserOffset(focusTop: focusTop)
+        let shift = height * style.currentLineAnchor - (browseTop.map(clampedBrowseTop) ?? top(ofRowAt: focus))
 
         return VStack(alignment: .leading, spacing: style.lineSpacing) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { position, row in
@@ -499,11 +502,10 @@ private struct FlowingLyricsList: View {
 
     // MARK: Scrolling
 
-    /// The reader's scroll, kept within the lyrics: the first line can come
-    /// down as far as the current line's place, the last line up to it.
-    private func clampedUserOffset(focusTop: CGFloat) -> CGFloat {
-        let total = top(ofRowAt: rows.count)
-        return min(max(userOffset, focusTop - total), focusTop)
+    /// Kept within the lyrics: from the first line's top to the last line's.
+    private func clampedBrowseTop(_ value: CGFloat) -> CGFloat {
+        let lastTop = rows.isEmpty ? 0 : top(ofRowAt: rows.count - 1)
+        return min(max(value, 0), lastTop)
     }
 
     /// The wheel moves the column while the pointer is over it. A local
@@ -514,10 +516,11 @@ private struct FlowingLyricsList: View {
         scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
             let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.scrollingDeltaY * 12
             guard delta != 0 else { return nil }
-            let focusTop = top(ofRowAt: focusPosition(for: musicManager.currentLyricIndex))
             // Start from where the column actually is, so overscrolling past
             // an end and coming back does not first have to undo the excess.
-            userOffset = clampedUserOffset(focusTop: focusTop) + delta
+            let start = browseTop.map(clampedBrowseTop)
+                ?? top(ofRowAt: focusPosition(for: musicManager.currentLyricIndex))
+            browseTop = clampedBrowseTop(start - delta)
             scheduleReturnToCurrentLine()
             return nil
         }
@@ -538,7 +541,7 @@ private struct FlowingLyricsList: View {
             try? await Task.sleep(for: .seconds(3))
             guard !Task.isCancelled else { return }
             withAnimation(.spring(response: 0.7, dampingFraction: 0.86)) {
-                userOffset = 0
+                browseTop = nil
             }
         }
     }
@@ -558,7 +561,7 @@ private struct FlowingLyricsList: View {
         clock.reset()
         scrollReturnTask?.cancel()
         withAnimation(.spring(response: 0.6, dampingFraction: 0.86)) {
-            userOffset = 0
+            browseTop = nil
         }
     }
 
@@ -614,10 +617,19 @@ final class LyricClock {
     private var last: TimeInterval?
 
     func time(_ raw: TimeInterval, isPlaying: Bool) -> TimeInterval {
-        defer { if isPlaying { last = max(last ?? raw, raw) } else { last = raw } }
-        guard isPlaying, let last, raw < last, last - raw < 0.25 else { return raw }
-        return last
+        guard isPlaying, let previous = last, raw < previous else {
+            last = raw
+            return raw
+        }
+        // A small step back is held; a real jump back becomes the new
+        // baseline, so the corrections that follow it are held in turn.
+        if previous - raw < Self.heldCorrection { return previous }
+        last = raw
+        return raw
     }
+
+    /// Backward corrections smaller than this are held rather than shown.
+    static let heldCorrection: TimeInterval = 0.25
 
     func reset() {
         last = nil

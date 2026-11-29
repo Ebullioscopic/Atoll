@@ -262,7 +262,10 @@ class AppleMusicController: MediaControllerProtocol {
             for delay in [250, 800] {
                 try? await Task.sleep(for: .milliseconds(delay))
                 guard !Task.isCancelled else { return }
-                await self?.updatePlaybackInfo()
+                // A script aimed at Music launches it, so a user who quit
+                // Music in the meantime must not see it come back.
+                guard let self, self.isActive() else { return }
+                await self.updatePlaybackInfo()
             }
         }
     }

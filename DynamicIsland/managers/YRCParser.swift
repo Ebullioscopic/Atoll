@@ -21,7 +21,9 @@ import Foundation
 /// words, so they are skipped.
 enum YRCParser {
     private static let linePattern = "^\\[(\\d+),(\\d+)\\]"
-    private static let wordPattern = "\\((\\d+),(\\d+),\\d+\\)([^(]*)"
+    /// A word's text runs up to the next timing tuple, not the next "(", so
+    /// lyrics with ordinary parentheses in them -- "Hello (again)" -- keep them.
+    private static let wordPattern = "\\((\\d+),(\\d+),\\d+\\)(.*?)(?=\\(\\d+,\\d+,\\d+\\)|$)"
 
     static func parse(_ yrc: String) -> [LyricLine] {
         guard let lineRegex = try? NSRegularExpression(pattern: linePattern),

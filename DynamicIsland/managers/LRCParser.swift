@@ -51,30 +51,53 @@ enum LRCParser {
             // where singing stops, which is what delimits an instrumental break.
             // Keep it as an empty line so callers can see the gap.
             let body = nsLine.substring(from: textStart)
-            let timedWords = words(in: body, offset: offset)
-            let text = (timedWords.map { $0.map(\.text).joined() } ?? body)
+            let tagged = words(in: body, offset: offset)
+            let text = (tagged.map { ($0.prefix + $0.words.map(\.text).joined()) } ?? body)
                 .trimmingCharacters(in: .whitespaces)
 
-            for match in matches {
-                guard let timestamp = timestamp(from: match, in: nsLine) else { continue }
-                lyrics.append(LyricLine(timestamp: max(0, timestamp - offset), text: text, words: timedWords))
+            // The word tags time the first occurrence of a line. A repeated
+            // chorus written once with several line tags gets the same words
+            // moved along by however far each repetition is from the first.
+            let timestamps = matches.compactMap { timestamp(from: $0, in: nsLine) }.map { max(0, $0 - offset) }
+            let first = timestamps.first ?? 0
+            for lineStart in timestamps {
+                let timedWords = tagged.map { timedLine(prefix: $0.prefix, words: $0.words, lineStart: lineStart, shift: lineStart - first) }
+                lyrics.append(LyricLine(timestamp: lineStart, text: text, words: timedWords))
             }
         }
 
         return closingOpenWords(in: lyrics.sorted { $0.timestamp < $1.timestamp })
     }
 
-    /// The words of an enhanced-LRC line (`<00:12.00>Fly <00:12.80>me`), or
-    /// nil when the line carries no word tags.
+    /// One occurrence of a tagged line: any text before the first tag is timed
+    /// from the line's own start to the first word, and every word is moved
+    /// by `shift` for a repetition of the line.
+    private static func timedLine(prefix: String, words: [LyricWord], lineStart: TimeInterval, shift: TimeInterval) -> [LyricWord] {
+        let shifted = words.map { word in
+            LyricWord(
+                text: word.text,
+                start: word.start + shift,
+                end: word.end < word.start ? word.end : word.end + shift
+            )
+        }
+        guard !prefix.trimmingCharacters(in: .whitespaces).isEmpty else { return shifted }
+        let firstStart = shifted.first?.start ?? lineStart
+        return [LyricWord(text: prefix, start: lineStart, end: max(lineStart, firstStart))] + shifted
+    }
+
+    /// The words of an enhanced-LRC line (`<00:12.00>Fly <00:12.80>me`), with
+    /// any text written before the first tag, or nil when the line carries no
+    /// word tags.
     ///
     /// Each tag starts the word after it and ends the one before. A closing tag
     /// after the last word ends that one; without it the last word is left
     /// open (end before start) for `closingOpenWords` to end at the next line.
-    private static func words(in body: String, offset: TimeInterval) -> [LyricWord]? {
+    private static func words(in body: String, offset: TimeInterval) -> (prefix: String, words: [LyricWord])? {
         guard let regex = try? NSRegularExpression(pattern: wordTagPattern) else { return nil }
         let nsBody = body as NSString
         let tags = regex.matches(in: body, range: NSRange(location: 0, length: nsBody.length))
         guard !tags.isEmpty else { return nil }
+        let prefix = nsBody.substring(to: tags[0].range.location)
 
         var words: [LyricWord] = []
         for (position, tag) in tags.enumerated() {
@@ -91,7 +114,7 @@ enum LRCParser {
                 end: end.map { max(0, $0 - offset) } ?? -1
             ))
         }
-        return words.isEmpty ? nil : words
+        return words.isEmpty ? nil : (prefix, words)
     }
 
     /// Ends each line's open last word where the next line begins.

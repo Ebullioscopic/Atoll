@@ -20,28 +20,46 @@ import Foundation
 enum AppleMusicLocalLyrics {
     static let bundleIdentifier = "com.apple.Music"
 
-    /// The current track's lyrics, if it is still `title` and has any.
-    static func fetch(expectingTitle title: String) async -> LyricsResolution? {
+    /// The track a lookup was started for, as the player reported it.
+    struct Track: Equatable {
+        let title: String
+        let artist: String
+        let album: String
+
+        func matches(_ other: Track) -> Bool {
+            func same(_ lhs: String, _ rhs: String) -> Bool {
+                lhs.trimmingCharacters(in: .whitespaces)
+                    .compare(rhs.trimmingCharacters(in: .whitespaces), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+            }
+            return same(title, other.title) && same(artist, other.artist) && same(album, other.album)
+        }
+    }
+
+    /// The current track's lyrics, if it is still `track` and has any.
+    static func fetch(expecting track: Track) async -> LyricsResolution? {
         let script = """
         tell application "Music"
-            if player state is stopped then return {"", ""}
+            if player state is stopped then return {"", "", "", ""}
             try
-                return {name of current track, lyrics of current track}
+                return {name of current track, artist of current track, album of current track, lyrics of current track}
             on error
-                return {"", ""}
+                return {"", "", "", ""}
             end try
         end tell
         """
         guard let descriptor = try? await AppleScriptHelper.execute(script),
-              descriptor.numberOfItems >= 2,
+              descriptor.numberOfItems >= 4,
               let name = descriptor.atIndex(1)?.stringValue,
-              let body = descriptor.atIndex(2)?.stringValue
+              let artist = descriptor.atIndex(2)?.stringValue,
+              let album = descriptor.atIndex(3)?.stringValue,
+              let body = descriptor.atIndex(4)?.stringValue
         else { return nil }
 
-        // The track may have changed while the script ran.
-        guard name.compare(title, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame else {
-            return nil
-        }
+        // The track may have changed while the script ran -- possibly to
+        // another recording with the same title. Only the track the lookup
+        // started for may answer it, or its lyrics would be cached under the
+        // previous track's key.
+        guard Track(title: name, artist: artist, album: album).matches(track) else { return nil }
         return resolution(from: body)
     }
 
