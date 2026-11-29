@@ -845,9 +845,13 @@ struct MusicControlsView: View {
                                 trailingReserve: Self.inlineSwitchWidth,
                                 leadingFade: LyricsHeroMetrics.classicTextFade
                             )
-                            .id(line)
+                            // Each timed line its own view, so the same words
+                            // sung twice in a row start again from the
+                            // beginning -- by text, the repeat kept the first
+                            // one's finished scroll.
+                            .id(musicManager.currentLyricIndex)
                             .transition(transition)
-                            .animation(.easeInOut(duration: 0.32), value: line)
+                            .animation(.easeInOut(duration: 0.32), value: musicManager.currentLyricIndex)
                         }
                     }
                     .frame(width: width, alignment: .leading)
