@@ -559,7 +559,21 @@ class MusicManager: ObservableObject {
     private let mediaChecker = MediaChecker()
 
     // Active controller
-    private var activeController: (any MediaControllerProtocol)?
+    private var activeController: (any MediaControllerProtocol)? {
+        didSet {
+            let follows = activeController is NowPlayingController
+            if follows != activeControllerFollowsSystemNowPlaying {
+                activeControllerFollowsSystemNowPlaying = follows
+            }
+        }
+    }
+
+    /// Whether the active controller tracks whatever macOS reports as Now
+    /// Playing, so `bundleIdentifier` names that app rather than a fixed player.
+    /// Can differ from the saved preference (Pear Desktop auto-switch, deprecated
+    /// Now Playing API).
+    @MainActor
+    @Published private(set) var activeControllerFollowsSystemNowPlaying = false
 
     // Pear Desktop auto-detection
     private static let pearDesktopBundleID = YouTubeMusicConfiguration.default.bundleIdentifier
@@ -848,6 +862,10 @@ class MusicManager: ObservableObject {
             newController = YouTubeMusicController()
         case .amazonMusic:
             newController = AmazonMusicController()
+        case .netEaseCloudMusic:
+            newController = NetEaseCloudMusicController()
+        case .qqMusic:
+            newController = QQMusicController()
         case .tidal:
             newController = TidalController()
         case .cider:
@@ -2269,7 +2287,7 @@ extension MusicManager {
             return spotifyGreen
         case .amazonMusic:
             return amazonOrange
-        case .tidal, .cider:
+        case .tidal, .cider, .netEaseCloudMusic, .qqMusic:
             return .accentColor
         case .nowPlaying:
             if let bundleIdentifier,
@@ -2290,6 +2308,10 @@ extension MusicManager {
             return spotifyGreen
         case AmazonMusicController.bundleIdentifier:
             return amazonOrange
+        case NetEaseCloudMusicController.bundleIdentifier:
+            return .accentColor
+        case QQMusicController.bundleIdentifier:
+            return .accentColor
         case TidalController.bundleIdentifier:
             return .accentColor
         case CiderController.bundleIdentifier:

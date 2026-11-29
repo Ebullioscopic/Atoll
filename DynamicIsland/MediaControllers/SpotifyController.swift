@@ -50,6 +50,8 @@ class SpotifyController: MediaControllerProtocol {
 
     private var lastArtworkURL: String?
     private var artworkFetchTask: Task<Void, Never>?
+    private var lastPublishedTrackURI: String?
+    private var artworkRecheckTask: Task<Void, Never>?
     private var canvasFetchTask: Task<Void, Never>?
     private var currentCanvasTrackURI: String?
     private var lastCanvasRequestTrackURI: String?
@@ -100,7 +102,8 @@ class SpotifyController: MediaControllerProtocol {
                 self?.artistMetadataFetchTask?.cancel()
                 self?.artistMetadataFetchTask = nil
                 self?.currentArtistTrackURI = nil
-                if let self {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
                     var updatedState = self.playbackState
                     updatedState.liveArtworkURL = nil
                     self.playbackState = updatedState
@@ -115,6 +118,7 @@ class SpotifyController: MediaControllerProtocol {
     deinit {
         notificationTask?.cancel()
         artworkFetchTask?.cancel()
+        artworkRecheckTask?.cancel()
         canvasFetchTask?.cancel()
         artistMetadataFetchTask?.cancel()
         sessionChangeCancellable?.cancel()
@@ -143,7 +147,7 @@ class SpotifyController: MediaControllerProtocol {
     }
 
     func isActive() -> Bool {
-        NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == playbackState.bundleIdentifier }
+        RunningApplicationsCache.shared.isRunning(playbackState.bundleIdentifier)
     }
 
     // MARK: - Favouriting
@@ -209,16 +213,9 @@ class SpotifyController: MediaControllerProtocol {
             ? nil
             : spotifyURLString.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if artworkURL == lastArtworkURL, let existingArtwork = self.playbackState.artwork {
-            state.artwork = existingArtwork
-        }
-
         let isSameCanvasTrack = trackURI == currentCanvasTrackURI
 
-        if isSameCanvasTrack {
-            state.liveArtworkURL = playbackState.liveArtworkURL
-        } else {
-            state.liveArtworkURL = nil
+        if !isSameCanvasTrack {
             currentCanvasTrackURI = trackURI.isEmpty ? nil : trackURI
             canvasFetchTask?.cancel()
             canvasFetchTask = nil
@@ -232,7 +229,38 @@ class SpotifyController: MediaControllerProtocol {
             artistMetadataFetchTask = nil
         }
 
-        playbackState = state
+        // Merge the artwork and live-artwork-URL carryover against the freshest
+        // baseline on the main actor, immediately before publishing — reading
+        // self.playbackState earlier and publishing later left a window where a
+        // concurrent update (e.g. the artwork fetch task below) could be
+        // overwritten by this older snapshot.
+        let baseState = state
+        let resolvedState: PlaybackState = await MainActor.run { [weak self, baseState] in
+            guard let self else { return baseState }
+            var merged = baseState
+            if artworkURL == self.lastArtworkURL, let existingArtwork = self.playbackState.artwork {
+                merged.artwork = existingArtwork
+            }
+            merged.liveArtworkURL = isSameCanvasTrack ? self.playbackState.liveArtworkURL : nil
+            self.playbackState = merged
+            return merged
+        }
+
+        // Spotify posts its change notification as soon as the item changes, but the
+        // artwork URL it reports can still be the previous item's (seen when an ad starts),
+        // and no further notification follows. Read once more shortly after a track change
+        // that kept the old artwork URL, so the poster catches up without a hover.
+        let trackChanged = trackURI != lastPublishedTrackURI
+        lastPublishedTrackURI = trackURI
+        artworkRecheckTask?.cancel()
+        artworkRecheckTask = nil
+        if trackChanged, !artworkURL.isEmpty, artworkURL == lastArtworkURL {
+            artworkRecheckTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                await self?.updatePlaybackInfo()
+            }
+        }
 
         if !trackURI.isEmpty {
             if cachedArtistResult == nil {
@@ -242,10 +270,10 @@ class SpotifyController: MediaControllerProtocol {
         }
 
         if !artworkURL.isEmpty, let url = URL(string: artworkURL) {
-            guard artworkURL != lastArtworkURL || state.artwork == nil else { return }
+            guard artworkURL != lastArtworkURL || resolvedState.artwork == nil else { return }
             artworkFetchTask?.cancel()
 
-            let currentState = state
+            let currentState = resolvedState
             let expectedTrackURI = trackURI
 
             artworkFetchTask = Task {

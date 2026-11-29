@@ -47,6 +47,12 @@ extension View {
             )
             .background(ScrollMonitor(direction: direction, threshold: threshold, action: action))
     }
+
+    /// Two-finger scrolls only, without the drag gesture `panGesture` adds, so clicks
+    /// keep going to the view's own buttons.
+    func scrollPanGesture(direction: PanDirection, threshold: CGFloat = 4, action: @escaping (CGFloat, NSEvent.Phase) -> Void) -> some View {
+        background(ScrollMonitor(direction: direction, threshold: threshold, action: action))
+    }
 }
 
 private struct ScrollMonitor: NSViewRepresentable {
@@ -120,9 +126,14 @@ private struct ScrollMonitor: NSViewRepresentable {
         private func handleScroll(_ event: NSEvent) {
             guard lastEventTimestamp != event.timestamp else { return }
             lastEventTimestamp = event.timestamp
-            guard isCursorNearObservedView(using: event) else { return }
 
-            if event.phase == .ended || event.momentumPhase == .ended {
+            // A gesture that started on the view must still end if the cursor
+            // drifted off it mid-scroll; otherwise the view keeps its in-flight
+            // gesture feedback (blur/stretch) indefinitely.
+            let isEnd = event.phase == .ended || event.phase == .cancelled || event.momentumPhase == .ended
+            guard (isEnd && active) || isCursorNearObservedView(using: event) else { return }
+
+            if isEnd {
                 if active {
                     action(accumulated.magnitude, .ended)
                 } else {

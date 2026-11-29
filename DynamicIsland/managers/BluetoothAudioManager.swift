@@ -105,6 +105,7 @@ class BluetoothAudioManager: ObservableObject {
     private var listeningModeClearTask: Task<Void, Never>?
     private var listeningModePresentationTask: Task<Void, Never>?
     private var lastListeningModeByAddress: [String: AirPodsListeningMode] = [:]
+    private var listeningModeBaselineAddresses: Set<String> = []
     private var listeningModeRefreshTask: Task<Void, Never>?
     private let listeningModeLogObserver = AirPodsListeningModeLogObserver()
     private let listeningModeNotificationNames: [Notification.Name] = [
@@ -202,13 +203,6 @@ class BluetoothAudioManager: ObservableObject {
             )
         }
 
-        dnc.addObserver(
-            self,
-            selector: #selector(handlePotentialAirPodsListeningModeNotification(_:)),
-            name: nil,
-            object: nil
-        )
-
         let darwinCenter = CFNotificationCenterGetDarwinNotifyCenter()
         for name in listeningModeNotificationNames {
             CFNotificationCenterAddObserver(
@@ -234,32 +228,91 @@ class BluetoothAudioManager: ObservableObject {
             }
         }
 
-        if Defaults[.showAirPodsListeningModeChanges] {
-            listeningModeLogObserver.start()
-        }
+        // Tailing the unified log can trigger the Developer Tools Access prompt, so only run it
+        // while AirPods are actually connected.
+        let hasAirPods = $connectedDevices
+            .map { devices in devices.contains { $0.deviceType.isAirPods } }
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
 
-        Defaults.publisher(.showAirPodsListeningModeChanges, options: [])
-            .sink { [weak self] change in
-                if change.newValue {
+        Defaults.publisher(.showAirPodsListeningModeChanges)
+            .map(\.newValue)
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .handleEvents(receiveOutput: { [weak self] enabled in
+                if enabled {
+                    self?.listeningModeLogObserver.resetRestartPolicy()
+                }
+            })
+            .combineLatest(hasAirPods)
+            .sink { [weak self] enabled, hasAirPods in
+                if enabled && hasAirPods {
                     self?.listeningModeLogObserver.start()
                 } else {
                     self?.listeningModeLogObserver.stop()
                 }
             }
             .store(in: &cancellables)
+
+        Defaults.publisher(.showAirPodsListeningModeChanges)
+            .map(\.newValue)
+            .removeDuplicates()
+            .combineLatest($connectedDevices)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] enabled, devices in
+                self?.seedListeningModeBaselines(enabled: enabled, devices: devices)
+            }
+            .store(in: &cancellables)
     }
-    
+
+    /// Reads the current mode of newly connected AirPods so the first mode the log reports
+    /// can be compared against it. Without a baseline the first logged value had to be
+    /// taken as the starting mode, which swallowed the HUD for the first real change.
+    private func seedListeningModeBaselines(enabled: Bool, devices: [BluetoothAudioDevice]) {
+        guard enabled else {
+            listeningModeBaselineAddresses.removeAll()
+            return
+        }
+        let airPods = devices.filter { $0.deviceType.isAirPods }
+        let connectedKeys = Set(airPods.map { normalizeBluetoothIdentifier($0.address) }).subtracting([""])
+        for device in airPods {
+            let key = normalizeBluetoothIdentifier(device.address)
+            guard !key.isEmpty, !listeningModeBaselineAddresses.contains(key) else { continue }
+            // A mode remembered from an earlier connection may have changed on another device.
+            lastListeningModeByAddress[key] = nil
+            if let mode = readListeningModeViaDynamicSelectors(for: device) {
+                lastListeningModeByAddress[key] = mode
+                continue
+            }
+            Task { @MainActor [weak self] in
+                let mode = await Task.detached(priority: .utility) {
+                    Self.readListeningModeFromIORegistry()
+                }.value
+                guard let self, let mode, self.lastListeningModeByAddress[key] == nil else { return }
+                self.lastListeningModeByAddress[key] = mode
+            }
+        }
+        listeningModeBaselineAddresses = connectedKeys
+    }
+
     /// Starts polling for device connection changes (fallback mechanism)
     private func startPollingForChanges() {
         print("🎧 [BluetoothAudioManager] Starting polling timer (3s interval)...")
         
-        pollingTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
             self?.checkForDeviceChanges()
         }
+        // Let the system coalesce this with other wake-ups.
+        timer.tolerance = 1.0
+        pollingTimer = timer
     }
     
     /// Checks for device connection/disconnection changes
     private func checkForDeviceChanges() {
+        // Nothing to show while the display sleeps; the first tick after wake
+        // picks up anything that changed meanwhile.
+        guard CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return }
+
         // Check if Bluetooth is powered on
         guard IOBluetoothHostController.default()?.powerState == kBluetoothHCIPowerStateON else {
             // Bluetooth is off - clear connected devices if any
@@ -366,30 +419,6 @@ class BluetoothAudioManager: ObservableObject {
         scheduleEventDrivenListeningModeRefresh(reason: notification.name.rawValue)
     }
 
-    @objc private func handlePotentialAirPodsListeningModeNotification(_ notification: Notification) {
-        guard Defaults[.showAirPodsListeningModeChanges] else { return }
-        let name = notification.name.rawValue.lowercased()
-        let payload = notification.userInfo?
-            .map { "\($0.key)=\($0.value)" }
-            .joined(separator: " ")
-            .lowercased() ?? ""
-
-        let hasExplicitModePayload = payload.contains("listening") ||
-            payload.contains("lsnm") ||
-            payload.contains("noisecontrol") ||
-            payload.contains("anc") ||
-            payload.contains("transparency") ||
-            payload.contains("adaptive") ||
-            payload.contains("conversation")
-
-        let isSpecificSettingsNotification = name.contains("airpodspro.settingschanged") ||
-            name.contains("audioaccessory.prefschanged") ||
-            name.contains("controlcenter.airpods")
-
-        guard hasExplicitModePayload || isSpecificSettingsNotification else { return }
-        scheduleEventDrivenListeningModeRefresh(reason: notification.name.rawValue)
-    }
-
     private func handleAirPodsListeningModeDarwinNotification(_ name: String) {
         guard Defaults[.showAirPodsListeningModeChanges] else { return }
         scheduleEventDrivenListeningModeRefresh(reason: name)
@@ -409,6 +438,15 @@ class BluetoothAudioManager: ObservableObject {
         } ?? primaryConnectedAirPodsDevice()
 
         guard let device else { return }
+
+        // The daemons also log the current mode when audio routing changes (e.g. on track
+        // changes). The baseline is normally read when the AirPods connect; if that read
+        // found nothing, the first value seen for a device is the baseline, not a change.
+        let key = normalizeBluetoothIdentifier(device.address)
+        if !key.isEmpty, lastListeningModeByAddress[key] == nil {
+            lastListeningModeByAddress[key] = mode
+            return
+        }
         presentListeningModeIfChanged(AirPodsListeningModeEvent(device: device, mode: mode))
     }
     
@@ -1012,9 +1050,11 @@ class BluetoothAudioManager: ObservableObject {
         for result in results {
             let level = clampBatteryPercentage(result.level)
 
+            // A GATT read is a live value, so it replaces the cached one even when lower;
+            // keeping the higher number left a stale, too-high percentage on screen.
             if let addressKey = result.addressKey, !addressKey.isEmpty {
                 let previous = batteryStatusByAddress[addressKey] ?? -1
-                if level > previous {
+                if level != previous {
                     batteryStatusByAddress[addressKey] = level
                     batteryStatus[addressKey] = String(level)
                     didUpdate = true
@@ -1023,7 +1063,7 @@ class BluetoothAudioManager: ObservableObject {
 
             if let nameKey = result.nameKey, !nameKey.isEmpty {
                 let previous = batteryStatusByName[nameKey] ?? -1
-                if level > previous {
+                if level != previous {
                     batteryStatusByName[nameKey] = level
                     didUpdate = true
                 }
@@ -1984,7 +2024,8 @@ class BluetoothAudioManager: ObservableObject {
         guard Defaults[.showAirPodsListeningModeChanges] else { return }
         guard event.device.deviceType.isAirPods else { return }
 
-        let address = event.device.address
+        let address = normalizeBluetoothIdentifier(event.device.address)
+        guard !address.isEmpty else { return }
         guard lastListeningModeByAddress[address] != event.mode else { return }
 
         listeningModePresentationTask?.cancel()
@@ -1999,7 +2040,8 @@ class BluetoothAudioManager: ObservableObject {
         guard Defaults[.showAirPodsListeningModeChanges] else { return }
         guard event.device.deviceType.isAirPods else { return }
 
-        let address = event.device.address
+        let address = normalizeBluetoothIdentifier(event.device.address)
+        guard !address.isEmpty else { return }
         guard lastListeningModeByAddress[address] != event.mode else { return }
         lastListeningModeByAddress[address] = event.mode
         activeListeningModeEvent = event
@@ -2183,9 +2225,12 @@ private final class AirPodsListeningModeLogObserver {
     private var process: Process?
     private let queue = DispatchQueue(label: "com.dynamicisland.airpods-listening-log", qos: .utility)
     private var lineBuffer = ""
+    private var isWanted = false
+    private var restartPolicy = LogStreamRestartPolicy()
 
     func start() {
-        guard process == nil else { return }
+        isWanted = true
+        guard process == nil, !restartPolicy.hasGivenUp else { return }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/log")
@@ -2201,11 +2246,30 @@ private final class AirPodsListeningModeLogObserver {
         process.standardOutput = outputPipe
         process.standardError = Pipe()
 
-        outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty, let text = String(data: data, encoding: .utf8) else { return }
+        outputPipe.fileHandleForReading.readUntilEOF { [weak self] data in
+            guard let text = String(data: data, encoding: .utf8) else { return }
             self?.queue.async {
                 self?.consume(text)
+            }
+        }
+
+        // `log stream` can exit on its own (logd restart, memory pressure). Start a new one so
+        // listening-mode changes keep arriving, unless it keeps dying right away (Developer Tools
+        // access denied), where restarting would just re-prompt. stop() clears this handler first.
+        let startedAt = Date()
+        process.terminationHandler = { [weak self] exited in
+            DispatchQueue.main.async {
+                guard let self, self.process === exited else { return }
+                self.process = nil
+                let runtime = Date().timeIntervalSince(startedAt)
+                guard let delay = self.restartPolicy.restartDelay(afterRuntime: runtime, baseDelay: 5) else {
+                    print("🎧 [BluetoothAudioManager] AirPods listening mode log observer keeps exiting; not restarting it this session")
+                    return
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.isWanted, self.process == nil else { return }
+                    self.start()
+                }
             }
         }
 
@@ -2220,8 +2284,14 @@ private final class AirPodsListeningModeLogObserver {
     }
 
     func stop() {
+        isWanted = false
+        process?.terminationHandler = nil
         process?.terminate()
         process = nil
+    }
+
+    func resetRestartPolicy() {
+        restartPolicy.reset()
     }
 
     private func consume(_ text: String) {
@@ -2235,27 +2305,8 @@ private final class AirPodsListeningModeLogObserver {
     }
 
     private func handle(_ line: String) {
-        guard Self.isModeChangeLine(line) else { return }
-        guard let mode = AirPodsListeningMode.from(line) else { return }
+        guard let mode = AirPodsListeningMode.fromLogLine(line) else { return }
         onModeChange?(mode, extractBluetoothAddress(from: line))
-    }
-
-    private static func isModeChangeLine(_ line: String) -> Bool {
-        let value = line.lowercased()
-
-        if value.contains("available") ||
-           value.contains("supported") ||
-           value.contains("capability") ||
-           value.contains("capabilities") ||
-           value.contains("listening modes") {
-            return false
-        }
-
-        return value.contains("lsnm") ||
-            value.contains("noisecontrolmode") ||
-            value.contains("active noise control") ||
-            value.contains("activeNoiseControlMode".lowercased()) ||
-            value.contains("activeNoiseCancellationMode".lowercased())
     }
 
     private func extractBluetoothAddress(from line: String) -> String? {
@@ -2301,6 +2352,10 @@ private final class BluetoothLEBatteryReader: NSObject, CBCentralManagerDelegate
     private var lookupByUUID: [UUID: Lookup] = [:]
     private var completion: (([Result]) -> Void)?
     private var pendingPeripherals: [UUID: CBPeripheral] = [:]
+    /// Peripherals this reader asked CoreBluetooth to connect. Each must be released with
+    /// `cancelPeripheralConnection` once read (or on timeout); otherwise the pending/open LE
+    /// link outlives the request and keeps contending with the headset's audio link.
+    private var readerConnections: [UUID: CBPeripheral] = [:]
     private var results: [UUID: Result] = [:]
     private var missingUUIDs: Set<UUID> = []
     private var timeoutWorkItem: DispatchWorkItem?
@@ -2474,13 +2529,20 @@ private final class BluetoothLEBatteryReader: NSObject, CBCentralManagerDelegate
         case .connected:
             peripheral.discoverServices([Self.batteryServiceUUID])
         default:
+            readerConnections[peripheral.identifier] = peripheral
             central.connect(peripheral, options: nil)
         }
+    }
+
+    private func releaseConnection(for identifier: UUID) {
+        guard let peripheral = readerConnections.removeValue(forKey: identifier) else { return }
+        central.cancelPeripheralConnection(peripheral)
     }
 
     private func markPeripheralFinished(_ identifier: UUID) {
         pendingPeripherals.removeValue(forKey: identifier)
         missingUUIDs.remove(identifier)
+        releaseConnection(for: identifier)
 
         if missingUUIDs.isEmpty {
             central.stopScan()
@@ -2512,6 +2574,9 @@ private final class BluetoothLEBatteryReader: NSObject, CBCentralManagerDelegate
         central.stopScan()
         state = .idle
 
+        for identifier in Array(readerConnections.keys) {
+            releaseConnection(for: identifier)
+        }
         pendingPeripherals.removeAll()
         missingUUIDs.removeAll()
         pendingLookups.removeAll()
@@ -2651,6 +2716,75 @@ enum AirPodsListeningMode: Equatable {
         }
 
         return from("\(value)")
+    }
+
+    private static let logModeKeyPattern = try? NSRegularExpression(
+        pattern: #"\b(?:lsnm|listeningmode|noisecontrolmode|activenoisecontrolmode|activenoisecancellationmode)\b\s*[:=]?\s*["'(\[]?\s*([a-z]+|\d+)"#,
+        options: [.caseInsensitive]
+    )
+    private static let logModeTransitionPattern = try? NSRegularExpression(
+        pattern: #"\bto\s+["'(\[]?\s*([a-z]+|\d+)"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Reads the listening mode from a Bluetooth daemon log line.
+    ///
+    /// Only the value written right after a listening-mode key (or after "to" in a
+    /// "from … to …" transition) counts. Searching the whole line for words like "anc" or
+    /// "transparency" matched unrelated text ("instance", "balance", capability lists) in
+    /// the routing chatter logged on every track change and popped a mode HUD although
+    /// nothing changed. Lines naming more than one mode without a transition are ignored.
+    static func fromLogLine(_ line: String) -> AirPodsListeningMode? {
+        let value = line.lowercased()
+        if value.contains("available") ||
+           value.contains("supported") ||
+           value.contains("capabilit") ||
+           value.contains("listening modes") {
+            return nil
+        }
+
+        guard let keyPattern = logModeKeyPattern else { return nil }
+        let range = NSRange(line.startIndex..., in: line)
+        let keyMatches = keyPattern.matches(in: line, range: range)
+        guard let firstKeyMatch = keyMatches.first else { return nil }
+
+        func token(_ match: NSTextCheckingResult) -> String? {
+            guard let tokenRange = Range(match.range(at: 1), in: line) else { return nil }
+            return String(line[tokenRange])
+        }
+
+        if let transitionPattern = logModeTransitionPattern {
+            let afterKey = NSRange(
+                location: firstKeyMatch.range.location,
+                length: range.length - firstKeyMatch.range.location
+            )
+            if let transition = transitionPattern.matches(in: line, range: afterKey).last,
+               let mode = token(transition).flatMap(fromLogToken) {
+                return mode
+            }
+        }
+
+        let modes = keyMatches.compactMap { token($0).flatMap(fromLogToken) }
+        guard let mode = modes.first, modes.allSatisfy({ $0 == mode }) else { return nil }
+        return mode
+    }
+
+    private static func fromLogToken(_ token: String) -> AirPodsListeningMode? {
+        if let number = Int(token) {
+            return fromPrivateValue(number)
+        }
+        switch token.lowercased() {
+        case "anc", "noisecancellation", "noisecancelling":
+            return .noiseCancellation
+        case "transparency", "transparent":
+            return .transparency
+        case "autoanc", "adaptive":
+            return .adaptive
+        case "normal", "off":
+            return .off
+        default:
+            return nil
+        }
     }
 
     static func fromPrivateValue(_ value: Int) -> AirPodsListeningMode? {

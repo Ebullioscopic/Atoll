@@ -45,6 +45,18 @@ struct JSONLUsageParser {
         return isoPlain.date(from: s)
     }
 
+    private static let usageMarkers: [Data] = ["\"usage\"", "token_count", "turn_context"].map { Data($0.utf8) }
+
+    private static let unicodeEscape = Data(#"\u"#.utf8)
+
+    /// Cheap byte-level pre-filter: a line that mentions none of the markers
+    /// `parseLine` keys on cannot produce a record. JSON may spell a key with
+    /// Unicode escapes (`"\u0075sage"`), which a raw byte scan cannot see, so
+    /// any line carrying an escape still goes to the JSON parser.
+    static func mayContainUsage(_ line: Data) -> Bool {
+        usageMarkers.contains { line.range(of: $0) != nil } || line.range(of: unicodeEscape) != nil
+    }
+
     static func parseLine(_ line: String) -> UsageRecord? {
         var codexModel: String? = nil
         return parseLine(line, codexModel: &codexModel)
@@ -174,15 +186,23 @@ struct JSONLUsageParser {
             processRecord(rec)
         }
 
-        while true {
+        // `readData` and JSONSerialization both hand back autoreleased Foundation
+        // objects; on a background thread they pile up for the whole scan unless
+        // drained per chunk (peaked at 2.6 GB over ~1 GB of weekly Claude logs).
+        var reachedEnd = false
+        while !reachedEnd {
+            autoreleasepool {
             let chunk = handle.readData(ofLength: chunkSize)
-            if chunk.isEmpty { break }
+            if chunk.isEmpty { reachedEnd = true; return }
             buffer.append(chunk)
 
-            // Process complete lines from buffer
-            while let newlineRange = buffer.firstIndex(of: UInt8(ascii: "\n")) {
-                let lineData = buffer.subdata(in: buffer.startIndex..<newlineRange)
-                buffer.removeSubrange(buffer.startIndex...newlineRange)
+            // Process complete lines from buffer. Walk a cursor through it and trim
+            // the consumed prefix once: removing each line as it was found shifted
+            // the rest of the buffer per newline, which is quadratic on JSONL.
+            var searchStart = buffer.startIndex
+            while let newlineIndex = buffer[searchStart...].firstIndex(of: UInt8(ascii: "\n")) {
+                let lineData = buffer[searchStart..<newlineIndex]
+                searchStart = buffer.index(after: newlineIndex)
 
                 if discardingOversized {
                     // We were discarding an oversized record; this newline ends it.
@@ -195,8 +215,15 @@ struct JSONLUsageParser {
                     continue
                 }
 
+                // Most lines are tool output with no token counts; skip them before
+                // paying for a String copy and a JSON parse.
+                guard mayContainUsage(lineData) else { continue }
+
                 guard let line = String(data: lineData, encoding: .utf8) else { continue }
                 processLine(line)
+            }
+            if searchStart != buffer.startIndex {
+                buffer.removeSubrange(buffer.startIndex..<searchStart)
             }
 
             // Bound buffer growth: if buffer exceeds maxRecordSize without a newline,
@@ -204,6 +231,7 @@ struct JSONLUsageParser {
             if buffer.count > maxRecordSize {
                 discardingOversized = true
                 buffer.removeFirst(buffer.count - maxRecordSize)
+            }
             }
         }
 

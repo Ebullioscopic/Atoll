@@ -60,6 +60,54 @@ final class HUDSuppressionCoordinator {
     }
 }
 
+/// Volume key steps waiting to be written, merged into one net change.
+///
+/// A CoreAudio volume write can block for a long time (Bluetooth outputs in
+/// particular). When every key press ran its own write in turn, a burst of
+/// presses queued up writes that kept stepping the volume for seconds after
+/// the keys were released. Presses that arrive while a write is in flight are
+/// summed here and applied together by the next one.
+///
+/// A mute toggle queued between steps closes the open batch, so steps pressed
+/// after the mute are applied after it instead of being merged ahead of it.
+struct VolumeAdjustAccumulator {
+    private(set) var pendingDelta: Float = 0
+    private(set) var isScheduled = false
+    /// Closed batches whose writes are already queued, oldest first.
+    private var closedDeltas: [Float] = []
+
+    /// Adds a step. Returns true when no write is scheduled yet, meaning the
+    /// caller has to schedule one.
+    mutating func add(_ delta: Float) -> Bool {
+        pendingDelta += delta
+        guard !isScheduled else { return false }
+        isScheduled = true
+        return true
+    }
+
+    /// Seals the batch in progress so later steps start a new write, queued
+    /// behind whatever is enqueued next.
+    mutating func close() {
+        guard isScheduled else { return }
+        closedDeltas.append(pendingDelta)
+        pendingDelta = 0
+        isScheduled = false
+    }
+
+    /// Takes the oldest batch, for the scheduled write to apply. Writes run in
+    /// the order they were scheduled, so closed batches come before the open one.
+    mutating func take() -> Float {
+        if !closedDeltas.isEmpty {
+            return closedDeltas.removeFirst()
+        }
+        defer {
+            pendingDelta = 0
+            isScheduled = false
+        }
+        return pendingDelta
+    }
+}
+
 final class SystemVolumeController {
     static let shared = SystemVolumeController()
 
@@ -75,6 +123,9 @@ final class SystemVolumeController {
         get { deviceIDStorage.withLock { $0 } }
         set { deviceIDStorage.withLock { $0 = newValue } }
     }
+    /// Transport of the default output, refreshed with `currentDeviceID`, so
+    /// views can ask for it while rendering without a CoreAudio round trip.
+    private let transportTypeStorage = OSAllocatedUnfairLock(initialState: UInt32(0))
     private var listenersInstalled = false
     private struct InstalledListener {
         let deviceID: AudioDeviceID
@@ -120,6 +171,7 @@ final class SystemVolumeController {
     }
 
     private let volumeMemory = OSAllocatedUnfairLock(initialState: VolumeMemory())
+    private let pendingKeyAdjust = OSAllocatedUnfairLock(initialState: VolumeAdjustAccumulator())
 
     private let candidateElements: [AudioObjectPropertyElement] = [
         kAudioObjectPropertyElementMain,
@@ -129,6 +181,7 @@ final class SystemVolumeController {
 
     private init() {
         currentDeviceID = resolveDefaultDevice()
+        refreshTransportType()
         refreshPropertyElements()
         installDefaultDeviceListener()
         installVolumeListeners(for: currentDeviceID)
@@ -170,6 +223,31 @@ final class SystemVolumeController {
         setVolume(max(0, min(1, current + delta)), on: deviceID)
     }
 
+    /// Applies a volume key step off the main thread.
+    ///
+    /// The media key tap is serviced on the main run loop, so a blocking write
+    /// there both delays later presses and risks the tap being disabled.
+    /// Writes run on the listener queue, which already serialises this
+    /// controller's CoreAudio work, and steps that arrive meanwhile are merged.
+    func enqueueKeyAdjust(by delta: Float) {
+        guard delta != 0 else { return }
+        guard pendingKeyAdjust.withLock({ $0.add(delta) }) else { return }
+        callbackQueue.async { [weak self] in
+            guard let self else { return }
+            let delta = self.pendingKeyAdjust.withLock { $0.take() }
+            self.adjust(by: delta)
+        }
+    }
+
+    /// The mute key's counterpart to `enqueueKeyAdjust`, on the same queue so
+    /// a mute pressed right after a volume key lands after that step.
+    func enqueueKeyToggleMute() {
+        pendingKeyAdjust.withLock { $0.close() }
+        callbackQueue.async { [weak self] in
+            self?.toggleMute()
+        }
+    }
+
     func toggleMute() {
         setMuted(!isMuted)
     }
@@ -180,6 +258,19 @@ final class SystemVolumeController {
 
     var isMuted: Bool {
         getMuteState()
+    }
+
+    /// CoreAudio transport type of the default output, or 0 if unknown.
+    var defaultOutputTransportType: UInt32 {
+        transportTypeStorage.withLock { $0 }
+    }
+
+    /// True when sound is actually going to a Bluetooth device. A paired pair
+    /// of AirPods being connected says nothing about where audio is routed.
+    var isDefaultOutputBluetooth: Bool {
+        let transport = transportTypeStorage.withLock { $0 }
+        return transport == kAudioDeviceTransportTypeBluetooth
+            || transport == kAudioDeviceTransportTypeBluetoothLE
     }
 
     func setVolume(_ value: Float) {
@@ -291,6 +382,19 @@ final class SystemVolumeController {
         return deviceID
     }
 
+    private func refreshTransportType() {
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(currentDeviceID, &address, 0, nil, &size, &transport)
+        let resolved: UInt32 = status == noErr ? transport : 0
+        transportTypeStorage.withLock { $0 = resolved }
+    }
+
     private func installDefaultDeviceListener() {
         guard !listenersInstalled else { return }
         var address = AudioObjectPropertyAddress(
@@ -369,6 +473,7 @@ final class SystemVolumeController {
         callbackQueue.async { [weak self] in
             guard let self else { return }
             self.currentDeviceID = self.resolveDefaultDevice()
+            self.refreshTransportType()
             self.refreshPropertyElements()
             self.installVolumeListeners(for: self.currentDeviceID)
             self.notifyCurrentState()
@@ -659,10 +764,16 @@ final class SystemBrightnessController {
     private let maximumBrightnessAnimationDuration: TimeInterval = 0.3
     private let brightnessAnimationDurationScale: TimeInterval = 1.6
     private var lastEmittedBrightness: Float = 0.5
-    private var pendingAdjustTarget: Float?
+    private var confirmedBrightness: Float?
+    private var pendingAdjustDelta: Float = 0
     private let coreBrightnessClient = CoreBrightnessDisplayClient.shared
     private var pollTimer: Timer?
     private let pollInterval: TimeInterval = 0.15
+    /// Set when CoreBrightness notifications are unavailable. The fallback poll
+    /// only runs inside the user-initiated window after a key press, the only
+    /// time its result is shown; outside it a change is absorbed silently, and
+    /// `syncWithSystemBrightnessIfNeeded` re-reads the level before each press.
+    private var usesPollingFallback = false
     private let pollChangeThreshold: Float = 0.005
 
     // MARK: - User-initiated brightness gate
@@ -680,7 +791,9 @@ final class SystemBrightnessController {
 
     private init() {
         registerExternalNotifications()
-        lastEmittedBrightness = currentBrightness
+        if let systemLevel = readSystemBrightness() {
+            lastEmittedBrightness = systemLevel
+        }
     }
 
     func start() {
@@ -690,16 +803,16 @@ final class SystemBrightnessController {
             NSLog("⚠️ SystemBrightnessController: CoreBrightnessDisplayClient unavailable; will rely on DisplayServices / IODisplay + polling fallback")
         }
         notifyCurrentBrightness()
-        // Only start polling as a fallback when CoreBrightness notifications
-        // are unavailable.  When CoreBrightness IS available the distributed
-        // notifications (registerExternalNotifications) handle detection.
-        if !coreBrightnessClient.isAvailable {
-            startPolling()
-        }
+        // Poll only as a fallback when CoreBrightness notifications are
+        // unavailable, and then only after a key press. Auto-brightness (ALS) changes that arrive without a
+        // notification are picked up by syncWithSystemBrightnessIfNeeded()
+        // before each key-press delta is applied.
+        usesPollingFallback = !coreBrightnessClient.isAvailable
     }
 
     func stop() {
         onBrightnessChange = nil
+        usesPollingFallback = false
         brightnessAnimationTimer?.invalidate()
         brightnessAnimationTimer = nil
         pollTimer?.invalidate()
@@ -707,7 +820,7 @@ final class SystemBrightnessController {
         userInitiatedResetTimer?.invalidate()
         userInitiatedResetTimer = nil
         userInitiatedBrightnessChange = false
-        pendingAdjustTarget = nil
+        pendingAdjustDelta = 0
     }
 
     func adjust(by delta: Float) {
@@ -715,15 +828,22 @@ final class SystemBrightnessController {
 
         // Do not synchronously query CoreBrightness/DisplayServices here. This
         // method is reached from hardware-key handling, and those calls can be
-        // slow enough for macOS to disable the event tap. beginBrightnessAnimation
-        // still refreshes the system baseline after the tap callback has returned.
-        let inFlightTarget = brightnessAnimationTimer == nil ? nil : brightnessAnimationTarget
-        let base = pendingAdjustTarget ?? inFlightTarget ?? lastEmittedBrightness
-        pendingAdjustTarget = max(0, min(1, base + delta))
-
+        // slow enough for macOS to disable the event tap. Presses that land
+        // before the main-queue block runs are accumulated, then applied on top
+        // of a baseline refreshed from the system (auto-brightness may have
+        // moved it).
+        pendingAdjustDelta += delta
         DispatchQueue.main.async { [weak self] in
-            guard let self, let target = self.pendingAdjustTarget else { return }
-            self.pendingAdjustTarget = nil
+            guard let self, self.pendingAdjustDelta != 0 else { return }
+            let delta = self.pendingAdjustDelta
+            self.pendingAdjustDelta = 0
+            self.syncWithSystemBrightnessIfNeeded()
+            let inFlightTarget = self.brightnessAnimationTimer == nil ? nil : self.brightnessAnimationTarget
+            guard let base = inFlightTarget ?? self.confirmedBrightness else {
+                NSLog("⚠️ Not adjusting brightness: no confirmed level to adjust from")
+                return
+            }
+            let target = max(0, min(1, base + delta))
             self.beginBrightnessAnimation(to: target)
         }
     }
@@ -745,36 +865,51 @@ final class SystemBrightnessController {
         userInitiatedResetTimer?.invalidate()
         userInitiatedResetTimer = Timer.scheduledTimer(withTimeInterval: userInitiatedWindow, repeats: false) { [weak self] _ in
             self?.userInitiatedBrightnessChange = false
+            self?.stopPolling()
+        }
+        if usesPollingFallback {
+            startPolling()
         }
     }
 
     var currentBrightness: Float {
+        readSystemBrightness() ?? confirmedBrightness ?? lastEmittedBrightness
+    }
+
+    private func readSystemBrightness() -> Float? {
         if let level = coreBrightnessClient.currentBrightness() {
-            return level
+            let clamped = max(0, min(1, level))
+            confirmedBrightness = clamped
+            return clamped
         }
         if let level = getBrightnessViaDisplayServices() {
-            return level
+            let clamped = max(0, min(1, level))
+            confirmedBrightness = clamped
+            return clamped
         }
-        guard let service = displayService() else { return 0.5 }
+        guard let service = displayService() else { return nil }
         var brightness: Float = 0
         let result = IODisplayGetFloatParameter(service, 0, kIODisplayBrightnessKey as CFString, &brightness)
         IOObjectRelease(service)
-        if result != kIOReturnSuccess {
-            return 0.5
+        guard result == kIOReturnSuccess else {
+            return nil
         }
-        return brightness
+        let clamped = max(0, min(1, brightness))
+        confirmedBrightness = clamped
+        return clamped
     }
 
     private func notifyCurrentBrightness() {
-        let brightness = currentBrightness
+        guard let brightness = readSystemBrightness() ?? confirmedBrightness else { return }
         emitBrightnessChange(value: brightness)
     }
 
     private func syncWithSystemBrightnessIfNeeded() {
         // Align our internal baseline with the actual system brightness so that
         // subsequent adjustments apply deltas from the true value (important when
-        // auto-brightness has changed the level behind our back).
-        let systemLevel = currentBrightness
+        // auto-brightness has changed the level behind our back). If all hardware
+        // reads fail, keep the last confirmed baseline rather than falling back to 0.5.
+        guard let systemLevel = readSystemBrightness() else { return }
         if abs(systemLevel - lastEmittedBrightness) > 0.001 {
             // Only update the baseline — don't emit to avoid spurious HUD flashes.
             lastEmittedBrightness = systemLevel
@@ -787,7 +922,7 @@ final class SystemBrightnessController {
         // Refresh baseline from system in case auto-brightness adjusted it.
         syncWithSystemBrightnessIfNeeded()
 
-        let start = lastEmittedBrightness
+        let start = confirmedBrightness ?? lastEmittedBrightness
         if abs(start - target) <= 0.0005 {
             applyBrightness(target)
             emitBrightnessChange(value: target)
@@ -838,15 +973,19 @@ final class SystemBrightnessController {
     private func applyBrightness(_ value: Float) {
         let clamped = max(0, min(1, value))
         if coreBrightnessClient.setBrightness(clamped) {
+            confirmedBrightness = clamped
             return
         }
         if setBrightnessViaDisplayServices(clamped) {
+            confirmedBrightness = clamped
             return
         }
         guard let service = displayService() else { return }
         let status = IODisplaySetFloatParameter(service, 0, kIODisplayBrightnessKey as CFString, clamped)
         IOObjectRelease(service)
-        if status != kIOReturnSuccess {
+        if status == kIOReturnSuccess {
+            confirmedBrightness = clamped
+        } else {
             NSLog("⚠️ Failed to set brightness via IODisplay: \(status)")
         }
     }
@@ -943,27 +1082,31 @@ final class SystemBrightnessController {
                 // Always keep our baseline in sync with the actual system brightness
                 // so that subsequent key-press deltas are accurate, but only fire the
                 // HUD callback when the change was user-initiated (key press).
-                let system = self.currentBrightness
+                guard let system = self.readSystemBrightness() else { return }
                 if self.userInitiatedBrightnessChange {
-                    self.notifyCurrentBrightness()
+                    self.emitBrightnessChange(value: system)
                 } else {
                     // Silently absorb auto-brightness change — update baseline only.
-                    self.lastEmittedBrightness = max(0, min(1, system))
+                    self.lastEmittedBrightness = system
                 }
             }
         }
         notificationsInstalled = true
     }
 
+    private func stopPolling() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+    }
+
     private func startPolling() {
         guard pollTimer == nil else { return }
-        NSLog("ℹ️ SystemBrightnessController: Starting polling-driven brightness detection as fallback (interval: %.2fs)", pollInterval)
         pollTimer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
             guard let self else { return }
             // Skip polling while an animation is actively running — the
             // animation timer already handles emission during key presses.
             guard self.brightnessAnimationTimer == nil else { return }
-            let system = self.currentBrightness
+            guard let system = self.readSystemBrightness() else { return }
             guard abs(system - self.lastEmittedBrightness) > self.pollChangeThreshold else { return }
 
             if self.userInitiatedBrightnessChange {
@@ -975,7 +1118,7 @@ final class SystemBrightnessController {
                 self.emitBrightnessChange(value: system)
             } else {
                 // Auto-brightness or external change — absorb silently.
-                self.lastEmittedBrightness = max(0, min(1, system))
+                self.lastEmittedBrightness = system
             }
         }
     }

@@ -41,6 +41,22 @@ struct CustomVisualizer: Codable, Hashable, Equatable, Defaults.Serializable {
     var name: String
     var url: URL
     var speed: CGFloat = 1.0
+
+    /// Accepts a web or file URL, or a local path such as one pasted from Finder.
+    static func animationURL(from input: String) -> URL? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("/") || trimmed.hasPrefix("~") {
+            return URL(fileURLWithPath: (trimmed as NSString).expandingTildeInPath)
+        }
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https", "file"].contains(scheme) else {
+            return nil
+        }
+        if scheme != "file", url.host?.isEmpty ?? true { return nil }
+        return url
+    }
 }
 
 struct CustomAppIcon: Codable, Hashable, Equatable, Defaults.Serializable, Identifiable {
@@ -134,6 +150,28 @@ enum AnimationSource: Codable, Hashable, Equatable {
         switch self {
         case .lottieFile: return "Local"
         case .lottieURL: return "Remote"
+        }
+    }
+}
+
+// MARK: - Tab Bar Models
+
+/// Where the notch tab switcher sits once the notch is open.
+enum TabBarPosition: String, CaseIterable, Codable, Defaults.Serializable {
+    case top = "top"   // A row in the header, beside the notch cutout
+    case left = "left" // A rail down the leading edge, beside the content
+
+    var displayName: String {
+        switch self {
+        case .top: return String(localized: "Top")
+        case .left: return String(localized: "Left")
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .top: return String(localized: "Icons sit in a row above the content")
+        case .left: return String(localized: "Icons sit in a column beside the content, leaving the notch narrower")
         }
     }
 }
@@ -330,21 +368,49 @@ enum ClipboardDisplayMode: String, CaseIterable, Codable, Defaults.Serializable 
     }
 }
 
-enum ScreenAssistantDisplayMode: String, CaseIterable, Codable, Defaults.Serializable {
-    case popover = "popover"     // Traditional popover attached to button
-    case panel = "panel"         // Floating panel near notch
-    
+/// Which app backs Atoll's clipboard history.
+///
+/// Atoll ships its own manager and stays the default, but people who already live in a
+/// dedicated clipboard app can hand the feature over to it: every clipboard trigger
+/// (notch button, keyboard shortcut) then opens that app instead of Atoll's own UI.
+enum ClipboardProvider: String, CaseIterable, Codable, Defaults.Serializable, Identifiable {
+    case builtIn = "builtIn"
+    case maccy = "maccy"
+
+    var id: String { rawValue }
+
     var displayName: String {
         switch self {
-        case .popover: return String(localized: "Popover")
-        case .panel: return String(localized: "Panel")
+        case .builtIn: return String(localized: "Atoll (built-in)")
+        case .maccy: return "Maccy"
         }
     }
-    
+
+    /// True for anything that isn't Atoll's own clipboard manager.
+    var isExternal: Bool { self != .builtIn }
+
+    /// Bundle identifiers to try when detecting the app and looking up its icon.
+    var bundleIdentifiers: [String] {
+        switch self {
+        case .builtIn: return []
+        case .maccy: return ["org.p0deje.Maccy"]
+        }
+    }
+
+    /// Where to send the user when the app isn't installed yet.
+    var downloadURL: URL? {
+        switch self {
+        case .builtIn: return nil
+        case .maccy: return URL(string: "https://maccy.app")
+        }
+    }
+
     var description: String {
         switch self {
-        case .popover: return String(localized: "Shows screen assistant as a dropdown attached to the AI button")
-        case .panel: return String(localized: "Shows screen assistant in a floating panel near the notch")
+        case .builtIn:
+            return String(localized: "Atoll keeps its own clipboard history and shows it in the notch.")
+        case .maccy:
+            return String(localized: "Maccy handles the clipboard. Atoll's own history and clipboard shortcut are turned off.")
         }
     }
 }
@@ -453,6 +519,8 @@ enum MediaControllerType: String, CaseIterable, Identifiable, Defaults.Serializa
     case spotify = "Spotify"
     case youtubeMusic = "Youtube Music"
     case amazonMusic = "Amazon Music"
+    case netEaseCloudMusic = "NetEase Cloud Music"
+    case qqMusic = "QQ Music"
     case tidal = "TIDAL"
     case cider = "Cider"
     
@@ -465,6 +533,8 @@ enum MediaControllerType: String, CaseIterable, Identifiable, Defaults.Serializa
         case .spotify: return String(localized: "Spotify")
         case .youtubeMusic: return String(localized: "Youtube Music")
         case .amazonMusic: return String(localized: "Amazon Music")
+        case .netEaseCloudMusic: return String(localized: "NetEase Cloud Music")
+        case .qqMusic: return String(localized: "QQ Music")
         case .tidal: return String(localized: "TIDAL")
         case .cider: return String(localized: "Cider")
         }
@@ -798,7 +868,7 @@ enum AIModelProvider: String, CaseIterable, Identifiable, Defaults.Serializable 
     var id: String { self.rawValue }
     
     var displayName: String {
-        return self.rawValue
+        self == .local ? String(localized: "Local Model") : rawValue
     }
     
     var description: String {
@@ -988,11 +1058,15 @@ extension Defaults.Keys {
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
     static let automaticallySwitchDisplay = Key<Bool>("automaticallySwitchDisplay", default: true)
-    static let releaseName = Key<String>("releaseName", default: "Kaafu")
+    static let releaseName = Key<String>("releaseName", default: "Santorini")
     static let hideDynamicIslandFromScreenCapture = Key<Bool>("hideDynamicIslandFromScreenCapture", default: false)
+    /// Build number for which Atoll last showed the Accessibility prompt without the user asking.
+    static let didAutoPromptAccessibilityForBuild = Key<String?>("didAutoPromptAccessibilityForBuild", default: nil)
     
         // MARK: Behavior
     static let minimumHoverDuration = Key<TimeInterval>("minimumHoverDuration", default: 0.3)
+    /// Multiplier (1×–2×) for the notch open/close and hover animations.
+    static let notchAnimationSpeed = Key<Double>("notchAnimationSpeed", default: 1.0)
     static let enableHaptics = Key<Bool>("enableHaptics", default: true)
     static let openNotchOnHover = Key<Bool>("openNotchOnHover", default: true)
 	static let extendHoverArea = Key<Bool>("extendHoverArea", default: false)
@@ -1001,6 +1075,12 @@ extension Defaults.Keys {
         default: .notch
     )
     static let hideNonNotchUntilHover = Key<Bool>("hideNonNotchUntilHover", default: false)
+    /// Whether a notch opened with the "Toggle Notch Open" shortcut closes by itself after a few seconds.
+    static let autoCloseNotchOpenedByShortcut = Key<Bool>("autoCloseNotchOpenedByShortcut", default: true)
+    /// With "Hide until hovered", hovering opens the full notch without revealing the closed one first.
+    static let openFullNotchFromHidden = Key<Bool>("openFullNotchFromHidden", default: false)
+    /// Gap between the top of a non-notch display and the Dynamic Island pill.
+    static let dynamicIslandTopMargin = Key<CGFloat>("dynamicIslandTopMargin", default: 6)
     static let notchHeightMode = Key<WindowHeightMode>(
         "notchHeightMode",
         default: WindowHeightMode.matchRealNotchSize
@@ -1034,6 +1114,9 @@ extension Defaults.Keys {
     static let animationTransformOverrides = Key<[String: AnimationTransformConfig]>("animationTransformOverrides", default: [:])
     static let tileShowLabels = Key<Bool>("tileShowLabels", default: false)
     static let showCalendar = Key<Bool>("showCalendar", default: true)
+    static let showCalendarBesideMusicPlayer = Key<Bool>("showCalendarBesideMusicPlayer", default: true)
+    static let calendarViewMode = Key<CalendarViewMode>("calendarViewMode", default: .week)
+    static let showCalendarDatePicker = Key<Bool>("showCalendarDatePicker", default: true)
     static let hideCompletedReminders = Key<Bool>("hideCompletedReminders", default: true)
     static let hideAllDayEvents = Key<Bool>("hideAllDayEvents", default: false)
     static let sliderColor = Key<SliderColorEnum>(
@@ -1054,10 +1137,14 @@ extension Defaults.Keys {
     static let enableGestures = Key<Bool>("enableGestures", default: true)
     static let closeGestureEnabled = Key<Bool>("closeGestureEnabled", default: true)
     static let gestureSensitivity = Key<CGFloat>("gestureSensitivity", default: 200.0)
+    /// Left/right arrow keys seek while the notch is open on the home view.
+    static let arrowKeySeekEnabled = Key<Bool>("arrowKeySeekEnabled", default: false)
     static let enableHorizontalMusicGestures = Key<Bool>("enableHorizontalMusicGestures", default: true)
     static let musicGestureBehavior = Key<MusicSkipBehavior>("musicGestureBehavior", default: .track)
     static let reverseSwipeGestures = Key<Bool>("reverseSwipeGestures", default: false)
     static let reverseScrollGestures = Key<Bool>("reverseScrollGestures", default: false)
+    /// Two-finger horizontal swipes over the tab bar switch tabs (#794).
+    static let swipeBetweenTabs = Key<Bool>("swipeBetweenTabs", default: false)
     
         // MARK: Media playback
     static let coloredSpectrogram = Key<Bool>("coloredSpectrogram", default: true)
@@ -1106,6 +1193,11 @@ extension Defaults.Keys {
     static let lockScreenWeatherAQIScale = Key<LockScreenWeatherAirQualityScale>("lockScreenWeatherAQIScale", default: .us)
     static let lockScreenWeatherUsesGaugeTint = Key<Bool>("lockScreenWeatherUsesGaugeTint", default: false)
     static let lockScreenWeatherProviderSource = Key<LockScreenWeatherProviderSource>("lockScreenWeatherProviderSource", default: .openMeteo)
+    static let lockScreenHideWidgetsDuringScreenSaver = Key<Bool>("lockScreenHideWidgetsDuringScreenSaver", default: false)
+    static let lockScreenWeatherUsesCustomLocation = Key<Bool>("lockScreenWeatherUsesCustomLocation", default: false)
+    static let lockScreenWeatherCustomLocationName = Key<String>("lockScreenWeatherCustomLocationName", default: "")
+    static let lockScreenWeatherCustomLatitude = Key<Double?>("lockScreenWeatherCustomLatitude", default: nil)
+    static let lockScreenWeatherCustomLongitude = Key<Double?>("lockScreenWeatherCustomLongitude", default: nil)
     static let lockScreenWeatherVerticalOffset = Key<Double>("lockScreenWeatherVerticalOffset", default: 0)
     static let lockScreenMusicVerticalOffset = Key<Double>("lockScreenMusicVerticalOffset", default: 0)
     static let lockScreenMusicPanelWidth = Key<Double>(
@@ -1143,6 +1235,7 @@ extension Defaults.Keys {
     static let lockScreenPanelUsesBlur = Key<Bool>("lockScreenPanelUsesBlur", default: true)
     static let lockScreenMusicMergedAirPlayOutput = Key<Bool>("lockScreenMusicMergedAirPlayOutput", default: true)
     static let lockScreenMusicFullscreenArtworkEnabled = Key<Bool>("lockScreenMusicFullscreenArtworkEnabled", default: true)
+    static let lockScreenMusicOpensExpanded = Key<Bool>("lockScreenMusicOpensExpanded", default: false)
     static let lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork = Key<Bool>("lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork", default: false)
     static let lockScreenMusicFullscreenVideoArtwork = Key<Bool>("lockScreenMusicFullscreenVideoArtwork", default: true)
     static let lockScreenUseArtworkLayoutOverFullscreenCanvas = Key<Bool>("lockScreenShowCenteredAlbumArtOverFullscreenCanvas", default: true)
@@ -1226,7 +1319,13 @@ extension Defaults.Keys {
         static let autoRemoveShelfItems = Key<Bool>("autoRemoveShelfItems", default: false)
         static let expandedDragDetection = Key<Bool>("expandedDragDetection", default: true)
     
-        // MARK: Calendar
+        // MARK: Shelf Conversion
+    static let enableShelfConversion = Key<Bool>("enableShelfConversion", default: true)
+    /// When true the converted file takes the original's place on the Shelf; the
+    /// file on disk is never touched either way.
+    static let shelfConversionReplacesOriginalItem = Key<Bool>("shelfConversionReplacesOriginalItem", default: true)
+
+    // MARK: Calendar
     static let calendarSelectionState = Key<CalendarSelectionState>("calendarSelectionState", default: .all)
         static let showFullEventTitles = Key<Bool>("showFullEventTitles", default: false)
         static let autoScrollToNextEvent = Key<Bool>("autoScrollToNextEvent", default: true)
@@ -1281,11 +1380,17 @@ extension Defaults.Keys {
     // MARK: Stats Feature
     static let enableStatsFeature = Key<Bool>("enableStatsFeature", default: false)
     static let enableLLMUsageFeature = Key<Bool>("enableLLMUsageFeature", default: false)
+    static let enableUsageRemainingDisplay = Key<Bool>("enableUsageRemainingDisplay", default: false)
     static let enableClaudeProvider = Key<Bool>("enableClaudeProvider", default: true)
     static let enableCodexProvider = Key<Bool>("enableCodexProvider", default: true)
+    static let enableCopilotProvider = Key<Bool>("enableCopilotProvider", default: false)
+    static let copilotHost = Key<String>("copilotHost", default: "github.com")
     static let enableCursorProvider = Key<Bool>("enableCursorProvider", default: true)
     static let enableAntigravityProvider = Key<Bool>("enableAntigravityProvider", default: true)
     static let enableNewAPIProvider = Key<Bool>("enableNewAPIProvider", default: false)
+    static let enableOpenRouterProvider = Key<Bool>("enableOpenRouterProvider", default: false)
+    static let enableDeepSeekProvider = Key<Bool>("enableDeepSeekProvider", default: false)
+    static let openRouterUsageAnalytics = Key<Bool>("openRouterUsageAnalytics", default: false)
     static let newAPIAccounts = Key<[NewAPIAccount]>("newAPIAccounts", default: [])
     static let autoStartStatsMonitoring = Key<Bool>("autoStartStatsMonitoring", default: true)
     static let statsStopWhenNotchCloses = Key<Bool>("statsStopWhenNotchCloses", default: true)
@@ -1313,8 +1418,15 @@ extension Defaults.Keys {
     static let terminalForegroundColor = Key<Color>("terminalForegroundColor", default: .white)
     static let terminalCursorColor = Key<Color>("terminalCursorColor", default: Color(.selectedControlColor))
     static let terminalStickyMode = Key<Bool>("terminalStickyMode", default: false)
+    static let terminalOpenWhileCommandRuns = Key<Bool>("terminalOpenWhileCommandRuns", default: false)
     
+    // MARK: Tab Bar
+    static let tabBarPosition = Key<TabBarPosition>("tabBarPosition", default: .top)
+    static let tabSwitchOnHover = Key<Bool>("tabSwitchOnHover", default: false)
+
     // MARK: Timer Feature
+    static let timerAlertDurationSeconds = Key<Int>("timerAlertDurationSeconds", default: 30)
+    static let timerAlertRepeatIntervalMinutes = Key<Int>("timerAlertRepeatIntervalMinutes", default: 5)
     static let enableTimerFeature = Key<Bool>("enableTimerFeature", default: true)
     static let timerDisplayMode = Key<TimerDisplayMode>("timerDisplayMode", default: .tab)
     static let timerPresets = Key<[TimerPreset]>("timerPresets", default: TimerPreset.defaultPresets)
@@ -1364,10 +1476,18 @@ extension Defaults.Keys {
     static let persistClipboardHistory = Key<Bool>("persistClipboardHistory", default: true)
     static let showClipboardIcon = Key<Bool>("showClipboardIcon", default: true)
     static let clipboardDisplayMode = Key<ClipboardDisplayMode>("clipboardDisplayMode", default: .panel)
+    static let clipboardProvider = Key<ClipboardProvider>("clipboardProvider", default: .builtIn)
     
+    // MARK: Cleaning Toggles
+    // These only control whether the icons show in the notch (opt-in). Whether a cleaning mode
+    // is active is runtime state and intentionally not persisted.
+    static let showScreenCleaningIcon = Key<Bool>("showScreenCleaningIcon", default: false)
+    static let showKeyboardCleaningIcon = Key<Bool>("showKeyboardCleaningIcon", default: false)
+
     // MARK: Screen Assistant Feature
     static let enableScreenAssistant = Key<Bool>("enableScreenAssistant", default: true)
-    static let screenAssistantDisplayMode = Key<ScreenAssistantDisplayMode>("screenAssistantDisplayMode", default: .panel)
+    // The provider API keys live in the Keychain (see KeychainAIKeyStore);
+    // these four keys remain only for the one-time migration of older builds.
     static let geminiApiKey = Key<String>("geminiApiKey", default: "")
     static let openaiApiKey = Key<String>("openaiApiKey", default: "")
     static let claudeApiKey = Key<String>("claudeApiKey", default: "")
@@ -1376,6 +1496,10 @@ extension Defaults.Keys {
     static let selectedAIModel = Key<AIModel?>("selectedAIModel", default: nil)
     static let enableThinkingMode = Key<Bool>("enableThinkingMode", default: false)
     static let localModelEndpoint = Key<String>("localModelEndpoint", default: "http://localhost:11434")
+    /// Base URL for the OpenAI provider, so OpenAI-compatible proxies and servers can be used.
+    static let openaiBaseURL = Key<String>("openaiBaseURL", default: OpenAICompatibleEndpoint.defaultBaseURL)
+    /// Model ID sent to the OpenAI provider instead of the picked model; empty uses the picked one.
+    static let openaiCustomModelID = Key<String>("openaiCustomModelID", default: "")
 
     // MARK: Third-Party Extensions
     static let enableThirdPartyExtensions = Key<Bool>("enableThirdPartyExtensions", default: true)
@@ -1588,6 +1712,44 @@ extension Defaults.Keys {
         let legacyGreen = Defaults[.capsLockIndicatorUseGreenColor]
         Defaults[.capsLockIndicatorTintMode] = legacyGreen ? .green : .white
         Defaults[.didMigrateCapsLockTintMode] = true
+    }
+
+    /// The AI provider API keys were stored as plaintext in Defaults; move them
+    /// into the Keychain once. Each Defaults copy is cleared only after its
+    /// Keychain write is confirmed, so a failed write can never lose a key — the
+    /// next launch simply retries. No completion flag is needed: an already
+    /// emptied key has nothing left to migrate.
+    static func migrateAIProviderKeysToKeychain(store: AIKeyStoring = KeychainAIKeyStore.shared) {
+        let legacyKeys: [(Defaults.Key<String>, AIKeyAccount)] = [
+            (.geminiApiKey, .gemini),
+            (.openaiApiKey, .openai),
+            (.claudeApiKey, .claude),
+            (.groqApiKey, .groq)
+        ]
+
+        for (defaultsKey, account) in legacyKeys {
+            let legacyValue = Defaults[defaultsKey].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !legacyValue.isEmpty else { continue }
+
+            // The Keychain already holds a key for this provider, so it is the
+            // current one and the Defaults copy is stale — a leftover from a
+            // partial migration, or a key the user has since replaced. This runs
+            // on every launch, so writing the legacy value here would restore an
+            // old credential over the working one, every time.
+            if store.hasKey(account) {
+                Defaults[defaultsKey] = ""
+                continue
+            }
+
+            if store.write(legacyValue, account: account) == errSecSuccess {
+                Defaults[defaultsKey] = ""
+            } else {
+                Logger.log(
+                    "Could not move the \(account.rawValue) into the Keychain; keeping the Defaults copy and retrying next launch.",
+                    category: .warning
+                )
+            }
+        }
     }
 
     static func migrateMusicControlSlots() {
