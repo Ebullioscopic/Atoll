@@ -198,6 +198,7 @@ class AppleMusicController: MediaControllerProtocol {
     private static let minimumArtworkSize = 16
 
     private var notificationTask: Task<Void, Never>?
+    private var followUpRefreshTask: Task<Void, Never>?
     private var playbackInfoRequestGeneration = 0
     private var artworkFetchTask: Task<Void, Never>?
     private var artworkRequestID: UUID?
@@ -241,11 +242,33 @@ class AppleMusicController: MediaControllerProtocol {
             
             for await _ in notifications {
                 await self?.updatePlaybackInfo()
+                self?.scheduleFollowUpRefresh()
+            }
+        }
+    }
+
+    /// Reads the player again shortly after a change notification.
+    ///
+    /// Music posts `playerInfo` as a track changes, and a script that runs at
+    /// that moment can still be answered with the outgoing track. Nothing else
+    /// asked again until the notch was next opened, so an open notch kept
+    /// showing the previous song and its lyrics. Each new notification replaces
+    /// the pending follow-up, so a burst of them costs one extra read.
+    private func scheduleFollowUpRefresh() {
+        followUpRefreshTask?.cancel()
+        followUpRefreshTask = Task { [weak self] in
+            // Once soon, for the common case, and once more for a player that
+            // is slow to settle.
+            for delay in [250, 800] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled else { return }
+                await self?.updatePlaybackInfo()
             }
         }
     }
     
     deinit {
+        followUpRefreshTask?.cancel()
         notificationTask?.cancel()
         artworkFetchTask?.cancel()
     }
@@ -265,10 +288,16 @@ class AppleMusicController: MediaControllerProtocol {
     
     func nextTrack() async {
         await executeAndRefresh("next track")
+        scheduleFollowUpRefresh()
     }
     
     func previousTrack() async {
         await executeAndRefresh("previous track")
+        // Going back on the same track restarts it, and a restart posts no
+        // change notification -- so if the read above came a beat too early
+        // and saw the old position, nothing asked again until the notch was
+        // reopened, and the lyrics stayed where the track had been.
+        scheduleFollowUpRefresh()
     }
     
     func seek(to time: Double) async {

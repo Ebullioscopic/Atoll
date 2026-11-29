@@ -332,6 +332,7 @@ private enum SettingsSearchIndex {
         // scrolls to nothing for anyone who has not turned them on yet -- which
         // is everyone, by default.
         SettingsSearchEntry(tab: .media, title: "Lyric highlight", keywords: ["lyrics", "highlight", "sweep", "gradient", "solid", "karaoke", "animation"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+        SettingsSearchEntry(tab: .media, title: "Word-by-word timing", keywords: ["lyrics", "word", "syllable", "karaoke", "netease", "yrc", "timing"], highlightID: SettingsTab.media.highlightID(for: "Word-by-word timing")),
         SettingsSearchEntry(tab: .media, title: "Side lyrics width", keywords: ["lyrics", "width", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics width")),
         SettingsSearchEntry(tab: .media, title: "Side lyrics horizontal offset", keywords: ["lyrics", "offset", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics horizontal offset")),
         SettingsSearchEntry(tab: .media, title: "Show live canvas in Dynamic Island", keywords: ["canvas", "live canvas", "album art", "dynamic island", "spotify canvas"], highlightID: SettingsTab.media.highlightID(for: "Show live canvas in Dynamic Island")),
@@ -3369,7 +3370,6 @@ struct Media: View {
     @Default(.lockScreenMusicFullscreenArtworkEnabled) private var lockScreenMusicFullscreenArtworkEnabled
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.autoHideInactiveNotchMediaPlayer) private var autoHideInactiveNotchMediaPlayer
-    @Default(.showCalendar) private var showCalendar
     @Default(.enableLyrics) private var enableLyrics
     @Default(.pinLyricsWhenClosed) private var pinLyricsWhenClosed
     @Default(.pinnedLyricContext) private var pinnedLyricContext
@@ -3594,6 +3594,15 @@ struct Media: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .settingsHighlight(id: highlightID("Lyric highlight"))
+
+                    Defaults.Toggle(key: .preferWordTimedLyrics) {
+                        Text("Word-by-word timing")
+                    }
+                    .settingsHighlight(id: highlightID("Word-by-word timing"))
+                    Text("When LRCLIB only times each line, also looks the track up on NetEase, whose lyrics often time every word. The highlight then follows the words as they are sung instead of estimating them.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {
@@ -3617,11 +3626,7 @@ struct Media: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Text(
-                    showCalendar
-                        ? "Lyrics sit on one line under the artist name, since the calendar is using the rest of the notch. Turn the calendar off to give them a full panel beside the player."
-                        : "Lyrics get their own panel beside the player. Turn the calendar on to move them under the artist name instead."
-                )
+                Text("Lyrics get their own panel between the player and the calendar. The player stacks its artwork above the track and controls to make room.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -3635,7 +3640,7 @@ struct Media: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if enableLyrics && !enableMinimalisticUI && !showCalendar && showStandardMediaControls {
+                if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {
                     Slider(value: $lyricsPanelWidth, in: 180...420, step: 10) {
                         HStack {
                             Text("Side lyrics width")
@@ -3952,7 +3957,7 @@ struct CalendarSettings: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if enableLyrics && showCalendarBesideMusicPlayer {
-                    Text("Lyrics are on too, so the two share the notch and lyrics drop to a single line under the artist name.")
+                    Text("Lyrics are on too, so the calendar sits to the right of the lyrics panel.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

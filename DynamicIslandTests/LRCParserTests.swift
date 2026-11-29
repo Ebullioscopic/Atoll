@@ -90,4 +90,23 @@ final class LRCParserTests: XCTestCase {
 
         XCTAssertEqual(lines.map(\.text), ["a", "b", "c"])
     }
+
+    func testEnhancedLRCWordTagsBecomeTimedWords() throws {
+        let lines = LRCParser.parse("[00:12.00]<00:12.00>Fly <00:12.80>me <00:13.20>to<00:14.00>")
+
+        let line = try XCTUnwrap(lines.first)
+        XCTAssertEqual(line.text, "Fly me to")
+        let words = try XCTUnwrap(line.words)
+        XCTAssertEqual(words.map(\.text), ["Fly ", "me ", "to"])
+        XCTAssertEqual(words[1].start, 12.8, accuracy: 0.0001)
+        XCTAssertEqual(words[2].end, 14.0, accuracy: 0.0001)
+    }
+
+    func testOpenLastWordEndsAtTheNextLine() throws {
+        let lines = LRCParser.parse("[00:12.00]<00:12.00>Fly <00:12.80>me\n[00:15.00]next")
+
+        let words = try XCTUnwrap(lines.first?.words)
+        XCTAssertEqual(words.last?.end ?? 0, 15.0, accuracy: 0.0001)
+        XCTAssertNil(lines.last?.words)
+    }
 }

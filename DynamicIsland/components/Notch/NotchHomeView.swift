@@ -236,6 +236,128 @@ struct MusicPlayerView: View {
     }
 }
 
+/// The player for the lyrics row: artwork beside the source app, title and
+/// artist, with the progress bar and the control row underneath.
+struct CompactMusicPlayerView: View {
+    @EnvironmentObject var vm: DynamicIslandViewModel
+    @ObservedObject private var musicManager = MusicManager.shared
+    let albumArtNamespace: Namespace.ID
+
+    static let artworkSize: CGFloat = 68
+    /// Blur on the artwork's glow layers.
+    private static let glowBlur: CGFloat = 8
+    private static let artworkSpacing: CGFloat = 12
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            header
+            MusicControlsView(layout: .compact)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private var textInset: CGFloat { Self.artworkSize + Self.artworkSpacing }
+
+    /// The track text runs the full width of the header, underneath the
+    /// artwork: when a line scrolls it slides in behind the artwork and
+    /// disappears into its glow, as in Apple Music.
+    private var header: some View {
+        ZStack(alignment: .leading) {
+            // Back to front: the artwork's glow, the text, the artwork. The
+            // glow sits under the text so it never covers a resting line;
+            // a scrolling line fades out over the glow just before it would
+            // pass under the artwork.
+            ZStack {
+                artworkGlow(blend: .softLight)
+                artworkGlow(blend: .hardLight)
+            }
+            .frame(width: Self.artworkSize, height: Self.artworkSize)
+
+            VStack(alignment: .leading, spacing: 2) {
+                if let source = MediaSourceName.name(for: musicManager.bundleIdentifier) {
+                    Text(source)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(musicManager.brandAccentColor)
+                        .lineLimit(1)
+                        .padding(.leading, textInset)
+                }
+                CompactTrackMarquee(
+                    title: .init(
+                        text: musicManager.songTitle,
+                        font: .system(size: 17, weight: .bold),
+                        color: .white,
+                        badge: musicManager.isCurrentTrackExplicit
+                            ? AnyView(MusicExplicitBadge(fontSize: 9, height: 14))
+                            : nil
+                    ),
+                    subtitle: .init(
+                        text: subtitle,
+                        font: .system(size: 13, weight: .regular),
+                        color: .white.opacity(0.85)
+                    ),
+                    rowWidth: SideLyricsLayout.compactPlayerWidth,
+                    leadingInset: textInset
+                )
+            }
+            .frame(width: SideLyricsLayout.compactPlayerWidth, alignment: .leading)
+
+            artwork
+        }
+        .frame(width: SideLyricsLayout.compactPlayerWidth, height: Self.artworkSize, alignment: .leading)
+    }
+
+    private var artwork: some View {
+        AlbumArtView(vm: vm, albumArtNamespace: albumArtNamespace, showsAppIcon: false, showsLightingEffect: false)
+            .frame(width: Self.artworkSize, height: Self.artworkSize)
+    }
+
+    /// The artwork's own light behind it: a blurred copy of the art, drawn
+    /// twice, once blended soft light and once hard light.
+
+    private func artworkGlow(blend: BlendMode) -> some View {
+        Image(nsImage: musicManager.albumArt)
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: Self.artworkSize, height: Self.artworkSize)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            // Room for the blur to spread inside the view's own bounds. The
+            // blend mode draws the copy into a layer the size of those
+            // bounds, and without the margin the blur was cut off square at
+            // the artwork's edge.
+            .padding(Self.glowBlur * 3)
+            .blur(radius: Self.glowBlur)
+            .opacity(musicManager.isPlaying ? 1 : 0.5)
+            .blendMode(blend)
+            .animation(.easeInOut(duration: 0.4), value: musicManager.isPlaying)
+            .allowsHitTesting(false)
+    }
+
+    /// Artist and album on one line, as Apple Music writes them.
+    private var subtitle: String {
+        let artist = musicManager.artistName.trimmingCharacters(in: .whitespaces)
+        let album = musicManager.album.trimmingCharacters(in: .whitespaces)
+        guard !album.isEmpty, album != artist else { return artist }
+        return artist.isEmpty ? album : "\(artist) — \(album)"
+    }
+}
+
+/// The display name of the app a track is playing in, looked up once per app.
+enum MediaSourceName {
+    private static var cache: [String: String] = [:]
+
+    static func name(for bundleIdentifier: String?) -> String? {
+        guard let bundleIdentifier, !bundleIdentifier.isEmpty else { return nil }
+        if let cached = cache[bundleIdentifier] { return cached }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+            return nil
+        }
+        let name = FileManager.default.displayName(atPath: url.path)
+            .replacingOccurrences(of: ".app", with: "")
+        cache[bundleIdentifier] = name
+        return name
+    }
+}
+
 struct LyricsSidePanelView: View {
     @ObservedObject private var musicManager = MusicManager.shared
     @EnvironmentObject private var vm: DynamicIslandViewModel
@@ -248,41 +370,53 @@ struct LyricsSidePanelView: View {
             : .gray
     }
 
-    /// The colour a line has yet to be sung in. Tinted rather than plain grey so
-    /// the unsung remainder still reads as part of the current line.
+    @State private var isHovering = false
+
+    /// Apple Music's look: bold lines, white where sung, the rest in a grey
+    /// that keeps the column readable without competing with the current line.
     private var lyricsStyle: SyncedLyricsStyle {
         SyncedLyricsStyle(
+            fontSize: 17,
+            lineSpacing: 14,
+            instrumentalFontSize: 14,
+            horizontalPadding: 2,
             sung: .white,
-            unsung: artistLineColor.opacity(0.55),
-            idle: .white.opacity(0.5),
-            tint: artistLineColor
+            unsung: .white.opacity(0.42),
+            idle: .white.opacity(0.42),
+            tint: artistLineColor,
+            currentWeight: .bold,
+            idleWeight: .bold,
+            flowing: true
         )
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Text("Lyrics")
-                    .font(.headline)
-                    .foregroundStyle(artistLineColor)
-                Spacer()
-                pinButton
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 6)
+    /// A new track gets a fresh list, cross-faded in, rather than the old
+    /// one's rows, heights and scroll carried over to it.
+    private var trackIdentity: String {
+        "\(musicManager.songTitle)\u{1F}\(musicManager.artistName)\u{1F}\(musicManager.album)"
+    }
 
-            SyncedLyricsList(musicManager: musicManager, style: lyricsStyle)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color.black.opacity(0.3))
-        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .onHover { hovering in
-            updateSuppression(for: hovering)
-        }
-        .onDisappear {
-            updateSuppression(for: false)
-        }
+    var body: some View {
+        SyncedLyricsList(musicManager: musicManager, style: lyricsStyle)
+            .id(trackIdentity)
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.3), value: trackIdentity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .overlay(alignment: .topTrailing) {
+                // Out of the way until the pointer is over the lyrics, so the
+                // column reads as lyrics rather than as a panel.
+                pinButton
+                    .opacity(isHovering || pinLyricsWhenClosed ? 1 : 0)
+                    .animation(.easeInOut(duration: 0.18), value: isHovering)
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                isHovering = hovering
+                updateSuppression(for: hovering)
+            }
+            .onDisappear {
+                updateSuppression(for: false)
+            }
     }
 
     /// Keeps the current line under the notch once it closes again.
@@ -325,6 +459,13 @@ struct AlbumArtView: View {
     @ObservedObject var vm: DynamicIslandViewModel
     @Default(.showLiveCanvasInDynamicIsland) private var showLiveCanvasInDynamicIsland
     let albumArtNamespace: Namespace.ID
+    /// The source app's icon on the artwork's corner. Off where the app is
+    /// already named beside the artwork.
+    var showsAppIcon: Bool = true
+    /// The built-in glow behind the artwork. Off where the host draws its
+    /// own: this one is masked to a square before it is scaled and turned,
+    /// and over a dark background its straight edges show.
+    var showsLightingEffect: Bool = true
 
     private var usesLiveCanvasArtwork: Bool {
         showLiveCanvasInDynamicIsland && musicManager.videoArtworkURL != nil
@@ -342,7 +483,7 @@ struct AlbumArtView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            if Defaults[.lightingEffect] {
+            if showsLightingEffect && Defaults[.lightingEffect] {
                 albumArtBackground
             }
             albumArtButton
@@ -426,7 +567,7 @@ struct AlbumArtView: View {
 
     @ViewBuilder
     private var appIconOverlay: some View {
-        if vm.notchState == .open && !musicManager.usingAppIconForArtwork {
+        if showsAppIcon && vm.notchState == .open && !musicManager.usingAppIconForArtwork {
             AppIcon(for: musicManager.bundleIdentifier ?? "com.apple.Music")
                 .resizable()
                 .scaledToFill()
@@ -453,12 +594,30 @@ struct MusicControlsView: View {
     @Default(.showMediaOutputControl) private var showMediaOutputControl
     @Default(.musicSkipBehavior) private var musicSkipBehavior
     @Default(.enableLyrics) private var enableLyrics
-    @Default(.showCalendar) private var showCalendar
     @State private var songInfoHeight: CGFloat = 0
-    @Default(.showCalendarBesideMusicPlayer) private var showCalendarBesideMusicPlayer
     private let seekInterval: TimeInterval = 10
 
+    enum Layout {
+        /// Beside the artwork: title and artist stacked, slider with its
+        /// time labels underneath.
+        case standard
+        /// Under the artwork and track info, in the lyrics row: just the
+        /// progress bar and the control row.
+        case compact
+    }
+
+    var layout: Layout = .standard
+
     var body: some View {
+        switch layout {
+        case .standard:
+            standardBody
+        case .compact:
+            compactBody
+        }
+    }
+
+    private var standardBody: some View {
         VStack(alignment: .leading) {
             songInfoAndSlider
             // The slack goes between the slider and the controls, keeping the
@@ -524,47 +683,6 @@ struct MusicControlsView: View {
                 frameWidth: width
             )
             .fontWeight(.medium)
-            if enableLyrics && showCalendar && showCalendarBesideMusicPlayer {
-                let transition = AnyTransition.asymmetric(
-                    insertion: .move(edge: .bottom).combined(with: .opacity),
-                    removal: .move(edge: .top).combined(with: .opacity)
-                )
-
-                let line = musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
-                let isInstrumentalBreak = musicManager.isInInstrumentalBreak
-
-                if isInstrumentalBreak {
-                    // The track is between verses, so mark it the way the side
-                    // panel does instead of leaving a hole in the layout. Driven
-                    // by the break itself rather than by the line being blank:
-                    // during an intro there is no current line to blank out, so
-                    // testing the text would miss it.
-                    InstrumentalBreakNotes(fontSize: 10, weight: .regular)
-                        .foregroundStyle(.white.opacity(0.7))
-                    .padding(.top, 2)
-                    .transition(transition)
-                }
-
-                if !isInstrumentalBreak, !line.isEmpty {
-                    let lyricsBinding = Binding<String>(
-                        get: { musicManager.currentLyrics },
-                        set: { _ in }
-                    )
-
-                    MarqueeText(
-                        lyricsBinding,
-                        font: .system(size: 12, weight: .regular),
-                        nsFont: .headline,
-                        textColor: .white.opacity(0.7),
-                        minDuration: 0.35,
-                        frameWidth: width
-                    )
-                    .padding(.top, 2)
-                    .id(line)
-                    .transition(transition)
-                    .animation(.easeInOut(duration: 0.32), value: line)
-                }
-            }
         }
     }
 
@@ -573,7 +691,30 @@ struct MusicControlsView: View {
         !musicManager.isPlaying || musicManager.isLiveStream || musicManager.playbackRate <= 0
     }
 
+    // MARK: Compact layout
+
+    private var compactBody: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            musicSliderTimeline(labelLayout: .hidden)
+                .frame(height: 14)
+
+            if shouldShowControlHUDRow {
+                controlHUDRow
+            } else {
+                playbackControls
+            }
+        }
+        .buttonStyle(PlainButtonStyle())
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var musicSlider: some View {
+        musicSliderTimeline(labelLayout: .stacked)
+            .padding(.top, 5)
+            .frame(height: 36)
+    }
+
+    private func musicSliderTimeline(labelLayout: MusicSliderView.TimeLabelLayout) -> some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: isProgressTimelinePaused)) { timeline in
             MusicSliderView(
                 sliderValue: $sliderValue,
@@ -586,13 +727,13 @@ struct MusicControlsView: View {
                 elapsedTime: musicManager.elapsedTime,
                 playbackRate: musicManager.playbackRate,
                 isPlaying: musicManager.isPlaying,
-                isLiveStream: musicManager.isLiveStream
-            ) { newValue in
-                guard !musicManager.isLiveStream else { return }
-                MusicManager.shared.seek(to: newValue)
-            }
-            .padding(.top, 5)
-            .frame(height: 36)
+                isLiveStream: musicManager.isLiveStream,
+                onValueChange: { newValue in
+                    guard !musicManager.isLiveStream else { return }
+                    MusicManager.shared.seek(to: newValue)
+                },
+                labelLayout: labelLayout
+            )
         }
     }
 
@@ -936,8 +1077,14 @@ struct NotchHomeView: View {
         showCalendar && showCalendarBesideMusicPlayer
     }
 
+    /// Lyrics get a row of their own: the compact player, the lyrics panel and,
+    /// when it sits beside the player, the calendar. Mirrors `lyricsRowActive()`.
     private var shouldShowSideLyrics: Bool {
-        shouldShowMusicPlayer && enableLyrics && !showsCalendarBesidePlayer
+        shouldShowMusicPlayer && enableLyrics
+    }
+
+    private var showsCalendarInLyricsRow: Bool {
+        showsCalendarBesidePlayer && showCalendarDeferred
     }
     
     var body: some View {
@@ -1026,22 +1173,47 @@ struct NotchHomeView: View {
         .padding(Defaults[.enableMinimalisticUI] ? 0 : 8) //Putting the main padding for home view here for consistency
     }
 
+    /// The compact player keeps a fixed column and the lyrics panel its
+    /// configured width; the last column in the row takes any spare width
+    /// (the calendar, else the mirror, else the lyrics panel).
     private var sideLyricsContent: some View {
         HStack(alignment: .top, spacing: SideLyricsLayout.hStackSpacing) {
-            MusicPlayerView(albumArtNamespace: albumArtNamespace)
-                .frame(minWidth: SideLyricsLayout.minimumPlayerWidth, maxWidth: .infinity, alignment: .leading)
-                .layoutPriority(1)
+            CompactMusicPlayerView(albumArtNamespace: albumArtNamespace)
+                .frame(width: SideLyricsLayout.compactPlayerWidth)
 
             LyricsSidePanelView()
-                .frame(width: max(0, lyricsPanelWidth), alignment: .topLeading)
+                .frame(
+                    minWidth: max(0, lyricsPanelWidth),
+                    maxWidth: lyricsPanelTakesSpareWidth ? .infinity : max(0, lyricsPanelWidth),
+                    alignment: .topLeading
+                )
                 .padding(.leading, max(0, -lyricsPanelOffset))
                 .offset(x: lyricsPanelOffset)
 
+            if showsCalendarInLyricsRow {
+                CalendarView()
+                    .frame(minWidth: HomeWidgetsLayout.calendarWidth, maxWidth: .infinity, alignment: .leading)
+                    .onHover { isHovering in
+                        vm.isHoveringCalendar = isHovering
+                    }
+                    .environmentObject(vm)
+            }
+
             if mirrorIsVisible {
-                cameraPreview
-                    .frame(minWidth: SideLyricsLayout.minimumMirrorWidth, maxWidth: .infinity)
+                if showsCalendarInLyricsRow {
+                    cameraPreview
+                        .frame(width: HomeWidgetsLayout.mirrorWidth)
+                } else {
+                    cameraPreview
+                        .frame(minWidth: SideLyricsLayout.minimumMirrorWidth, maxWidth: .infinity)
+                }
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var lyricsPanelTakesSpareWidth: Bool {
+        !showsCalendarInLyricsRow && !mirrorIsVisible
     }
 
     /// The player, the calendar and the mirror all share the row, so the calendar
@@ -1093,6 +1265,8 @@ struct MusicSliderView: View {
     enum TimeLabelLayout {
         case stacked
         case inline
+        /// The bar alone.
+        case hidden
     }
 
     enum TrailingLabel {
@@ -1110,6 +1284,9 @@ struct MusicSliderView: View {
                     stackedContent
                 case .inline:
                     inlineContent
+                case .hidden:
+                    sliderCore
+                        .frame(height: sliderFrameHeight)
                 }
             }
         }
@@ -1182,7 +1359,7 @@ struct MusicSliderView: View {
     @ViewBuilder
     private var liveStreamView: some View {
         switch labelLayout {
-        case .stacked:
+        case .stacked, .hidden:
             LiveStreamProgressIndicator(tint: sliderTint)
                 .frame(maxWidth: .infinity)
                 .frame(height: sliderFrameHeight)

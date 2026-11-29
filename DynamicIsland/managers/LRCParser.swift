@@ -20,6 +20,10 @@ enum LRCParser {
     /// hundred thousandths, and all three mean half a second.
     private static let timeTagPattern = "\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?\\]"
 
+    /// Matches one enhanced-LRC word tag, `<mm:ss.xx>`, which times the word
+    /// that follows it.
+    private static let wordTagPattern = "<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>"
+
     /// Matches the `[offset:±ms]` metadata tag, which shifts every line.
     /// A positive offset means the lyrics should appear earlier.
     private static let offsetTagPattern = "\\[offset:\\s*([+-]?\\d+)\\s*\\]"
@@ -46,15 +50,58 @@ enum LRCParser {
             // A timestamp with no text behind it is not junk: LRC uses it to mark
             // where singing stops, which is what delimits an instrumental break.
             // Keep it as an empty line so callers can see the gap.
-            let text = nsLine.substring(from: textStart).trimmingCharacters(in: .whitespaces)
+            let body = nsLine.substring(from: textStart)
+            let timedWords = words(in: body, offset: offset)
+            let text = (timedWords.map { $0.map(\.text).joined() } ?? body)
+                .trimmingCharacters(in: .whitespaces)
 
             for match in matches {
                 guard let timestamp = timestamp(from: match, in: nsLine) else { continue }
-                lyrics.append(LyricLine(timestamp: max(0, timestamp - offset), text: text))
+                lyrics.append(LyricLine(timestamp: max(0, timestamp - offset), text: text, words: timedWords))
             }
         }
 
-        return lyrics.sorted { $0.timestamp < $1.timestamp }
+        return closingOpenWords(in: lyrics.sorted { $0.timestamp < $1.timestamp })
+    }
+
+    /// The words of an enhanced-LRC line (`<00:12.00>Fly <00:12.80>me`), or
+    /// nil when the line carries no word tags.
+    ///
+    /// Each tag starts the word after it and ends the one before. A closing tag
+    /// after the last word ends that one; without it the last word is left
+    /// open (end before start) for `closingOpenWords` to end at the next line.
+    private static func words(in body: String, offset: TimeInterval) -> [LyricWord]? {
+        guard let regex = try? NSRegularExpression(pattern: wordTagPattern) else { return nil }
+        let nsBody = body as NSString
+        let tags = regex.matches(in: body, range: NSRange(location: 0, length: nsBody.length))
+        guard !tags.isEmpty else { return nil }
+
+        var words: [LyricWord] = []
+        for (position, tag) in tags.enumerated() {
+            guard let start = timestamp(from: tag, in: nsBody) else { continue }
+            let textStart = tag.range.location + tag.range.length
+            let textEnd = position + 1 < tags.count ? tags[position + 1].range.location : nsBody.length
+            let text = nsBody.substring(with: NSRange(location: textStart, length: textEnd - textStart))
+            guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+
+            let end = position + 1 < tags.count ? timestamp(from: tags[position + 1], in: nsBody) : nil
+            words.append(LyricWord(
+                text: text,
+                start: max(0, start - offset),
+                end: end.map { max(0, $0 - offset) } ?? -1
+            ))
+        }
+        return words.isEmpty ? nil : words
+    }
+
+    /// Ends each line's open last word where the next line begins.
+    private static func closingOpenWords(in lines: [LyricLine]) -> [LyricLine] {
+        lines.enumerated().map { position, line in
+            guard var words = line.words, let last = words.last, last.end < last.start else { return line }
+            let next = position + 1 < lines.count ? lines[position + 1].timestamp : last.start + 1
+            words[words.count - 1] = LyricWord(text: last.text, start: last.start, end: max(next, last.start))
+            return LyricLine(timestamp: line.timestamp, text: line.text, isTimed: line.isTimed, words: words)
+        }
     }
 
     /// Reads the `[offset:±ms]` tag, in seconds. Returns 0 when absent.
