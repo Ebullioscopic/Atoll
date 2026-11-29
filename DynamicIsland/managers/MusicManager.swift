@@ -89,7 +89,10 @@ struct LyricsLookupKey: Hashable {
 
     enum Recording: Hashable {
         case identifier(source: String, value: String)
-        case duration(TimeInterval?)
+        // Carries the source too: two players can report the same title,
+        // artist, album and length, and one's cached lyrics must not answer
+        // for the other -- Apple Music reads its own local lyrics first.
+        case duration(source: String, value: TimeInterval?)
     }
 
     init(title: String, artist: String, album: String, source: String,
@@ -102,7 +105,7 @@ struct LyricsLookupKey: Hashable {
             recording = .identifier(source: source, value: identifier)
         } else {
             // Whole seconds absorb insignificant provider precision differences.
-            recording = .duration(duration.isFinite && duration > 0 ? duration.rounded() : nil)
+            recording = .duration(source: source, value: duration.isFinite && duration > 0 ? duration.rounded() : nil)
         }
     }
 

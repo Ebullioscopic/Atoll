@@ -368,6 +368,19 @@ class AppleMusicController: MediaControllerProtocol {
         updatedState.artwork = artwork
         updatedState.lastUpdated = sampledAt
 
+        // A refresh of the track already showing -- the follow-up reads after
+        // a notification or a track command -- keeps the catalog artwork it
+        // already has, or lets the lookup in flight for it finish, instead of
+        // clearing the poster and asking the catalog all over again.
+        let isSameTrack = playbackState.title == info.title
+            && playbackState.artist == info.artist
+            && playbackState.album == info.album
+        if artwork == nil, isSameTrack, playbackState.artwork != nil || artworkFetchTask != nil {
+            updatedState.artwork = playbackState.artwork
+            playbackState = updatedState
+            return
+        }
+
         artworkFetchTask?.cancel()
         artworkFetchTask = nil
         artworkRequestID = nil

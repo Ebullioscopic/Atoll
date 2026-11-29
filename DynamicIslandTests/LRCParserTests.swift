@@ -130,4 +130,19 @@ final class LRCParserTests: XCTestCase {
         XCTAssertEqual(second.end, 21, accuracy: 0.0001)
         XCTAssertEqual(lines.first?.words?.first?.start ?? 0, 10, accuracy: 0.0001)
     }
+
+    func testASpaceTimedOnItsOwnStillSeparatesWords() throws {
+        let lines = LRCParser.parse("[00:10.00]<00:10.00>Hello<00:11.00> <00:12.00>world<00:13.00>")
+        XCTAssertEqual(lines.first?.text, "Hello world")
+    }
+
+    func testRepeatSpacingIsMeasuredBeforeTheOffsetClamp() throws {
+        // +5 s offset pulls the first occurrence below zero; the repeat must
+        // still sit 10 s after where the first was written.
+        let lines = LRCParser.parse("[offset:+5000]\n[00:01.00][00:11.00]<00:01.00>Hi<00:02.00>")
+
+        let second = try XCTUnwrap(lines.last?.words?.first)
+        XCTAssertEqual(second.start, 6, accuracy: 0.0001)
+        XCTAssertEqual(second.end, 7, accuracy: 0.0001)
+    }
 }

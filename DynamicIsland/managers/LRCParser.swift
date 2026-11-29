@@ -58,10 +58,14 @@ enum LRCParser {
             // The word tags time the first occurrence of a line. A repeated
             // chorus written once with several line tags gets the same words
             // moved along by however far each repetition is from the first.
-            let timestamps = matches.compactMap { timestamp(from: $0, in: nsLine) }.map { max(0, $0 - offset) }
-            let first = timestamps.first ?? 0
-            for lineStart in timestamps {
-                let timedWords = tagged.map { timedLine(prefix: $0.prefix, words: $0.words, lineStart: lineStart, shift: lineStart - first) }
+            // The shift is measured on the timestamps as written; the offset
+            // and the clamp at zero come after, or a first occurrence pulled
+            // up to zero would throw every repetition's spacing off.
+            let written = matches.compactMap { timestamp(from: $0, in: nsLine) }
+            let first = written.first ?? 0
+            for raw in written {
+                let lineStart = max(0, raw - offset)
+                let timedWords = tagged.map { timedLine(prefix: $0.prefix, words: $0.words, lineStart: lineStart, shift: raw - first) }
                 lyrics.append(LyricLine(timestamp: lineStart, text: text, words: timedWords))
             }
         }
@@ -73,11 +77,15 @@ enum LRCParser {
     /// from the line's own start to the first word, and every word is moved
     /// by `shift` for a repetition of the line.
     private static func timedLine(prefix: String, words: [LyricWord], lineStart: TimeInterval, shift: TimeInterval) -> [LyricWord] {
+        // Words arrive with the offset applied but not clamped, so the clamp
+        // at zero happens once, after the shift. An open last word keeps its
+        // marker (an end before its start) for `closingOpenWords`.
         let shifted = words.map { word in
-            LyricWord(
+            let start = max(0, word.start + shift)
+            return LyricWord(
                 text: word.text,
-                start: word.start + shift,
-                end: word.end < word.start ? word.end : word.end + shift
+                start: start,
+                end: word.end < word.start ? -1 : max(start, word.end + shift)
             )
         }
         guard !prefix.trimmingCharacters(in: .whitespaces).isEmpty else { return shifted }
@@ -105,13 +113,20 @@ enum LRCParser {
             let textStart = tag.range.location + tag.range.length
             let textEnd = position + 1 < tags.count ? tags[position + 1].range.location : nsBody.length
             let text = nsBody.substring(with: NSRange(location: textStart, length: textEnd - textStart))
-            guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+            guard !text.trimmingCharacters(in: .whitespaces).isEmpty else {
+                // A space timed on its own (`<00:11> <00:12>`) still separates
+                // the words around it; it goes onto the word before.
+                if !text.isEmpty, let last = words.popLast() {
+                    words.append(LyricWord(text: last.text + text, start: last.start, end: last.end))
+                }
+                continue
+            }
 
             let end = position + 1 < tags.count ? timestamp(from: tags[position + 1], in: nsBody) : nil
             words.append(LyricWord(
                 text: text,
-                start: max(0, start - offset),
-                end: end.map { max(0, $0 - offset) } ?? -1
+                start: start - offset,
+                end: end.map { $0 - offset } ?? -.infinity
             ))
         }
         return words.isEmpty ? nil : (prefix, words)

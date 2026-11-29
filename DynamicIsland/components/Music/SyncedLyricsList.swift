@@ -343,6 +343,7 @@ private struct FlowingLyricsList: View {
     /// passage being read stays put when playback moves on to another line.
     /// Nil when the column follows the current line.
     @State private var browseTop: CGFloat?
+    @State private var viewportHeight: CGFloat = 0
     @State private var scrollReturnTask: Task<Void, Never>?
     @State private var scrollMonitor: Any?
     @State private var clock = LyricClock()
@@ -362,6 +363,8 @@ private struct FlowingLyricsList: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .onAppear { viewportHeight = geo.size.height }
+            .onChange(of: geo.size.height) { _, height in viewportHeight = height }
         }
         .clipped()
         .mask(edgeFade)
@@ -502,10 +505,16 @@ private struct FlowingLyricsList: View {
 
     // MARK: Scrolling
 
-    /// Kept within the lyrics: from the first line's top to the last line's.
+    /// Kept within the lyrics: from the first line's top to the last line's
+    /// -- or further, when the last line wraps taller than the room below the
+    /// current line's place, so its end can still be scrolled into view.
     private func clampedBrowseTop(_ value: CGFloat) -> CGFloat {
-        let lastTop = rows.isEmpty ? 0 : top(ofRowAt: rows.count - 1)
-        return min(max(value, 0), lastTop)
+        guard !rows.isEmpty else { return 0 }
+        let lastTop = top(ofRowAt: rows.count - 1)
+        let bottom = top(ofRowAt: rows.count) - style.lineSpacing
+        let roomBelowAnchor = viewportHeight * (1 - style.currentLineAnchor)
+        let maximum = max(lastTop, bottom - roomBelowAnchor)
+        return min(max(value, 0), maximum)
     }
 
     /// The wheel moves the column while the pointer is over it. A local
