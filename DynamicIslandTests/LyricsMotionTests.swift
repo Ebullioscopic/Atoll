@@ -58,4 +58,32 @@ final class LyricsMotionTests: XCTestCase {
         XCTAssertFalse(started.matches(.init(title: "Home", artist: "B", album: "One")))
         XCTAssertFalse(started.matches(.init(title: "Home", artist: "A", album: "Two")))
     }
+
+    // MARK: Seek feedback
+
+    @MainActor
+    func testReportSampledBeforeASeekDoesNotPullPlaybackBack() {
+        let manager = MusicManager(startsControllerSetup: false)
+        defer { manager.destroy() }
+        var state = PlaybackState(bundleIdentifier: "test.player", title: "Song", artist: "Artist",
+                                  album: "Album", currentTime: 60, duration: 180, lastUpdated: Date())
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 60)
+
+        let clickedAt = Date()
+        manager.seek(to: 10)
+        XCTAssertEqual(manager.elapsedTime, 10)
+
+        // A read that started before the click lands afterwards.
+        state.currentTime = 61
+        state.lastUpdated = clickedAt.addingTimeInterval(-0.1)
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 10)
+
+        // The player's report of the new position goes through.
+        state.currentTime = 10.2
+        state.lastUpdated = Date().addingTimeInterval(0.01)
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 10.2)
+    }
 }
