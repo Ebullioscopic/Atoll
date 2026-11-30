@@ -201,8 +201,7 @@ struct PercentageLabel: View {
     }
 
     private var formattedValue: String {
-        let raw = max(0, min(100, Int(round(value * 100))))
-        return String(format: "%3d", raw)
+        String(format: "%3d", HUDLevel.percent(value))
     }
 }
 

@@ -546,14 +546,8 @@ struct InlineHUD: View {
     }
     
     func BrightnessSymbol(_ value: CGFloat) -> String {
-        switch(value) {
-            case 0...0.6:
-                return "sun.min"
-            case 0.6...1:
-                return "sun.max"
-            default:
-                return "sun.min"
-        }
+        // Upscaled brightness reports more than 1 and is brighter still.
+        value > 0.6 ? "sun.max" : "sun.min"
     }
 
     func BacklightSymbol(_ value: CGFloat) -> String {
