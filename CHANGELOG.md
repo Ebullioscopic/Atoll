@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Lyrics:** With the Apple Music media source, timed lyrics saved on the track itself are used first, and plain ones when no online source has lyrics. (#958)
+- **Lyrics:** The Sweep highlight follows each word's real timing when the lyrics have it (NetEase fallback or enhanced LRC tags) instead of estimating it from word length. (#959)
 
 ### Changed
 

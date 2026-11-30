@@ -70,6 +70,16 @@ enum SyncedLyricsRows {
 
         return rows
     }
+
+    /// The sweep pieces of every line that carries its own word timing, by
+    /// line index, measured against the same window the sweep's progress is.
+    static func timedPieces(for lines: [LyricLine], duration: TimeInterval) -> [Int: [LyricSweepPiece]] {
+        var pieces: [Int: [LyricSweepPiece]] = [:]
+        for index in lines.indices where lines[index].words != nil {
+            pieces[index] = LyricSweepPieces.timed(lineAt: index, in: lines, duration: duration)
+        }
+        return pieces
+    }
 }
 
 /// Fixed slots around the existing synchronization index. Missing neighbors stay
@@ -147,6 +157,9 @@ struct SyncedLyricsList: View {
     let style: SyncedLyricsStyle
 
     @State private var lyrics: [LyricRow] = []
+    /// Each word-timed line's sweep pieces by line index, worked out when the
+    /// rows are rather than on every frame of the sweep.
+    @State private var timedPieces: [Int: [LyricSweepPiece]] = [:]
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -183,7 +196,7 @@ struct SyncedLyricsList: View {
             }
             .scrollIndicators(.never)
             .onAppear {
-                lyrics = SyncedLyricsRows.rows(for: musicManager.syncedLyrics, duration: musicManager.songDuration)
+                rebuildRows(for: musicManager.syncedLyrics, duration: musicManager.songDuration)
                 // Nothing to animate away from: the list has only just appeared.
                 DispatchQueue.main.async {
                     scroll(proxy, to: musicManager.currentLyricIndex, animated: false)
@@ -196,7 +209,7 @@ struct SyncedLyricsList: View {
             // proxy to scroll with, so a new track rebuilt the rows underneath
             // a list still parked wherever the last one had scrolled it to.
             .onChange(of: musicManager.syncedLyrics) { _, newLyrics in
-                lyrics = SyncedLyricsRows.rows(for: newLyrics, duration: musicManager.songDuration)
+                rebuildRows(for: newLyrics, duration: musicManager.songDuration)
                 // The rows have to exist before anything can be scrolled to
                 // them, and they are only built on the line above.
                 DispatchQueue.main.async {
@@ -206,9 +219,15 @@ struct SyncedLyricsList: View {
             .onChange(of: musicManager.songDuration) { _, duration in
                 // Duration closes the last line's window, so a trailing outro is only
                 // marked once it is known -- and it can arrive after the lyrics do.
-                lyrics = SyncedLyricsRows.rows(for: musicManager.syncedLyrics, duration: duration)
+                // It also closes the last line's sweep window.
+                rebuildRows(for: musicManager.syncedLyrics, duration: duration)
             }
         }
+    }
+
+    private func rebuildRows(for lines: [LyricLine], duration: TimeInterval) {
+        lyrics = SyncedLyricsRows.rows(for: lines, duration: duration)
+        timedPieces = SyncedLyricsRows.timedPieces(for: lines, duration: duration)
     }
 
     /// Brings the row for `index` into view.
@@ -249,7 +268,7 @@ struct SyncedLyricsList: View {
         let size = isCurrent ? (style.currentFontSize ?? style.fontSize) : style.fontSize
 
         switch row {
-        case let .line(_, text):
+        case let .line(index, text):
             // Word by word rather than one sweep across the whole block: a line
             // that wraps used to light its second row level with its first,
             // since a gradient over a two-line Text runs straight down both.
@@ -262,7 +281,8 @@ struct SyncedLyricsList: View {
                 sung: style.sung,
                 unsung: style.unsung,
                 idle: style.idle,
-                tint: style.tint
+                tint: style.tint,
+                timedPieces: timedPieces[index]
             )
 
         case .instrumental:

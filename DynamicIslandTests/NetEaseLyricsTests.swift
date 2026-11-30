@@ -150,12 +150,44 @@ final class NetEaseLyricsTests: XCTestCase {
         XCTAssertEqual(query.first { $0.name == "type" }?.value, "1")
     }
 
-    func testLyricRequestAsksForTheLRCOnly() throws {
+    func testLyricRequestAsksForTheLRCAndWordLyricsOnly() throws {
         let url = try XCTUnwrap(NetEaseLyrics.lyricURL(songID: 186016))
         let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-        XCTAssertEqual(query.map(\.name), ["id", "lv"])
+        XCTAssertEqual(query.map(\.name), ["id", "lv", "yv"])
         XCTAssertEqual(query.first { $0.name == "id" }?.value, "186016")
         XCTAssertEqual(query.first { $0.name == "lv" }?.value, "-1")
+        XCTAssertEqual(query.first { $0.name == "yv" }?.value, "-1")
+    }
+
+    func testWordLyricsWinOverTheLRC() {
+        let body = #"{"lrc":{"lyric":"[00:19.59]Fly me to the moon"},"yrc":{"lyric":"[19590,3570](19590,1770,0)Fly (21360,330,0)me"},"code":200}"#
+        let lines = NetEaseLyrics.parseResolution(Data(body.utf8)).lines
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines.first?.text, "Fly me")
+        XCTAssertEqual(lines.first?.words?.count, 2)
+    }
+
+    func testMissingWordLyricsFallBackToTheLRC() {
+        let body = #"{"lrc":{"lyric":"[00:19.59]Fly me to the moon"},"code":200}"#
+        let lines = NetEaseLyrics.parseResolution(Data(body.utf8)).lines
+        XCTAssertEqual(lines.first?.text, "Fly me to the moon")
+        XCTAssertNil(lines.first?.words)
+    }
+
+    func testUnusableWordLyricsFallBackToTheLRC() {
+        // The yrc parses to a single blank line beside a credit object: not
+        // nothing, but nothing to show. The LRC beside it must win.
+        // Blank word first, so trimming the body does not remove it.
+        let yrc = #"[1000,1000](1000,1000,0) \n{\"t\":0,\"c\":[{\"tx\":\"作词: \"},{\"tx\":\"Bart Howard\"}]}"#
+        let body = #"{"lrc":{"lyric":"[00:19.59]Fly me to the moon"},"yrc":{"lyric":""# + yrc + #""},"code":200}"#
+        // As served, the yrc does parse to a line -- one with no text.
+        let parsedYRC = YRCParser.parse(NetEaseLyrics.parseWordLyricResponse(Data(body.utf8)) ?? "")
+        XCTAssertEqual(parsedYRC.map(\.text), [""])
+
+        let resolution = NetEaseLyrics.parseResolution(Data(body.utf8))
+        XCTAssertEqual(resolution.availability, .timed)
+        XCTAssertEqual(resolution.lines.map(\.text), ["Fly me to the moon"])
+        XCTAssertNil(resolution.lines.first?.words)
     }
 
     func testEmptyQueryBuildsNoRequest() {
