@@ -7835,7 +7835,7 @@ struct TimerSettings: View {
                     .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
             }
         } header: {
-            Text("Lock Screen Integration")
+            Text("Lock Screen integration")
         } footer: {
             Text("Mirrors the toggle found under Lock Screen settings so timer-specific workflows can enable or disable the widget without switching tabs.")
         }
