@@ -3,6 +3,14 @@
     <channel>
         <title>Atoll</title>
         <item>
+            <title>3.0.1</title>
+            <pubDate>Mon, 30 Nov 2026 14:26:18 +0000</pubDate>
+            <sparkle:version>20261128002</sparkle:version>
+            <sparkle:shortVersionString>3.0.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.6</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/Ebullioscopic/Atoll/releases/download/v3.0.1/Atoll-3.0.1.dmg" length="24527104" type="application/octet-stream" sparkle:edSignature="zTyysIdxoN0pySZ4PoPyHfcX7y/re2930hJePV5fRtj1u+w1dpOlwVVmAEFvaZqV9y03mRj/+HHhc2E+UNdsCw=="/>
+        </item>
+        <item>
             <title>3.0.0</title>
             <pubDate>Sat, 28 Nov 2026 10:56:38 +0000</pubDate>
             <sparkle:version>20261128001</sparkle:version>

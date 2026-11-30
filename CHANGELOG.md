@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
+
+## [3.0.1] - 2026-11-30
+
 ### Fixed
 - **HUDs:** With BetterDisplay running, dragging its brightness slider to the top no longer drops the screen to minimum brightness. (#950)
 - **HUDs:** With BetterDisplay's brightness upscaling on, the brightness HUD shows the true level, such as 160%, instead of stopping at 100%. The bar fills at 100% and stays full. (#722)
