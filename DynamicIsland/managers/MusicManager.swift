@@ -1920,7 +1920,10 @@ class MusicManager: ObservableObject {
         // assigned after lyrics are prepared, so on the first Apple Music
         // update it still named nothing and the local lyrics were skipped.
         let source = lastArtworkBundleIdentifier ?? bundleIdentifier
+        // Only with the Apple Music source selected, which already scripts
+        // Music: under Now Playing this would raise a new Automation prompt.
         let readsLocalLyrics = source == AppleMusicLocalLyrics.bundleIdentifier
+            && Defaults[.mediaController] == .appleMusic
         let localTrack = AppleMusicLocalLyrics.Track(
             title: songTitle,
             artist: artistName,
