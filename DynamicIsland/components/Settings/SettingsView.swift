@@ -1165,82 +1165,6 @@ struct GeneralSettings: View {
     var body: some View {
         Form {
             Section {
-                Defaults.Toggle(key: .enableMinimalisticUI) {
-                    Text("Enable Minimalistic UI")
-                }
-                .onChange(of: enableMinimalisticUI) { _, newValue in
-                    if newValue {
-                        // Auto-enable simpler animation mode
-                        Defaults[.useModernCloseAnimation] = true
-                    }
-                }
-                .settingsHighlight(id: highlightID("Enable Minimalistic UI"))
-
-                // Only applies to the minimalistic layout; the standard notch uses
-                // "Show battery indicator" in Battery settings (#930).
-                if enableMinimalisticUI {
-                    Defaults.Toggle(key: .showMinimalisticBatteryIndicator) {
-                        Text("Show battery in Minimalistic UI")
-                    }
-                    .settingsHighlight(id: highlightID("Show battery indicator in Minimalistic UI"))
-                }
-
-                Defaults.Toggle(key: .showBatteryPercentInside) {
-                    Text("Show battery percentage inside icon")
-                }
-                // Draws inside whichever battery the notch is showing, so it is
-                // gated on there being one -- not on Minimalistic UI, which only
-                // decides which of the two gets drawn.
-                // Read through the observed properties, not Defaults directly:
-                // a plain read is not a dependency, so switching the battery
-                // indicator on left this row disabled until something else
-                // redrew the view.
-                .disabled(!showBatteryIndicator
-                    || (enableMinimalisticUI && !showMinimalisticBatteryIndicator))
-                .settingsHighlight(id: highlightID("Show battery percentage inside icon"))
-
-                if !showBatteryIndicator {
-                    Text("Turn on Show battery indicator in Battery settings to use this.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if enableMinimalisticUI && !showMinimalisticBatteryIndicator {
-                    Text("Turn on Show battery in Minimalistic UI to use this.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("UI Mode")
-            } footer: {
-                Text("Minimalistic mode focuses on media controls and system HUDs, hiding all extra features for a clean, focused experience. Automatically enables simpler animations.")
-            }
-
-            Section {
-                Defaults.Toggle(key: .showScreenCleaningIcon) {
-                    Text("Clean screen")
-                }
-                .settingsHighlight(id: highlightID("Clean screen"))
-
-                Defaults.Toggle(key: .showKeyboardCleaningIcon) {
-                    Text("Clean keyboard")
-                }
-                // Ask for Accessibility when the user opts in, not on first use in the notch.
-                .onChange(of: showKeyboardCleaningIcon) {
-                    if showKeyboardCleaningIcon {
-                        KeyboardCleaningManager.shared.requestAccessibilityPermissionIfNeeded()
-                    }
-                }
-                .settingsHighlight(id: highlightID("Clean keyboard"))
-
-                Text("Cleaning the keyboard blocks key presses and needs Accessibility permission. Click anywhere to finish; it also stops on its own after two minutes.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } header: {
-                Text("Cleaning")
-            } footer: {
-                Text("Adds buttons to the notch header. Cleaning modes are never restored after a restart.")
-            }
-
-            Section {
                 Defaults.Toggle(key: .menubarIcon) {
                     Text("Menubar icon")
                 }
@@ -1283,35 +1207,32 @@ struct GeneralSettings: View {
             }
 
             Section {
-                Defaults.Toggle(key: .enableCaffeinate) {
-                    Text("Enable Keep Awake")
+                Defaults.Toggle(key: .enableMinimalisticUI) {
+                    Text("Enable Minimalistic UI")
                 }
-                .settingsHighlight(id: highlightID("Enable Keep Awake"))
-
-                Defaults.Toggle(key: .showCaffeinateIcon) {
-                    Text("Show Keep Awake icon in the notch")
-                }
-                .disabled(!enableCaffeinate)
-                .settingsHighlight(id: highlightID("Show Keep Awake icon in the notch"))
-
-                Picker("Default duration", selection: $caffeinateDefaultDuration) {
-                    ForEach(CaffeinateDuration.allCases) { duration in
-                        Text(duration.displayName).tag(duration)
+                .onChange(of: enableMinimalisticUI) { _, newValue in
+                    if newValue {
+                        // Auto-enable simpler animation mode
+                        Defaults[.useModernCloseAnimation] = true
                     }
                 }
-                .disabled(!enableCaffeinate)
-                .settingsHighlight(id: highlightID("Default duration"))
+                .settingsHighlight(id: highlightID("Enable Minimalistic UI"))
 
-                Defaults.Toggle(key: .caffeinateKeepsDisplayAwake) {
-                    Text("Also keep the display awake")
+                // Only applies to the minimalistic layout; the standard notch uses
+                // "Show battery indicator" in Battery settings (#930).
+                if enableMinimalisticUI {
+                    Defaults.Toggle(key: .showMinimalisticBatteryIndicator) {
+                        Text("Show battery in Minimalistic UI")
+                    }
+                    .settingsHighlight(id: highlightID("Show battery indicator in Minimalistic UI"))
                 }
-                .disabled(!enableCaffeinate)
-                .settingsHighlight(id: highlightID("Also keep the display awake"))
             } header: {
-                Text("Keep Awake")
+                Text("UI mode")
             } footer: {
-                Text("Holds a power assertion so the Mac will not sleep, the way the caffeinate command does. Turning this off also ends a session that is already running. With the display option off, the screen can still sleep while the system stays up.")
+                Text("Minimalistic mode focuses on media controls and system HUDs, hiding all extra features for a clean, focused experience. Automatically enables simpler animations.")
             }
+
+            NotchBehaviour()
 
             Section {
                 Picker(selection: $notchHeightMode, label:
@@ -1371,12 +1292,67 @@ struct GeneralSettings: View {
                     }
                 }
             } header: {
-                Text("Notch Height")
+                Text("Notch height")
             }
 
-            NotchBehaviour()
-
             gestureControls()
+
+            Section {
+                Defaults.Toggle(key: .enableCaffeinate) {
+                    Text("Enable Keep Awake")
+                }
+                .settingsHighlight(id: highlightID("Enable Keep Awake"))
+
+                Defaults.Toggle(key: .showCaffeinateIcon) {
+                    Text("Show Keep Awake icon in the notch")
+                }
+                .disabled(!enableCaffeinate)
+                .settingsHighlight(id: highlightID("Show Keep Awake icon in the notch"))
+
+                Picker("Default duration", selection: $caffeinateDefaultDuration) {
+                    ForEach(CaffeinateDuration.allCases) { duration in
+                        Text(duration.displayName).tag(duration)
+                    }
+                }
+                .disabled(!enableCaffeinate)
+                .settingsHighlight(id: highlightID("Default duration"))
+
+                Defaults.Toggle(key: .caffeinateKeepsDisplayAwake) {
+                    Text("Also keep the display awake")
+                }
+                .disabled(!enableCaffeinate)
+                .settingsHighlight(id: highlightID("Also keep the display awake"))
+            } header: {
+                Text("Keep Awake")
+            } footer: {
+                Text("Holds a power assertion so the Mac will not sleep, the way the caffeinate command does. Turning this off also ends a session that is already running. With the display option off, the screen can still sleep while the system stays up.")
+            }
+
+            Section {
+                Defaults.Toggle(key: .showScreenCleaningIcon) {
+                    Text("Clean screen")
+                }
+                .settingsHighlight(id: highlightID("Clean screen"))
+
+                Defaults.Toggle(key: .showKeyboardCleaningIcon) {
+                    Text("Clean keyboard")
+                }
+                // Ask for Accessibility when the user opts in, not on first use in the notch.
+                .onChange(of: showKeyboardCleaningIcon) {
+                    if showKeyboardCleaningIcon {
+                        KeyboardCleaningManager.shared.requestAccessibilityPermissionIfNeeded()
+                    }
+                }
+                .settingsHighlight(id: highlightID("Clean keyboard"))
+
+                Text("Cleaning the keyboard blocks key presses and needs Accessibility permission. Click anywhere to finish; it also stops on its own after two minutes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Cleaning")
+            } footer: {
+                Text("Adds buttons to the notch header. Cleaning modes are never restored after a restart.")
+            }
 
             SettingsPorterSection()
         }
@@ -1474,9 +1450,6 @@ struct GeneralSettings: View {
             }
         } footer: {
             Text("Two-finger swipe up on notch to close, two-finger swipe down on notch to open when **Open notch on hover** option is disabled")
-                .multilineTextAlignment(.trailing)
-                .foregroundStyle(.secondary)
-                .font(.caption)
         }
     }
 
@@ -1624,6 +1597,9 @@ struct Charge: View {
     @Default(.fullBatteryHUDThreshold) private var fullBatteryHUDThreshold
     @Default(.lowBatteryHUDStyle) private var lowBatteryHUDStyle
     @Default(.fullBatteryHUDStyle) private var fullBatteryHUDStyle
+    @Default(.showBatteryIndicator) private var showBatteryIndicator
+    @Default(.enableMinimalisticUI) private var enableMinimalisticUI
+    @Default(.showMinimalisticBatteryIndicator) private var showMinimalisticBatteryIndicator
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.battery.highlightID(for: title)
@@ -1696,8 +1672,32 @@ struct Charge: View {
                         Text("Show power status icons")
                     }
                     .settingsHighlight(id: highlightID("Show power status icons"))
+
+                    Defaults.Toggle(key: .showBatteryPercentInside) {
+                        Text("Show battery percentage inside icon")
+                    }
+                    // Draws inside whichever battery the notch is showing, so it is
+                    // gated on there being one -- not on Minimalistic UI, which only
+                    // decides which of the two gets drawn.
+                    // Read through the observed properties, not Defaults directly:
+                    // a plain read is not a dependency, so switching the battery
+                    // indicator on left this row disabled until something else
+                    // redrew the view.
+                    .disabled(!showBatteryIndicator
+                        || (enableMinimalisticUI && !showMinimalisticBatteryIndicator))
+                    .settingsHighlight(id: highlightID("Show battery percentage inside icon"))
+
+                    if !showBatteryIndicator {
+                        Text("Turn on Show battery indicator in Battery settings to use this.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if enableMinimalisticUI && !showMinimalisticBatteryIndicator {
+                        Text("Turn on Show battery in Minimalistic UI to use this.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 } header: {
-                    Text("Battery Information")
+                    Text("Battery information")
                 }
                 Section {
                     Defaults.Toggle(key: .showChargingBatteryHUD) {
@@ -1720,47 +1720,102 @@ struct Charge: View {
                     Text("These temporary HUDs recreate the charging, low-battery, and full-battery notch alerts.")
                 }
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
+                    Slider(value: chargingDurationBinding, in: 1...10, step: 1) {
                         HStack {
                             Text("Charging duration")
                             Spacer()
                             Text("\(chargingBatteryHUDDuration)s")
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: chargingDurationBinding, in: 1...10, step: 1)
                     }
                     .settingsHighlight(id: highlightID("Charging duration"))
                     .disabled(!showPowerStatusNotifications || !showChargingBatteryHUD)
                     .opacity(sectionOpacity(showPowerStatusNotifications && showChargingBatteryHUD))
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    Slider(value: lowBatteryDurationBinding, in: 1...10, step: 1) {
                         HStack {
                             Text("Low battery duration")
                             Spacer()
                             Text("\(lowBatteryHUDDuration)s")
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: lowBatteryDurationBinding, in: 1...10, step: 1)
                     }
                     .settingsHighlight(id: highlightID("Low battery duration"))
                     .disabled(!showPowerStatusNotifications || !showLowBatteryHUD)
                     .opacity(sectionOpacity(showPowerStatusNotifications && showLowBatteryHUD))
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    Slider(value: fullBatteryDurationBinding, in: 1...10, step: 1) {
                         HStack {
                             Text("Full battery duration")
                             Spacer()
                             Text("\(fullBatteryHUDDuration)s")
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: fullBatteryDurationBinding, in: 1...10, step: 1)
                     }
                     .settingsHighlight(id: highlightID("Full battery duration"))
                     .disabled(!showPowerStatusNotifications || !showFullBatteryHUD)
                     .opacity(sectionOpacity(showPowerStatusNotifications && showFullBatteryHUD))
                 } header: {
-                    Text("HUD Duration")
+                    Text("HUD duration")
                 }
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        SettingsSegmentedPicker(
+                            "Low battery style",
+                            selection: $lowBatteryHUDStyle,
+                            items: Array(BatteryNotificationStyle.allCases)
+                        ) { $0.title }
+                        Text("Compact matches the charging HUD. Standard uses the expanded DynamicNotch-style card.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .settingsHighlight(id: highlightID("Low battery style"))
+
+
+                    Slider(value: lowBatteryThresholdBinding, in: 5...30, step: 1) {
+                        HStack {
+                            Text("Low battery threshold")
+                            Spacer()
+                            Text("\(lowBatteryHUDThreshold)%")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Low battery threshold"))
+                } header: {
+                    Text("Low battery")
+                }
+                .disabled(!showPowerStatusNotifications || !showLowBatteryHUD)
+                .opacity(sectionOpacity(showPowerStatusNotifications && showLowBatteryHUD))
+
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        SettingsSegmentedPicker(
+                            "Full battery style",
+                            selection: $fullBatteryHUDStyle,
+                            items: Array(BatteryNotificationStyle.allCases)
+                        ) { $0.title }
+                        Text("Compact keeps the alert inline. Standard uses the taller full-charge HUD with the charging animation.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .settingsHighlight(id: highlightID("Full battery style"))
+
+
+                    Slider(value: fullBatteryThresholdBinding, in: 80...100, step: 1) {
+                        HStack {
+                            Text("Full charge threshold")
+                            Spacer()
+                            Text("\(fullBatteryHUDThreshold)%")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Full charge threshold"))
+                } header: {
+                    Text("Full battery")
+                }
+                .disabled(!showPowerStatusNotifications || !showFullBatteryHUD)
+                .opacity(sectionOpacity(showPowerStatusNotifications && showFullBatteryHUD))
+
                 Section {
                     Button {
                         batteryStatusViewModel.triggerTestHUD(kind: .charging)
@@ -1783,69 +1838,10 @@ struct Charge: View {
                     }
                     .disabled(!showPowerStatusNotifications || !showFullBatteryHUD)
                 } header: {
-                    Text("HUD Tests")
+                    Text("HUD tests")
                 } footer: {
                     Text("Runs the real notch animation on the current target display. If an external screen is using Dynamic Island mode, the battery HUD is sent there first.")
                 }
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        SettingsSegmentedPicker(
-                            "Low battery style",
-                            selection: $lowBatteryHUDStyle,
-                            items: Array(BatteryNotificationStyle.allCases)
-                        ) { $0.title }
-                        Text("Compact matches the charging HUD. Standard uses the expanded DynamicNotch-style card.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .settingsHighlight(id: highlightID("Low battery style"))
-
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Low battery threshold")
-                            Spacer()
-                            Text("\(lowBatteryHUDThreshold)%")
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: lowBatteryThresholdBinding, in: 5...30, step: 1)
-                    }
-                    .settingsHighlight(id: highlightID("Low battery threshold"))
-                } header: {
-                    Text("Low Battery")
-                }
-                .disabled(!showPowerStatusNotifications || !showLowBatteryHUD)
-                .opacity(sectionOpacity(showPowerStatusNotifications && showLowBatteryHUD))
-
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        SettingsSegmentedPicker(
-                            "Full battery style",
-                            selection: $fullBatteryHUDStyle,
-                            items: Array(BatteryNotificationStyle.allCases)
-                        ) { $0.title }
-                        Text("Compact keeps the alert inline. Standard uses the taller full-charge HUD with the charging animation.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .settingsHighlight(id: highlightID("Full battery style"))
-
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Full charge threshold")
-                            Spacer()
-                            Text("\(fullBatteryHUDThreshold)%")
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: fullBatteryThresholdBinding, in: 80...100, step: 1)
-                    }
-                    .settingsHighlight(id: highlightID("Full charge threshold"))
-                } header: {
-                    Text("Full Battery")
-                }
-                .disabled(!showPowerStatusNotifications || !showFullBatteryHUD)
-                .opacity(sectionOpacity(showPowerStatusNotifications && showFullBatteryHUD))
             } else {
                 ContentUnavailableView {
                     VStack(spacing: 16) {
