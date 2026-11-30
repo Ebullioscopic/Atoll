@@ -119,7 +119,7 @@ struct IdleAnimationsSettingsSection: View {
             }
         } header: {
             HStack {
-                Text("Idle Animation Style")
+                Text("Idle animation style")
                 Spacer()
                 if showNotHumanFace {
                     Text("\(customIdleAnimations.count) animations")
