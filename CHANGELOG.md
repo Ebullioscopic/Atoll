@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 ### Fixed
+- **Settings:** Opening Lock Screen › Widgets no longer crashes Atoll on macOS 15. (#951)
 
 ### Removed
 

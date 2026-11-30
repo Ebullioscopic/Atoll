@@ -5802,11 +5802,10 @@ struct SettingsSegmentedControl<Item: Hashable>: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Color.primary.opacity(0.06))
         }
-        // Driven from the value, not only from `withAnimation` at the tap: a
-        // selection changed from anywhere else -- settings search switching
-        // segments, a Defaults write from another window -- should slide too,
-        // and inside a Form row the tap's transaction does not always reach
-        // the row's own content.
+        // Driven from the value rather than `withAnimation` at the tap, so
+        // only this control animates: a selection changed from anywhere --
+        // a tap, settings search switching segments, a Defaults write from
+        // another window -- slides the same way.
         .animation(selectionAnimation, value: selection)
     }
 
@@ -5819,7 +5818,12 @@ struct SettingsSegmentedControl<Item: Hashable>: View {
 
         Button {
             guard selection != item else { return }
-            withAnimation(selectionAnimation) { selection = item }
+            // Not `withAnimation`: that would also animate whatever the Form
+            // shows or hides for the new value (the Lock Screen tab swaps
+            // dozens of rows), and on macOS 15 an animated Form row update
+            // loops AppKit's constraint pass until it throws. The slide comes
+            // from `.animation(_:value:)` above.
+            selection = item
         } label: {
             Text(label(item))
                 .font(.system(size: 11.5, weight: .medium))
