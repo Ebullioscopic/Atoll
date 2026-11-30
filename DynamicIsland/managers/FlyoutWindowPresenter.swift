@@ -31,13 +31,34 @@ protocol FlyoutWindowMetrics: Equatable {
     var contentRevision: AnyHashable { get }
 }
 
+/// Drives the drop reveal of a flyout. The window stays put; only this flag
+/// changes, so presenting during a retract retargets the same spring.
+@MainActor
+final class FlyoutPresentationState: ObservableObject {
+    @Published var isPresented = false
+}
+
+struct FlyoutDropContainer<Content: View>: View {
+    @ObservedObject var presentation: FlyoutPresentationState
+    let content: Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        content
+            .modifier(NotchDropReveal(progress: reduceMotion || presentation.isPresented ? 1 : 0))
+            .opacity(reduceMotion && !presentation.isPresented ? 0 : 1)
+    }
+}
+
 @MainActor
 final class FlyoutWindowPresenter<Overlay: View, Metrics: FlyoutWindowMetrics> {
     private let initialWindowSize: CGSize
     private let makeOverlay: (Metrics) -> Overlay
+    private let presentation = FlyoutPresentationState()
 
     private var window: NSPanel?
-    private var hostingView: NSHostingView<Overlay>?
+    private var hostingView: NSHostingView<FlyoutDropContainer<Overlay>>?
     private var hasDelegated = false
     private var lastMetrics: Metrics?
     private var measuredContentSize: CGSize?
@@ -125,9 +146,10 @@ final class FlyoutWindowPresenter<Overlay: View, Metrics: FlyoutWindowMetrics> {
 
         frameUpdateGeneration &+= 1
         let generation = frameUpdateGeneration
-        isHiding = animated && window.alphaValue > 0.01
 
-        guard animated, window.alphaValue > 0.01 else {
+        guard animated, window.isVisible, window.alphaValue > 0.01, presentation.isPresented else {
+            isHiding = false
+            presentation.isPresented = false
             window.orderOut(nil)
             window.alphaValue = 0
             if tearDown {
@@ -136,23 +158,44 @@ final class FlyoutWindowPresenter<Overlay: View, Metrics: FlyoutWindowMetrics> {
             return
         }
 
-        let retreatFrame = notchRetreatFrame(from: window.frame)
-        let originalFrame = window.frame
-
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            window.animator().setFrame(retreatFrame, display: true)
-            window.animator().alphaValue = 0
-        } completionHandler: { [weak self] in
+        isHiding = true
+        withAnimation(Self.dismissAnimation, completionCriteria: .removed) {
+            presentation.isPresented = false
+        } completion: { [weak self] in
             Task { @MainActor [weak self] in
-                guard self?.frameUpdateGeneration == generation else { return }
-                window.setFrame(originalFrame, display: false)
+                guard let self, self.frameUpdateGeneration == generation else { return }
                 window.orderOut(nil)
                 window.alphaValue = 0
+                self.isHiding = false
                 if tearDown {
-                    self?.tearDownWindowResources(using: window)
+                    self.tearDownWindowResources(using: window)
                 }
+            }
+        }
+    }
+
+    // The drop stretches out of the top edge with a viscous, barely
+    // overshooting spring and retracts without overshoot.
+    private static var revealAnimation: Animation {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? .easeOut(duration: 0.2)
+            : .spring(response: 0.52, dampingFraction: 0.8)
+    }
+
+    private static var dismissAnimation: Animation {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? .easeIn(duration: 0.15)
+            : .spring(response: 0.4, dampingFraction: 0.95)
+    }
+
+    private func reveal(on window: NSPanel, generation: UInt) {
+        guard !presentation.isPresented else { return }
+        // A freshly ordered-in window must render the collapsed drop once,
+        // otherwise SwiftUI has no start value to animate from.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.frameUpdateGeneration == generation, self.window === window else { return }
+            withAnimation(Self.revealAnimation) {
+                self.presentation.isPresented = true
             }
         }
     }
@@ -168,37 +211,10 @@ final class FlyoutWindowPresenter<Overlay: View, Metrics: FlyoutWindowMetrics> {
         isHiding = false
         lastMetrics = metrics
 
-        if window.alphaValue > 0.01, window.frame == targetFrame {
-            window.orderFrontRegardless()
-            window.alphaValue = 1
-            return
-        }
-
-        if !animated {
+        let wasShown = window.isVisible && window.alphaValue > 0.01
+        if !wasShown || !animated {
             updateFrameWithoutLayout(targetFrame, on: window)
-            window.orderFrontRegardless()
-            window.alphaValue = 1
-            return
-        }
-
-        if window.alphaValue <= 0.01 {
-            let startFrame = initialFrame(for: targetFrame, metrics: metrics)
-            window.setFrame(startFrame, display: true)
-            window.alphaValue = 0
-            window.orderFrontRegardless()
-
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.24
-                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                window.animator().setFrame(targetFrame, display: true)
-                window.animator().alphaValue = 1
-            } completionHandler: { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard self?.frameUpdateGeneration == generation else { return }
-                    window.setFrame(targetFrame, display: false)
-                }
-            }
-        } else {
+        } else if window.frame != targetFrame {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.16
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -209,9 +225,14 @@ final class FlyoutWindowPresenter<Overlay: View, Metrics: FlyoutWindowMetrics> {
                     window.setFrame(targetFrame, display: false)
                 }
             }
-            window.orderFrontRegardless()
-            window.alphaValue = 1
         }
+
+        if !wasShown {
+            presentation.isPresented = false
+        }
+        window.orderFrontRegardless()
+        window.alphaValue = 1
+        reveal(on: window, generation: generation)
     }
 
     /// Hover updates only move the panel. Updating the origin avoids asking
@@ -239,12 +260,13 @@ final class FlyoutWindowPresenter<Overlay: View, Metrics: FlyoutWindowMetrics> {
         hasDelegated = false
     }
 
-    private func ensureHostingView(with overlay: Overlay) -> NSHostingView<Overlay> {
+    private func ensureHostingView(with overlay: Overlay) -> NSHostingView<FlyoutDropContainer<Overlay>> {
+        let rootView = FlyoutDropContainer(presentation: presentation, content: overlay)
         if let hostingView {
-            hostingView.rootView = overlay
+            hostingView.rootView = rootView
             return hostingView
         }
-        let view = NSHostingView(rootView: overlay)
+        let view = NSHostingView(rootView: rootView)
         hostingView = view
         return view
     }
@@ -283,7 +305,7 @@ final class FlyoutWindowPresenter<Overlay: View, Metrics: FlyoutWindowMetrics> {
         return window
     }
 
-    private func measuredSize(for hosting: NSHostingView<Overlay>) -> CGSize {
+    private func measuredSize(for hosting: NSHostingView<FlyoutDropContainer<Overlay>>) -> CGSize {
         let size = hosting.fittingSize
         return CGSize(width: ceil(size.width), height: ceil(size.height))
     }
@@ -312,24 +334,6 @@ final class FlyoutWindowPresenter<Overlay: View, Metrics: FlyoutWindowMetrics> {
             rightWingWidth: metrics.rightWingWidth,
             spacing: metrics.spacing
         )
-    }
-
-    private func initialFrame(for targetFrame: NSRect, metrics: Metrics) -> NSRect {
-        var frame = targetFrame
-        let notchRightEdge = targetFrame.minX - metrics.spacing
-        frame.origin.x = notchRightEdge - targetFrame.width
-        return frame
-    }
-
-    private func notchRetreatFrame(from currentFrame: NSRect) -> NSRect {
-        guard let metrics = lastMetrics else {
-            return currentFrame.offsetBy(dx: -currentFrame.width * 0.75, dy: 0)
-        }
-
-        let notchRightEdge = currentFrame.minX - metrics.spacing
-        var frame = currentFrame
-        frame.origin.x = notchRightEdge - currentFrame.width
-        return frame
     }
 }
 
