@@ -6078,7 +6078,7 @@ struct LockScreenSettings: View {
                     }
                     .settingsHighlight(id: highlightID("Play lock/unlock sounds"))
                 } header: {
-                    Text("Live Activity & Feedback")
+                    Text("Live Activity & feedback")
                 } footer: {
                     Text("Select the lock, the fingerprint, or both icons. When the fingerprint is selected, the live activity stays open long enough to complete its unlock animation.")
                 }
@@ -6096,7 +6096,7 @@ struct LockScreenSettings: View {
                     }
                     .settingsHighlight(id: highlightID("Siri detection speed"))
                 } header: {
-                    Text("Siri Detection")
+                    Text("Siri detection")
                 } footer: {
                     Text("Higher speeds allow widgets to hide almost instantly when Siri is invoked, but may impact battery life when on battery power.")
                 }
@@ -6141,7 +6141,7 @@ struct LockScreenSettings: View {
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("Lock Screen Glass")
+                    Text("Lock Screen glass")
                 } footer: {
                     Text("Choose the global material mode for lock screen widgets. Custom Liquid unlocks per-widget variant sliders while Standard sticks to the classic frosted/liquid options.")
                 }
@@ -6292,7 +6292,7 @@ struct LockScreenSettings: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 } header: {
-                    Text("Media Panel")
+                    Text("Media panel")
                 } footer: {
                     Text("Enable and style the media controls that appear above the system clock when the screen is locked.")
                 }
@@ -6356,7 +6356,7 @@ struct LockScreenSettings: View {
                             .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
                     }
                 } header: {
-                    Text("Timer Widget")
+                    Text("Timer widget")
                 } footer: {
                     Text("Controls the optional timer widget that floats above the media panel, including its classic, frosted, or liquid glass surface independent of the global material setting.")
                 }
@@ -6436,7 +6436,7 @@ struct LockScreenSettings: View {
                             .foregroundStyle(.secondary)
                     }
                 } header: {
-                    Text("Weather Widget")
+                    Text("Weather widget")
                 } footer: {
                     Text("Enable the weather capsule and configure its provider, units, and optional AQI indicator. Its layout is set by \"Widget layout\" under Appearance, which covers the whole status widget.")
                 }
@@ -6485,7 +6485,7 @@ struct LockScreenSettings: View {
                     }
                     .settingsHighlight(id: highlightID("Reminder vertical offset"))
                 } header: {
-                    Text("Reminder Widget")
+                    Text("Reminder widget")
                 } footer: {
                     Text("Controls the lock screen reminder chip and its positioning.")
                 }
@@ -6521,7 +6521,7 @@ struct LockScreenSettings: View {
                             .settingsHighlight(id: highlightID("Show Bluetooth battery"))
                         }
                     } header: {
-                        Text("Battery Widget")
+                        Text("Battery widget")
                     } footer: {
                         Text("Enable the battery capsule and configure its layout.")
                     }
@@ -6533,7 +6533,7 @@ struct LockScreenSettings: View {
                     }
                     .settingsHighlight(id: highlightID("Show focus widget"))
                 } header: {
-                    Text("Focus Widget")
+                    Text("Focus widget")
                 } footer: {
                     Text("Displays the current Focus state above the weather capsule whenever Focus detection is enabled.")
                 }
@@ -6670,7 +6670,7 @@ struct LockScreenSettings: View {
                     .disabled(!lockScreenShowCalendarEvent)
                     .settingsHighlight(id: highlightID("Show start time after event begins"))
                 } header: {
-                    Text("Calendar Widget")
+                    Text("Calendar widget")
                 } footer: {
                     Text("Displays your next upcoming calendar event above or below the weather capsule. Calendar selection here is independent from the Dynamic Island calendar filter.")
                 }
@@ -6983,7 +6983,7 @@ private struct LockScreenPositioningControls: View {
                 )
             }
         } header: {
-            Text("Lock Screen Positioning")
+            Text("Lock Screen positioning")
         } footer: {
             Text("Drag the previews to adjust vertical placement. Positive values lift the panel; negative values lower it. Use the width sliders below to size the media and timer widgets \u{2014} the media panel can go wider than its default as well as narrower, while the timer stops at its default width. Changes apply instantly while the widgets are visible.")
                 .textCase(nil)
