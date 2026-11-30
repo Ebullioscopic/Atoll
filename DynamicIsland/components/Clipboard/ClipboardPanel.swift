@@ -29,7 +29,75 @@ private func applyClipboardCornerMask(_ view: NSView, radius: CGFloat) {
     }
 }
 
+enum ClipboardPanelKeyAction: Equatable {
+    case moveDown
+    case moveUp
+    case confirmSelection
+    case close
+}
+
+enum ClipboardPanelNavigationDirection {
+    case down
+    case up
+}
+
+/// Manages keyboard selection and copy confirmation triggers for `ClipboardPanelView`.
+@MainActor
+final class ClipboardPanelNavigationModel: ObservableObject {
+    @Published var selectedItemId: UUID?
+    @Published private(set) var copyRequest: (id: UUID, token: Int)?
+
+    private var visibleItems: [ClipboardItem] = []
+    private var nextCopyToken = 0
+
+    func updateVisibleItems(_ items: [ClipboardItem]) {
+        visibleItems = items
+        if let selectedItemId, items.contains(where: { $0.id == selectedItemId }) {
+            return
+        }
+        selectedItemId = items.first?.id
+    }
+
+    func move(_ direction: ClipboardPanelNavigationDirection) {
+        selectedItemId = Self.nextSelectedID(
+            current: selectedItemId,
+            in: visibleItems.map(\.id),
+            direction: direction
+        )
+    }
+
+    func confirmSelection() {
+        guard let selectedItemId,
+              let item = visibleItems.first(where: { $0.id == selectedItemId }) else {
+            return
+        }
+        ClipboardManager.shared.copyToClipboard(item)
+        nextCopyToken += 1
+        copyRequest = (id: item.id, token: nextCopyToken)
+    }
+
+    /// Computes the next selected item ID when navigating with wrap-around.
+    nonisolated static func nextSelectedID(
+        current: UUID?,
+        in itemIDs: [UUID],
+        direction: ClipboardPanelNavigationDirection
+    ) -> UUID? {
+        guard !itemIDs.isEmpty else { return nil }
+        guard let current, let index = itemIDs.firstIndex(of: current) else {
+            return direction == .down ? itemIDs.first : itemIDs.last
+        }
+        switch direction {
+        case .down:
+            return itemIDs[(index + 1) % itemIDs.count]
+        case .up:
+            return itemIDs[(index - 1 + itemIDs.count) % itemIDs.count]
+        }
+    }
+}
+
 class ClipboardPanel: NSPanel {
+    private let navigation = ClipboardPanelNavigationModel()
+    var onClosePanel: (() -> Void)?
     
     init() {
         super.init(
@@ -42,6 +110,14 @@ class ClipboardPanel: NSPanel {
         setupWindow()
         setupContentView()
     }
+
+    override func close() {
+        let handler = onClosePanel
+        onClosePanel = nil
+        ScreenCaptureVisibilityManager.shared.unregister(self)
+        super.close()
+        handler?()
+    }
     
     // Override to allow the panel to become key window (required for TextField focus)
     override var canBecomeKey: Bool {
@@ -51,6 +127,68 @@ class ClipboardPanel: NSPanel {
     // Override to allow the panel to become main window (required for text input)
     override var canBecomeMain: Bool {
         return true
+    }
+
+    private var hasMarkedTextInFirstResponder: Bool {
+        (firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
+    /// Maps keyboard events to panel navigation actions so shortcuts work even
+    /// while the search field's `NSTextView` field editor is first responder.
+    /// Returns `nil` while IME composition (`hasMarkedText`) is active so the
+    /// input method handles candidate navigation and commit/cancel keys.
+    static func keyAction(
+        keyCode: UInt16,
+        charactersIgnoringModifiers: String?,
+        modifierFlags: NSEvent.ModifierFlags,
+        hasMarkedText: Bool = false
+    ) -> ClipboardPanelKeyAction? {
+        guard !hasMarkedText else { return nil }
+
+        let modifiers = modifierFlags.intersection([.command, .option, .control, .shift])
+
+        if modifiers.isEmpty {
+            switch keyCode {
+            case 125: return .moveDown           // Down Arrow
+            case 126: return .moveUp             // Up Arrow
+            case 36, 76: return .confirmSelection // Return / Keypad Enter
+            case 53: return .close               // Escape
+            default: return nil
+            }
+        }
+
+        if modifiers == .control, let key = charactersIgnoringModifiers?.lowercased() {
+            switch key {
+            case "n": return .moveDown
+            case "p": return .moveUp
+            default: return nil
+            }
+        }
+
+        return nil
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown,
+           let action = ClipboardPanel.keyAction(
+               keyCode: event.keyCode,
+               charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+               modifierFlags: event.modifierFlags,
+               hasMarkedText: hasMarkedTextInFirstResponder
+           ) {
+            switch action {
+            case .moveDown:
+                navigation.move(.down)
+            case .moveUp:
+                navigation.move(.up)
+            case .confirmSelection:
+                navigation.confirmSelection()
+            case .close:
+                close()
+            }
+            return
+        }
+        super.sendEvent(event)
     }
     
     private func setupWindow() {
@@ -79,7 +217,7 @@ class ClipboardPanel: NSPanel {
     }
     
     private func setupContentView() {
-        let contentView = ClipboardPanelView {
+        let contentView = ClipboardPanelView(navigation: navigation) {
             self.close()
         }
         
@@ -135,6 +273,11 @@ class ClipboardPanel: NSPanel {
         )
     }
 
+    /// Whether moving the panel remembers its place for the next opening.
+    /// Off while it opens at the pointer, so that placement doesn't overwrite
+    /// the one the user dragged it to.
+    var persistsPosition = true
+
     private func getSavedPosition() -> NSPoint? {
         let defaults = UserDefaults.standard
         let x = defaults.double(forKey: "clipboardPanelPositionX")
@@ -157,25 +300,94 @@ class ClipboardPanel: NSPanel {
     override func setFrameOrigin(_ point: NSPoint) {
         super.setFrameOrigin(point)
         // Save position whenever it changes (user dragging)
-        saveCurrentPosition()
+        if persistsPosition {
+            saveCurrentPosition()
+        }
     }
-    
-    func positionNearMouse() {
-        let mouseLocation = NSEvent.mouseLocation
-        let panelFrame = frame
-        
-        // Position near mouse but ensure it stays on screen
-        guard let screen = NSScreen.main else { return }
-        let screenFrame = screen.visibleFrame
-        
-        var xPosition = mouseLocation.x - panelFrame.width / 2
-        var yPosition = mouseLocation.y - panelFrame.height - 20
-        
-        // Keep within screen bounds
-        xPosition = max(screenFrame.minX + 10, min(xPosition, screenFrame.maxX - panelFrame.width - 10))
-        yPosition = max(screenFrame.minY + 10, min(yPosition, screenFrame.maxY - panelFrame.height - 10))
-        
-        setFrameOrigin(NSPoint(x: xPosition, y: yPosition))
+
+    /// Resolves the visible frame of the display containing `mouseLocation`,
+    /// including pointers resting on the outer maxX/maxY edge of a display.
+    static func targetVisibleFrame(
+        for mouseLocation: NSPoint,
+        screens: [(frame: NSRect, visibleFrame: NSRect)],
+        fallbackVisibleFrame: NSRect?
+    ) -> NSRect? {
+        if let match = screens.first(where: { $0.frame.contains(mouseLocation) }) {
+            return match.visibleFrame
+        }
+        if let edgeMatch = screens.first(where: {
+            mouseLocation.x >= $0.frame.minX && mouseLocation.x <= $0.frame.maxX &&
+            mouseLocation.y >= $0.frame.minY && mouseLocation.y <= $0.frame.maxY
+        }) {
+            return edgeMatch.visibleFrame
+        }
+        return fallbackVisibleFrame ?? screens.first?.visibleFrame
+    }
+
+    /// Computes the panel origin with one of its four corners anchored next to
+    /// `mouseLocation` (Maccy-style), offset horizontally by `pointerOffset` so
+    /// the cursor never overlaps the panel, and flipping horizontally and/or
+    /// vertically based on available space inside `visibleFrame`:
+    /// - Default: opens left and down (pointer outside top-right corner)
+    /// - Near left edge: flips right (pointer outside top-left corner)
+    /// - Near bottom edge: flips up (pointer outside bottom-right corner)
+    /// - Near bottom-left edge: flips right and up (pointer outside bottom-left corner)
+    static func originNearMouse(
+        _ mouseLocation: NSPoint,
+        panelSize: NSSize,
+        within visibleFrame: NSRect,
+        pointerOffset: CGFloat = ClipboardPanelMetrics.pointerHorizontalOffset
+    ) -> NSPoint {
+        let spaceLeft = mouseLocation.x - visibleFrame.minX
+        let spaceRight = visibleFrame.maxX - mouseLocation.x
+        let requiredHorizontalSpace = panelSize.width + pointerOffset
+        let x: CGFloat
+        if spaceLeft >= requiredHorizontalSpace {
+            // Default: open on the left side of the cursor without overlapping it.
+            x = mouseLocation.x - panelSize.width - pointerOffset
+        } else if spaceRight >= requiredHorizontalSpace {
+            // Near left edge: flip to the right side of the cursor without overlapping it.
+            x = mouseLocation.x + pointerOffset
+        } else {
+            // Narrow screen where neither side fits completely: favor the wider side.
+            x = spaceLeft >= spaceRight
+                ? mouseLocation.x - panelSize.width - pointerOffset
+                : mouseLocation.x + pointerOffset
+        }
+
+        let spaceBelow = mouseLocation.y - visibleFrame.minY
+        let spaceAbove = visibleFrame.maxY - mouseLocation.y
+        let y: CGFloat
+        if spaceBelow >= panelSize.height {
+            // Pointer at top edge: open downward.
+            y = mouseLocation.y - panelSize.height
+        } else if spaceAbove >= panelSize.height {
+            // Pointer at bottom edge: flip upward.
+            y = mouseLocation.y
+        } else {
+            // Short screen middle band where neither side fits completely: favor the taller side.
+            y = spaceBelow >= spaceAbove ? mouseLocation.y - panelSize.height : mouseLocation.y
+        }
+
+        return clampedOrigin(NSPoint(x: x, y: y), size: panelSize, within: visibleFrame)
+    }
+
+    /// Positions the panel at the given mouse pointer on the display containing
+    /// the pointer, clamped to that display's visible frame.
+    func positionNearMouse(at mouseLocation: NSPoint = NSEvent.mouseLocation) {
+        let screens = NSScreen.screens.map { (frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        guard let visibleFrame = ClipboardPanel.targetVisibleFrame(
+            for: mouseLocation,
+            screens: screens,
+            fallbackVisibleFrame: NSScreen.main?.visibleFrame
+        ) else { return }
+
+        let origin = ClipboardPanel.originNearMouse(
+            mouseLocation,
+            panelSize: frame.size,
+            within: visibleFrame
+        )
+        setFrameOrigin(origin)
     }
     
 }
@@ -185,6 +397,9 @@ enum ClipboardPanelMetrics {
     static let cornerRadius: CGFloat = 18
     static let rowCornerRadius: CGFloat = 12
     static let contentInset: CGFloat = 12
+    /// Horizontal gap between the mouse pointer and the panel edge so the
+    /// cursor glyph and the panel never overlap.
+    static let pointerHorizontalOffset: CGFloat = 14
 }
 
 /// Muted per-type tints. Saturated primaries on every row read as noise; these
@@ -203,11 +418,13 @@ private extension ClipboardItemType {
 }
 
 struct ClipboardPanelView: View {
+    @ObservedObject var navigation: ClipboardPanelNavigationModel
     let onClose: () -> Void
     @ObservedObject var clipboardManager = ClipboardManager.shared
     @State private var selectedTab: ClipboardTab = .history
     @State private var searchText = ""
     @State private var hoveredItemId: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var filteredItems: [ClipboardItem] {
         let allItems = selectedTab == .history ? clipboardManager.regularHistory : clipboardManager.pinnedItems
@@ -236,23 +453,44 @@ struct ClipboardPanelView: View {
                     isHistoryTab: selectedTab == .history
                 )
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVStack(spacing: 4) {
-                        ForEach(filteredItems) { item in
-                            ClipboardPanelItemRow(
-                                item: item,
-                                isHovered: hoveredItemId == item.id,
-                                isPinned: clipboardManager.pinnedItems.contains(where: { $0.id == item.id })
-                            ) { hoverId in
-                                hoveredItemId = hoverId
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(spacing: 4) {
+                            ForEach(filteredItems) { item in
+                                ClipboardPanelItemRow(
+                                    item: item,
+                                    isHovered: hoveredItemId == item.id,
+                                    isSelected: navigation.selectedItemId == item.id,
+                                    isPinned: clipboardManager.pinnedItems.contains(where: { $0.id == item.id }),
+                                    copyToken: navigation.copyRequest?.id == item.id ? navigation.copyRequest?.token : nil,
+                                    onHover: { hoverId in
+                                        hoveredItemId = hoverId
+                                    },
+                                    onSelect: {
+                                        navigation.selectedItemId = item.id
+                                    }
+                                )
+                                .id(item.id)
                             }
                         }
+                        .padding(.horizontal, ClipboardPanelMetrics.contentInset)
+                        .padding(.bottom, ClipboardPanelMetrics.contentInset)
                     }
-                    .padding(.horizontal, ClipboardPanelMetrics.contentInset)
-                    .padding(.bottom, ClipboardPanelMetrics.contentInset)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onChange(of: navigation.selectedItemId) { _, newId in
+                        guard let newId else { return }
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
+                            proxy.scrollTo(newId, anchor: .center)
+                        }
+                    }
                 }
-                .scrollBounceBehavior(.basedOnSize)
             }
+        }
+        .onAppear {
+            navigation.updateVisibleItems(filteredItems)
+        }
+        .onChange(of: filteredItems.map(\.id)) { _, _ in
+            navigation.updateVisibleItems(filteredItems)
         }
         .frame(width: ClipboardPanelMetrics.panelSize.width, height: ClipboardPanelMetrics.panelSize.height)
         .background {
@@ -295,7 +533,7 @@ struct ClipboardPanelHeader: View {
         VStack(spacing: 10) {
             // Search carries the window's identity, so there is no separate
             // title bar competing for the 480pt of height.
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 HStack(spacing: 7) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 12, weight: .semibold))
@@ -305,6 +543,17 @@ struct ClipboardPanelHeader: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .focused($isSearchFieldFocused)
+                        // Type to search: the field takes the keyboard as soon
+                        // as the panel opens; arrows and Return still reach
+                        // the list through `ClipboardPanel.sendEvent`.
+                        .onAppear {
+                            DispatchQueue.main.async { isSearchFieldFocused = true }
+                        }
+                        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                            if note.object is ClipboardPanel {
+                                isSearchFieldFocused = true
+                            }
+                        }
 
                     if !searchText.isEmpty {
                         Button {
@@ -332,7 +581,10 @@ struct ClipboardPanelHeader: View {
                 .animation(.easeOut(duration: 0.16), value: isSearchFieldFocused)
                 .animation(.easeOut(duration: 0.16), value: searchText.isEmpty)
 
+                // Match the 26pt column width of the clear button below so both
+                // header trailing controls share the same vertical centerline.
                 NativeStyleCloseButton(action: onClose)
+                    .frame(width: 26, height: 28)
             }
 
             HStack(spacing: 8) {
@@ -482,11 +734,18 @@ struct ClipboardPanelEmptyState: View {
 struct ClipboardPanelItemRow: View {
     let item: ClipboardItem
     let isHovered: Bool
+    let isSelected: Bool
     let isPinned: Bool
+    let copyToken: Int?
     let onHover: (UUID?) -> Void
+    let onSelect: () -> Void
     @ObservedObject var clipboardManager = ClipboardManager.shared
     @State private var justCopied = false
     @State private var copyResetWorkItem: DispatchWorkItem?
+
+    private var isHighlighted: Bool {
+        isHovered || isSelected
+    }
 
     private var thumbnail: NSImage? {
         guard item.type == .image, let data = item.getImageData() else { return nil }
@@ -515,6 +774,13 @@ struct ClipboardPanelItemRow: View {
                 }
                 .font(.system(size: 10.5, weight: .medium))
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityHint(Text("Copies the item"))
+            .accessibilityAction {
+                onSelect()
+                copy()
+            }
 
             Spacer(minLength: 4)
 
@@ -524,11 +790,11 @@ struct ClipboardPanelItemRow: View {
         .padding(.vertical, 9)
         .background {
             RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowCornerRadius, style: .continuous)
-                .fill(Color.primary.opacity(isHovered ? 0.08 : 0.03))
+                .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(isHovered ? 0.08 : 0.03))
         }
         .overlay {
             RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowCornerRadius, style: .continuous)
-                .strokeBorder(Color.primary.opacity(isHovered ? 0.08 : 0), lineWidth: 1)
+                .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(isHovered ? 0.08 : 0), lineWidth: 1)
         }
         .contentShape(RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowCornerRadius, style: .continuous))
         .onHover { hovering in
@@ -537,7 +803,13 @@ struct ClipboardPanelItemRow: View {
             }
         }
         .onTapGesture {
+            onSelect()
             copy()
+        }
+        .onChange(of: copyToken) { _, newToken in
+            if newToken != nil {
+                flashCopyConfirmation()
+            }
         }
     }
 
@@ -582,16 +854,17 @@ struct ClipboardPanelItemRow: View {
             }
             // A pinned row keeps its marker visible so the state is readable
             // without hovering every row to find it.
-            .opacity(isHovered || isPinned ? 1 : 0)
+            .opacity(isHighlighted || isPinned ? 1 : 0)
 
             ClipboardRowActionButton(
                 icon: justCopied ? "checkmark" : "doc.on.doc",
                 tint: justCopied ? Color.green : nil,
                 help: "Copy"
             ) {
+                onSelect()
                 copy()
             }
-            .opacity(isHovered ? 1 : 0)
+            .opacity(isHighlighted ? 1 : 0)
 
             ClipboardRowActionButton(icon: "trash", tint: nil, hoverTint: .red, help: "Delete") {
                 if isPinned {
@@ -600,14 +873,17 @@ struct ClipboardPanelItemRow: View {
                     clipboardManager.deleteItem(item)
                 }
             }
-            .opacity(isHovered ? 1 : 0)
+            .opacity(isHighlighted ? 1 : 0)
         }
         .frame(width: 78, alignment: .trailing)
     }
 
     private func copy() {
         clipboardManager.copyToClipboard(item)
+        flashCopyConfirmation()
+    }
 
+    private func flashCopyConfirmation() {
         withAnimation(.easeOut(duration: 0.18)) {
             justCopied = true
         }
@@ -671,6 +947,7 @@ private struct ClipboardRowActionButton: View {
             }
         }
         .help(help)
+        .accessibilityLabel(Text(LocalizedStringKey(help)))
     }
 
     private var resolvedTint: Color {
@@ -681,7 +958,7 @@ private struct ClipboardRowActionButton: View {
 }
 
 #Preview {
-    ClipboardPanelView {
+    ClipboardPanelView(navigation: ClipboardPanelNavigationModel()) {
         print("Close panel")
     }
 }

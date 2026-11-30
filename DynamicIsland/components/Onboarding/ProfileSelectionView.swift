@@ -28,9 +28,9 @@ struct UserProfile: Identifiable, Hashable {
 }
 
 struct ProfileSelectionView: View {
-    @State private var selectedProfiles: Set<String> = []
-    let onContinue: (Set<String>) -> Void
-    
+    @Binding var selectedProfiles: Set<String>
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let profiles: [UserProfile] = [
         UserProfile(
             id: "developer",
@@ -61,68 +61,41 @@ struct ProfileSelectionView: View {
             gradient: [Color.indigo, Color.cyan]
         )
     ]
-    
+
     var body: some View {
         VStack(spacing: 24) {
-            // Header
-            VStack(spacing: 8) {
-                Image(systemName: "person.3.fill")
-                    .font(.system(size: 50))
-                    .foregroundStyle(.linearGradient(colors: [.blue, .purple], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .padding(.bottom, 8)
-                
-                Text("Choose Your Profile")
-                    .font(.largeTitle)
-                    .fontWeight(.bold)
-                
-                Text("Select one or more profiles to customize your experience")
-                    .font(.body)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 40)
+
+            OnboardingHeader(
+                title: "Choose Your Profile",
+                subtitle: "Select one or more profiles to customize your experience"
+            ) {
+                OnboardingHeaderSymbol(systemName: "person.2.fill")
             }
-            .padding(.top, 20)
-            
-            // Profile Grid
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
-                ForEach(profiles) { profile in
-                    ProfileCard(
-                        profile: profile,
-                        isSelected: selectedProfiles.contains(profile.id),
-                        onTap: {
-                            toggleProfile(profile.id)
+
+            Grid(horizontalSpacing: 12, verticalSpacing: 12) {
+                ForEach(0..<profiles.count / 2, id: \.self) { row in
+                    GridRow {
+                        ForEach(profiles[(row * 2)..<(row * 2 + 2)]) { profile in
+                            ProfileCard(
+                                profile: profile,
+                                isSelected: selectedProfiles.contains(profile.id),
+                                onTap: { toggleProfile(profile.id) }
+                            )
                         }
-                    )
+                    }
                 }
             }
-            .padding(.horizontal, 24)
-            
-            Spacer()
-            
-            // Continue Button
-            Button(action: {
-                if !selectedProfiles.isEmpty {
-                    onContinue(selectedProfiles)
-                }
-            }) {
-                Text("Continue")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(selectedProfiles.isEmpty)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 480)
+
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
-                .ignoresSafeArea()
-        )
+        .padding(.horizontal, 40)
+        .padding(.top, 28)
     }
-    
+
     private func toggleProfile(_ profileId: String) {
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
             if selectedProfiles.contains(profileId) {
                 selectedProfiles.remove(profileId)
             } else {
@@ -136,65 +109,52 @@ struct ProfileCard: View {
     let profile: UserProfile
     let isSelected: Bool
     let onTap: () -> Void
-    
-    @State private var isHovering = false
-    
+
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top) {
                     Image(systemName: profile.icon)
-                        .font(.system(size: 28))
-                        .foregroundStyle(.linearGradient(colors: profile.gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
-                    
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            LinearGradient(colors: profile.gradient, startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+
                     Spacer()
-                    
-                    if isSelected {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 22))
-                            .foregroundStyle(.linearGradient(colors: profile.gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .transition(.scale.combined(with: .opacity))
-                    }
+
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                 }
-                
+
                 Text(profile.name)
                     .font(.headline)
-                    .fontWeight(.semibold)
-                    .foregroundColor(.primary)
-                
+                    .foregroundStyle(.primary)
+
                 Text(profile.description)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .lineLimit(3)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(16)
-            .frame(height: 160)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(isSelected ? 
-                          LinearGradient(colors: profile.gradient.map { $0.opacity(0.15) }, startPoint: .topLeading, endPoint: .bottomTrailing) :
-                          LinearGradient(colors: [Color.gray.opacity(0.1)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(
-                        isSelected ? 
-                        LinearGradient(colors: profile.gradient, startPoint: .topLeading, endPoint: .bottomTrailing) :
-                        LinearGradient(colors: [Color.clear], startPoint: .topLeading, endPoint: .bottomTrailing),
-                        lineWidth: isSelected ? 2 : 0
-                    )
-            )
-            .scaleEffect(isHovering ? 1.02 : 1.0)
-            .shadow(color: isSelected ? profile.gradient[0].opacity(0.3) : .clear, radius: 8, x: 0, y: 4)
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(isSelected ? Color.accentColor.opacity(0.12) : .clear)
+            .onboardingCardBackground(cornerRadius: 12)
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.2)) {
-                isHovering = hovering
-            }
-        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -301,7 +261,6 @@ private func mainScreenHasNotch() -> Bool {
 }
 
 #Preview {
-    ProfileSelectionView(onContinue: { profiles in
-        print("Selected profiles: \(profiles)")
-    })
+    ProfileSelectionView(selectedProfiles: .constant(["developer"]))
+        .frame(width: 580, height: 560)
 }

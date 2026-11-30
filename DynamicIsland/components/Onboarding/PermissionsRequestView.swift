@@ -21,57 +21,153 @@
  */
 
 import SwiftUI
+import AVFoundation
+import EventKit
 
-struct PermissionRequestView: View {
-    let icon: Image
-    let title: String
-    let description: String
-    let privacyNote: String?
-    let onAllow: () -> Void
-    let onSkip: () -> Void
+/// Explains each permission before asking for it. Every row is optional.
+struct OnboardingPermissionsView: View {
+    let requestCamera: () async -> Void
+    let requestCalendar: () async -> Void
+
+    @ObservedObject private var accessibility = AccessibilityPermissionStore.shared
+    @State private var cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
+    @State private var calendarStatus = EKEventStore.authorizationStatus(for: .event)
 
     var body: some View {
-        VStack(spacing: 28) {
-            icon
-                .resizable()
-                .scaledToFit()
-                .frame(width: 70, height: 56)
-                .foregroundColor(.accentColor)
-                .padding(.top, 32)
+        VStack(spacing: 24) {
 
-            Text(title)
-                .font(.title)
-                .fontWeight(.semibold)
-
-            Text(description)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal)
-
-            if let privacyNote = privacyNote {
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.shield")
-                        .foregroundColor(.secondary)
-                    Text(privacyNote)
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.leading)
-                }
-                .padding(.bottom, 8)
-                .padding(.horizontal)
+            OnboardingHeader(
+                title: "Permissions",
+                subtitle: "Each permission turns on one feature. Skip any you don't need and allow them later in System Settings."
+            ) {
+                OnboardingHeaderSymbol(systemName: "hand.raised.fill")
             }
 
-            HStack {
-                Button("Not Now") { onSkip() }
-                    .buttonStyle(.bordered)
-                Button("Allow Access") { onAllow() }
-                    .buttonStyle(.borderedProminent)
+            VStack(spacing: 0) {
+                PermissionRow(
+                    systemName: "accessibility",
+                    tint: .blue,
+                    title: "Accessibility",
+                    detail: "Replaces the system volume, brightness, and keyboard HUDs with Atoll's own.",
+                    state: accessibility.isAuthorized ? .allowed : .notDetermined,
+                    onAllow: { accessibility.requestAuthorizationPrompt() },
+                    onOpenSettings: { accessibility.openSystemSettings() }
+                )
+                Divider().padding(.leading, 58)
+                PermissionRow(
+                    systemName: "calendar",
+                    tint: .red,
+                    title: "Calendar",
+                    detail: "Shows your upcoming events and reminders. Your data is never shared.",
+                    state: calendarState,
+                    onAllow: {
+                        Task {
+                            await requestCalendar()
+                            refreshStatuses()
+                        }
+                    },
+                    onOpenSettings: { openPrivacySettings("Privacy_Calendars") }
+                )
+                Divider().padding(.leading, 58)
+                PermissionRow(
+                    systemName: "camera.fill",
+                    tint: .green,
+                    title: "Camera",
+                    detail: "Powers the mirror so you can check your look. Nothing is recorded or stored.",
+                    state: cameraState,
+                    onAllow: {
+                        Task {
+                            await requestCamera()
+                            refreshStatuses()
+                        }
+                    },
+                    onOpenSettings: { openPrivacySettings("Privacy_Camera") }
+                )
             }
-            .padding(.top, 10)
+            .onboardingCardBackground()
+            .frame(maxWidth: 480)
+
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .background(
-            VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
-                .ignoresSafeArea()
-        )
+        .padding(.horizontal, 40)
+        .padding(.top, 28)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshStatuses()
+        }
+    }
+
+    private var cameraState: PermissionRow.State {
+        switch cameraStatus {
+        case .authorized: .allowed
+        case .notDetermined: .notDetermined
+        default: .denied
+        }
+    }
+
+    private var calendarState: PermissionRow.State {
+        if CalendarAccess.canRead(calendarStatus) { return .allowed }
+        return CalendarAccess.canRequest(calendarStatus) ? .notDetermined : .denied
+    }
+
+    private func refreshStatuses() {
+        cameraStatus = AVCaptureDevice.authorizationStatus(for: .video)
+        calendarStatus = EKEventStore.authorizationStatus(for: .event)
+        accessibility.refreshStatus()
+    }
+
+    private func openPrivacySettings(_ anchor: String) {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+}
+
+private struct PermissionRow: View {
+    enum State {
+        case notDetermined
+        case allowed
+        case denied
+    }
+
+    let systemName: String
+    let tint: Color
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
+    let state: State
+    let onAllow: () -> Void
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            OnboardingSymbolTile(systemName: systemName, tint: tint, size: 32)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.headline)
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+
+            Group {
+                switch state {
+                case .allowed:
+                    Label("Allowed", systemImage: "checkmark.circle.fill")
+                        .labelStyle(.titleAndIcon)
+                        .foregroundStyle(.green)
+                        .font(.subheadline.weight(.medium))
+                case .notDetermined:
+                    Button("Allow\u{2026}", action: onAllow)
+                case .denied:
+                    Button("Open Settings", action: onOpenSettings)
+                }
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 12)
     }
 }

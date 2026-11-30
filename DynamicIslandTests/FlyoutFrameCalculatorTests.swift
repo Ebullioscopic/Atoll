@@ -18,6 +18,7 @@
 
 #if os(macOS)
 import AppKit
+import SwiftUI
 import XCTest
 @testable import Atoll
 
@@ -86,6 +87,48 @@ final class FlyoutFrameCalculatorTests: XCTestCase {
 
         XCTAssertEqual(frame.minX, screen.minX + 8)
         XCTAssertEqual(frame.width, 600)
+    }
+
+    private let dropSize = CGSize(width: 168, height: 32)
+
+    private func dropProfile(_ progress: CGFloat) -> NotchDropShape.Profile {
+        NotchDropShape.profile(progress: progress, size: dropSize, topCornerRadius: 6, bottomCornerRadius: 10)
+    }
+
+    func testSettledDropMatchesNotchGeometry() {
+        let profile = dropProfile(1)
+
+        XCTAssertEqual(profile.height, 32, accuracy: 0.001)
+        XCTAssertEqual(profile.earRadius, 6, accuracy: 0.001)
+        XCTAssertEqual(profile.neckHalfWidth, 78, accuracy: 0.001)
+        XCTAssertEqual(profile.bodyHalfWidth, 78, accuracy: 0.001)
+        XCTAssertEqual(profile.bottomRadiusX, 10, accuracy: 0.001)
+        XCTAssertEqual(profile.bottomRadiusY, 10, accuracy: 0.001)
+    }
+
+    func testCollapsedDropDrawsNothing() {
+        let rect = CGRect(origin: .zero, size: dropSize)
+        XCTAssertTrue(NotchDropShape(progress: 0).path(in: rect).isEmpty)
+        XCTAssertTrue(NotchDropShape(progress: -0.05).path(in: rect).isEmpty)
+    }
+
+    func testFormingDropHasNarrowNeckAboveRoundBody() {
+        let profile = dropProfile(0.35)
+
+        XCTAssertLessThan(profile.height, dropSize.height)
+        XCTAssertGreaterThan(profile.height, 0)
+        XCTAssertLessThan(profile.neckHalfWidth, profile.bodyHalfWidth * 0.7)
+        XCTAssertLessThan(profile.bodyHalfWidth, 78)
+        XCTAssertGreaterThan(profile.bottomRadiusX, 10)
+    }
+
+    func testSpringOvershootStaysInsideWindow() {
+        let rect = CGRect(origin: .zero, size: dropSize)
+        let bounds = NotchDropShape(progress: 1.3).path(in: rect).boundingRect
+
+        XCTAssertGreaterThanOrEqual(bounds.minX, rect.minX)
+        XCTAssertLessThanOrEqual(bounds.maxX, rect.maxX)
+        XCTAssertLessThanOrEqual(bounds.maxY, rect.maxY)
     }
 }
 #endif

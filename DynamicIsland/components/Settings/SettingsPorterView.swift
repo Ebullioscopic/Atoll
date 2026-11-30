@@ -43,7 +43,7 @@ struct SettingsPorterSection: View {
             exportRow
             importRow
         } header: {
-            Text("Settings Backup")
+            Text("Settings backup")
         } footer: {
             Text("Export your settings to a file you can restore later or on another Mac. API keys, sign-ins, clipboard history and notes are not included.")
                 .font(.caption)

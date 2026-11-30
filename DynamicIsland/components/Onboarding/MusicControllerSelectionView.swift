@@ -25,110 +25,90 @@ import Defaults
 
 
 struct MusicControllerSelectionView: View {
-    let onContinue: () -> Void
+    @Binding var selection: MediaControllerType
 
-    @Default(.mediaController) var mediaController
-    
     private var availableMediaControllers: [MediaControllerType] {
         if MusicManager.shared.isNowPlayingDeprecated {
             // Keep the current choice listed so the picker never goes blank.
-            return MediaControllerType.allCases.filter { $0 != .nowPlaying || $0 == mediaController }
+            return MediaControllerType.allCases.filter { $0 != .nowPlaying || $0 == selection }
         } else {
             return MediaControllerType.allCases
         }
     }
-    
-    @State private var selectedMediaController: MediaControllerType = Defaults[.mediaController]
-    
-    var body: some View {
-        VStack(spacing: 20) {
-            Text("Choose a Music Source")
-                .font(.title)
-                .fontWeight(.bold)
-                .padding(.top, 24)
 
-            Text("Select the music source you want to use. You can change this later in the app settings.")
-                .multilineTextAlignment(.center)
-                .font(.body)
-                .foregroundColor(.secondary)
-                .padding(.horizontal)
+    var body: some View {
+        VStack(spacing: 24) {
+            OnboardingHeader(
+                title: "Choose a Music Source",
+                subtitle: "Select the music source you want to use. You can change this later in the app settings."
+            ) {
+                OnboardingHeaderSymbol(systemName: "music.note.list")
+            }
+            .padding(.horizontal, 40)
+            .padding(.top, 28)
 
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(spacing: 0) {
                     ForEach(availableMediaControllers) { controller in
+                        if controller != availableMediaControllers.first {
+                            Divider().padding(.leading, 44)
+                        }
                         ControllerOptionView(
                             controller: controller,
-                            isSelected: self.selectedMediaController == controller
+                            isSelected: selection == controller,
+                            onSelect: { selection = controller }
                         )
-                        .onTapGesture {
-                            self.selectedMediaController = controller
-                        }
                     }
                 }
-                .padding()
+                .onboardingCardBackground()
+                .padding(.horizontal, 40)
+                .padding(.bottom, 8)
             }
-
-            Spacer()
-
-            Button("Continue", action: {
-                self.mediaController = self.selectedMediaController
-                NotificationCenter.default.post(
-                    name: Notification.Name.mediaControllerChanged,
-                    object: nil
-                )
-                onContinue()
-            })
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .padding(.bottom, 24)
+            .scrollIndicators(.automatic)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
-                .ignoresSafeArea()
-        )
     }
 }
 
 struct ControllerOptionView: View {
     let controller: MediaControllerType
     let isSelected: Bool
+    let onSelect: () -> Void
 
     var body: some View {
-        HStack(spacing: 16) {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                .font(.title2)
-                .foregroundColor(isSelected ? .accentColor : .secondary.opacity(0.5))
-                .animation(.spring(response: 0.3, dampingFraction: 0.6), value: isSelected)
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onSelect) {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        .frame(width: 20)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(controller.localizedName)
-                    .font(.headline)
-                    .fontWeight(.semibold)
-
-                Text(controller.description)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                
-                if controller == .youtubeMusic, let url = URL(string: "https://github.com/th-ch/youtube-music") {
-                    Link("View on GitHub: th-ch/youtube-music", destination: url)
-                        .font(.subheadline)
-                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(controller.localizedName)
+                            .font(.headline)
+                        Text(controller.description)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
             }
-            
-            Spacer()
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+            if controller == .youtubeMusic, let url = URL(string: "https://github.com/th-ch/youtube-music") {
+                Link("View on GitHub: th-ch/youtube-music", destination: url)
+                    .font(.subheadline)
+                    .padding(.leading, 44)
+                    .padding(.top, -6)
+                    .padding(.bottom, 10)
+            }
         }
-        .padding()
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.15) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: 1.5)
-        )
-        .contentShape(Rectangle())
+        .background(isSelected ? Color.accentColor.opacity(0.12) : .clear)
     }
 }
 
@@ -159,6 +139,6 @@ extension MediaControllerType {
 }
 
 #Preview {
-    MusicControllerSelectionView(onContinue: {})
-        .frame(width: 400, height: 600)
+    MusicControllerSelectionView(selection: .constant(.appleMusic))
+        .frame(width: 580, height: 560)
 }
