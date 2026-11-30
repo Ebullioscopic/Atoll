@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Lyrics:** Lyrics timed word by word, from NetEase Cloud Music when it is the fallback source or from enhanced LRC tags, make the Sweep highlight follow the singing word by word, with no new requests. (#959)
+- **Lyrics:** The Sweep highlight follows each word's real timing when the lyrics have it (NetEase fallback or enhanced LRC tags) instead of estimating it from word length. (#959)
 
 ### Changed
 
