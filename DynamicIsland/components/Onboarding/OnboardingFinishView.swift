@@ -21,68 +21,71 @@
  */
 
 import SwiftUI
+import Defaults
 
 struct OnboardingFinishView: View {
-    let onFinish: () -> Void
     let onOpenSettings: () -> Void
 
+    @Default(.focusMonitoringMode) private var focusMonitoringMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var didAppear = false
+
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer()
+        VStack(spacing: 24) {
+            Spacer(minLength: 16)
 
-            Image(systemName: "sparkles")
-                .font(.system(size: 60))
-                .foregroundColor(.accentColor)
-                .padding()
-
-            Text("You're All Set!")
-                .font(.largeTitle)
-                .fontWeight(.bold)
-
-            Text("You can now enjoy the app. If you want to tweak things further, you can always visit the settings.")
-                .font(.body)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-            
-            Spacer()
-            Spacer()
-
-            VStack(spacing: 12) {
-                Button(action: onOpenSettings) {
-                    Label("Customize in Settings", systemImage: "gear")
-                        .controlSize(.large)
-                }
-                .controlSize(.large)
-
-                Button("Finish", action: onFinish)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .keyboardShortcut(.defaultAction)
-                
-                // Privacy Policy Link
-                Button(action: {
-                    if let url = URL(string: "https://ebullioscopic.github.io/DynamicIsland/privacy-policy") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }) {
-                    Text("Privacy Policy")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 4)
+            OnboardingHeader(
+                title: "You're All Set!",
+                subtitle: "You can now enjoy the app. If you want to tweak things further, you can always visit the settings."
+            ) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 64))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .green)
+                    .symbolEffect(.bounce, value: didAppear && !reduceMotion)
             }
-            .padding(24)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 12) {
+                    OnboardingSymbolTile(systemName: "moon.fill", tint: .indigo)
+                    Text("Focus detection mode")
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Picker("Focus detection mode", selection: $focusMonitoringMode) {
+                        Text("Use without DevTools").tag(FocusMonitoringMode.withoutDevTools)
+                        Text("Use DevTools").tag(FocusMonitoringMode.useDevTools)
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                .padding(12)
+                .onboardingCardBackground()
+
+                Text("This is optional. You can change it any time from the menu bar.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+            }
+            .frame(maxWidth: 480)
+
+            Button(action: onOpenSettings) {
+                Label("Customize in Settings", systemImage: "gearshape")
+            }
+            .controlSize(.large)
+
+            Spacer(minLength: 16)
+
+            PrivacyPolicyLink()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
-                .ignoresSafeArea()
-        )
+        .padding(.horizontal, 40)
+        .padding(.top, 12)
+        .onAppear { didAppear = true }
     }
 }
 
 #Preview {
-    OnboardingFinishView(onFinish: { }, onOpenSettings: { })
+    OnboardingFinishView(onOpenSettings: { })
+        .frame(width: 580, height: 560)
 }

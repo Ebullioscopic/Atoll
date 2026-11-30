@@ -24,126 +24,172 @@ import SwiftUI
 import AVFoundation
 import Defaults
 
-enum OnboardingStep {
+enum OnboardingStep: Int, CaseIterable {
     case welcome
-    case cameraPermission
-    case calendarPermission
-    case musicPermission
+    case permissions
+    case musicSource
     case profileSelection
+    case layout
     case finished
 }
 
 private let calendarService = CalendarService()
 
 struct OnboardingView: View {
+    static let windowSize = CGSize(width: 580, height: 640)
+
     @State private var step: OnboardingStep = .welcome
-    @State private var showFocusMonitoringChoice = false
-    @State private var didPresentFocusMonitoringChoice = false
+    @State private var isMovingForward = true
+    @State private var selectedMediaController: MediaControllerType = Defaults[.mediaController]
+    @State private var selectedProfiles: Set<String> = []
+    @State private var useMinimalisticUI = Defaults[.enableMinimalisticUI]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let onFinish: () -> Void
     let onOpenSettings: () -> Void
 
     var body: some View {
-        ZStack {
-            switch step {
-            case .welcome:
-                WelcomeView {
-                    withAnimation(.easeInOut(duration: 0.6)) {
-                        step = .cameraPermission
-                    }
-                }
-                .transition(.opacity)
+        VStack(spacing: 0) {
+            ZStack {
+                stepContent
+                    .id(step)
+                    .transition(stepTransition)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
 
-            case .cameraPermission:
-                PermissionRequestView(
-                    icon: Image(systemName: "camera.fill"),
-                    title: String(localized: "Enable Camera Access"),
-                    description: String(localized: "Atoll includes a mirror feature that lets you quickly check your appearance using your camera, right from the notch. Camera access is required only to show this live preview. You can turn the mirror feature on or off at any time in the app."),
-                    privacyNote: String(localized: "Your camera is never used without your consent, and nothing is recorded or stored."),
-                    onAllow: {
-                        Task {
-                            await requestCameraPermission()
-                            withAnimation(.easeInOut(duration: 0.6)) {
-                                step = .calendarPermission
-                            }
-                        }
-                    },
-                    onSkip: {
-                        withAnimation(.easeInOut(duration: 0.6)) {
-                            step = .calendarPermission
-                        }
-                    }
-                )
-                .transition(.opacity)
+            footer
+        }
+        .frame(width: Self.windowSize.width, height: Self.windowSize.height)
+        .background {
+            VisualEffectView(material: .underWindowBackground, blendingMode: .behindWindow)
+                .ignoresSafeArea()
+        }
+    }
 
-            case .calendarPermission:
-                PermissionRequestView(
-                    icon: Image(systemName: "calendar"),
-                    title: String(localized: "Enable Calendar Access"),
-                    description: String(localized: "Atoll can show all your upcoming events in one place. Access to your calendar is needed to display your schedule."),
-                    privacyNote: String(localized: "Your calendar data is only used to show your events and is never shared."),
-                    onAllow: {
-                        Task {
-                            await requestCalendarPermission()
-                            withAnimation(.easeInOut(duration: 0.6)) {
-                                step = .musicPermission
-                            }
-                        }
-                    },
-                    onSkip: {
-                        withAnimation(.easeInOut(duration: 0.6)) {
-                            step = .musicPermission
-                        }
-                    }
-                )
-                .transition(.opacity)
-                
-            case .musicPermission:
-                MusicControllerSelectionView(
-                    onContinue: {
-                        withAnimation(.easeInOut(duration: 0.6)) {
-                            step = .profileSelection
-                        }
-                    }
-                )
-                .transition(.opacity)
-                
-            case .profileSelection:
-                ProfileSelectionView(
-                    onContinue: { profiles in
-                        applyProfileSettings(profiles)
-                        withAnimation(.easeInOut(duration: 0.6)) {
-                            step = .finished
-                        }
-                    }
-                )
-                .transition(.opacity)
+    @ViewBuilder
+    private var stepContent: some View {
+        switch step {
+        case .welcome:
+            WelcomeView()
+        case .permissions:
+            OnboardingPermissionsView(
+                requestCamera: requestCameraPermission,
+                requestCalendar: requestCalendarPermission
+            )
+        case .musicSource:
+            MusicControllerSelectionView(selection: $selectedMediaController)
+        case .profileSelection:
+            ProfileSelectionView(selectedProfiles: $selectedProfiles)
+        case .layout:
+            LayoutSelectionView(useMinimalisticUI: $useMinimalisticUI)
+        case .finished:
+            OnboardingFinishView(onOpenSettings: onOpenSettings)
+        }
+    }
 
-            case .finished:
-                OnboardingFinishView(onFinish: onFinish, onOpenSettings: onOpenSettings)
+    private var stepTransition: AnyTransition {
+        if reduceMotion {
+            return .opacity
+        }
+        let distance: CGFloat = 36
+        return .asymmetric(
+            insertion: .offset(x: isMovingForward ? distance : -distance).combined(with: .opacity),
+            removal: .offset(x: isMovingForward ? -distance : distance).combined(with: .opacity)
+        )
+    }
+
+    // MARK: - Footer
+
+    private var footer: some View {
+        HStack {
+            Button("Back", action: goBack)
+                .controlSize(.large)
+                .keyboardShortcut(.cancelAction)
+                .opacity(step == .welcome ? 0 : 1)
+                .disabled(step == .welcome)
+                .accessibilityHidden(step == .welcome)
+
+            Spacer(minLength: 16)
+
+            Button(action: goForward) {
+                Text(primaryButtonTitle)
+                    .frame(minWidth: 76)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!canContinue)
+        }
+        .overlay {
+            OnboardingProgressDots(
+                current: step.rawValue,
+                count: OnboardingStep.allCases.count
+            )
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 20)
+        .padding(.top, 12)
+    }
+
+    private var primaryButtonTitle: LocalizedStringKey {
+        switch step {
+        case .welcome: "Get started"
+        case .finished: "Finish"
+        default: "Continue"
+        }
+    }
+
+    private var canContinue: Bool {
+        step != .profileSelection || !selectedProfiles.isEmpty
+    }
+
+    // MARK: - Navigation
+
+    private func goForward() {
+        guard canContinue else { return }
+        switch step {
+        case .musicSource:
+            Defaults[.mediaController] = selectedMediaController
+            NotificationCenter.default.post(name: Notification.Name.mediaControllerChanged, object: nil)
+        case .profileSelection:
+            applyProfileSettings(selectedProfiles)
+            useMinimalisticUI = Defaults[.enableMinimalisticUI]
+        case .layout:
+            applyLayoutChoice()
+        case .finished:
+            onFinish()
+            return
+        default:
+            break
+        }
+        move(to: OnboardingStep(rawValue: step.rawValue + 1))
+    }
+
+    private func goBack() {
+        move(to: OnboardingStep(rawValue: step.rawValue - 1))
+    }
+
+    private func move(to newStep: OnboardingStep?) {
+        guard let newStep else { return }
+        isMovingForward = newStep.rawValue > step.rawValue
+        // Let the outgoing step pick up the new direction before it is removed.
+        DispatchQueue.main.async {
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.35)) {
+                step = newStep
             }
         }
-        .frame(width: 400, height: 600)
-        .onAppear {
-            guard !didPresentFocusMonitoringChoice else { return }
-            didPresentFocusMonitoringChoice = true
-            showFocusMonitoringChoice = true
-        }
-        .confirmationDialog(
-            "Focus detection mode",
-            isPresented: $showFocusMonitoringChoice,
-            titleVisibility: .visible
-        ) {
-            Button("Use DevTools") {
-                Defaults[.focusMonitoringMode] = .useDevTools
-            }
+    }
 
-            Button("Use without DevTools") {
-                Defaults[.focusMonitoringMode] = .withoutDevTools
-            }
-
-            Button("Later", role: .cancel) {}
-        } message: {
-            Text("This is optional. You can change it any time from the menu bar.")
+    /// Light Use picks the minimalistic layout; this step lets people change it.
+    private func applyLayoutChoice() {
+        let wasMinimalistic = Defaults[.enableMinimalisticUI]
+        guard wasMinimalistic != useMinimalisticUI else { return }
+        Defaults[.enableMinimalisticUI] = useMinimalisticUI
+        // Turning Minimalistic UI on also switches to the simpler close animation,
+        // as the Settings toggle does.
+        if useMinimalisticUI {
+            Defaults[.useModernCloseAnimation] = true
         }
     }
 
@@ -154,7 +200,10 @@ struct OnboardingView: View {
     }
 
     func requestCalendarPermission() async {
-        await calendarService.requestAccess()
+        _ = await calendarService.requestAccess()
     }
 }
 
+#Preview {
+    OnboardingView(onFinish: {}, onOpenSettings: {})
+}
