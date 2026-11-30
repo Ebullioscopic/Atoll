@@ -53,10 +53,6 @@ struct MusicControlOverlay: View {
         max(cornerRadius - 8, buttonSide * 0.28)
     }
 
-    private var windowCornerRadius: CGFloat {
-        max(cornerRadius - 6, 12)
-    }
-
     private var backwardConfig: ButtonConfig {
         switch musicSkipBehavior {
         case .track:
@@ -154,10 +150,6 @@ struct MusicControlOverlay: View {
         .padding(.horizontal, 18)
         .frame(height: notchHeight)
         .frame(minWidth: buttonSide * 3.2)
-        .background {
-            RoundedRectangle(cornerRadius: windowCornerRadius, style: .continuous)
-            .fill(Color.black)
-        }
         .compositingGroup()
         .animation(.smooth(duration: 0.2), value: musicManager.isPlaying)
         .animation(.smooth(duration: 0.2), value: musicSkipBehavior)
@@ -336,6 +328,7 @@ private extension MusicControlOverlay {
 
 #Preview {
     MusicControlOverlay(notchHeight: 34, cornerRadius: 14)
+        .modifier(NotchDropReveal(progress: 1))
         .padding()
         .background(Color.gray.opacity(0.2))
 }
