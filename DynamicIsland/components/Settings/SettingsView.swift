@@ -1916,7 +1916,7 @@ struct Downloads: View {
                 }
                 .settingsHighlight(id: highlightID("Show download speed"))
             } header: {
-                Text("Download Detection")
+                Text("Download detection")
             } footer: {
                 Text("Shows a live activity in the Dynamic Island while a file is downloading. Works with Safari, Firefox, and Chrome and the browsers built on it — Edge, Brave, Arc, Vivaldi and Opera. Only your Downloads folder is watched, so a file saved anywhere else will not appear.")
             }
@@ -2896,7 +2896,7 @@ private struct DevicesSettingsView: View {
                 .disabled(!enablePerAppVolume)
                 .settingsHighlight(id: highlightID("Reset all app volumes"))
             } header: {
-                Text("App Volume")
+                Text("App volume")
             } footer: {
                 Text("Gives each app its own volume and mute, independent of the system volume. macOS will ask for audio recording permission the first time an app's level is changed: routing an app's audio through Atoll is the only way it can be adjusted, and nothing is ever recorded or written to disk. Apps left at 100% and unmuted keep their normal, untouched path to the speakers.")
             }
@@ -2947,7 +2947,7 @@ private struct DevicesSettingsView: View {
                 }
                 .settingsHighlight(id: highlightID("Use 3D Bluetooth HUD icon"))
             } header: {
-                Text("Bluetooth Audio Devices")
+                Text("Bluetooth audio devices")
             } footer: {
                 Text("Displays a HUD notification when Bluetooth audio devices (headphones, AirPods, speakers) connect, showing device name and battery level.")
                     .foregroundStyle(.secondary)
@@ -2961,7 +2961,7 @@ private struct DevicesSettingsView: View {
                 .disabled(colorCodingDisabled)
                 .settingsHighlight(id: highlightID("Color-coded battery display"))
             } header: {
-                Text("Battery Indicator Styling")
+                Text("Battery indicator styling")
             } footer: {
                 if progressBarStyle == .segmented {
                     Text("Color-coded fills are unavailable in Segmented mode. Switch to Hierarchical or Gradient inside Controls › Dynamic Island to adjust advanced options.")
@@ -4203,7 +4203,7 @@ struct CalendarSettings: View {
                         }
                     }
                 } header: {
-                    Text("Third-party Calendar Integration")
+                    Text("Third-party calendar integration")
                 } footer: {
                     Text("When enabled, clicking on calendar events will open the selected third-party calendar app instead of Apple Calendar.")
                 }
@@ -4753,7 +4753,7 @@ private struct LocalSendSettingsSection: View {
                 .pickerStyle(.menu)
             }
         } header: {
-            Text("LocalSend Device Picker")
+            Text("LocalSend device picker")
         } footer: {
             Text("Customize the appearance of the LocalSend device selection popup that appears when you drop files.")
                 .font(.caption)
@@ -7523,7 +7523,7 @@ struct Shortcuts: View {
                         Spacer()
                     }
                 } header: {
-                    Text("AI Assistant")
+                    Text("AI assistant")
                 } footer: {
                     Text("Opens the AI assistant panel for file analysis and conversation. Default is Cmd+Shift+A. Only works when screen assistant feature is enabled.")
                         .multilineTextAlignment(.trailing)
@@ -7569,7 +7569,7 @@ struct Shortcuts: View {
                         Spacer()
                     }
                 } header: {
-                    Text("Color Picker")
+                    Text("Color picker")
                 } footer: {
                     Text("Opens the color picker panel for screen color capture. Default is Cmd+Shift+P. Only works when color picker feature is enabled.")
                         .multilineTextAlignment(.trailing)
@@ -7748,7 +7748,7 @@ struct TimerSettings: View {
                 .settingsHighlight(id: highlightID("Timer controls appear as"))
             }
         } header: {
-            Text("Timer Feature")
+            Text("Timer feature")
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Control timer availability, live activity behaviour, and whether the app mirrors timers started from the macOS Clock app.")
@@ -7866,7 +7866,7 @@ struct TimerSettings: View {
             .onChange(of: customMinutes) { _, _ in updateCustomDuration() }
             .onChange(of: customSeconds) { _, _ in updateCustomDuration() }
         } header: {
-            Text("Custom Timer")
+            Text("Custom timer")
         } footer: {
             Text("This duration powers the \"Custom\" option inside the timer popover for quick access.")
         }
@@ -7953,7 +7953,7 @@ struct TimerSettings: View {
                 }
             }
         } header: {
-            Text("Timer Presets")
+            Text("Timer presets")
         } footer: {
             Text("Presets show up inside the timer popover with the configured name, duration, and accent colour. Reorder them to change the display order.")
         }
@@ -7988,7 +7988,7 @@ struct TimerSettings: View {
                 .disabled(UserDefaults.standard.string(forKey: "customTimerSoundPath") == nil)
             }
         } header: {
-            Text("Timer Sound")
+            Text("Timer sound")
         } footer: {
             Text("Select a custom sound to play when a timer ends. Supported formats include MP3, M4A, WAV, and AIFF.")
         }
@@ -8051,7 +8051,7 @@ struct TimerSettings: View {
             }
             .padding(.vertical, 4)
         } header: {
-            Text("Timer Alerts")
+            Text("Timer alerts")
         } footer: {
             Text("When an Atoll timer ends, it rings for the selected duration, then stays silent for the selected interval. This repeats until you stop the timer. Changes also apply to an active reminder.")
         }
@@ -8513,7 +8513,7 @@ struct StatsSettings: View {
                         LLMUsageManager.shared.refreshAll(force: true)
                     }
                 } header: {
-                    Text("LLM Providers")
+                    Text("LLM providers")
                 } footer: {
                     Text("Choose which AI providers appear in the Usage tab.")
                         .multilineTextAlignment(.trailing)
@@ -8641,7 +8641,7 @@ struct StatsSettings: View {
                     .buttonStyle(.bordered)
                     .settingsHighlight(id: highlightID("New API Accounts"))
                 } header: {
-                    Text("New API Accounts")
+                    Text("New API accounts")
                 } footer: {
                     Text("API keys are stored in the macOS Keychain. Balance and usage are shown in the quota units reported by your New API server.")
                         .multilineTextAlignment(.trailing)
@@ -8685,7 +8685,7 @@ struct StatsSettings: View {
                         .padding(.top, 4)
                     }
                 } header: {
-                    Text("Monitoring Behavior")
+                    Text("Monitoring behavior")
                 } footer: {
                     Text("Sampling can continue while the notch is closed when the timeout is disabled.")
                         .multilineTextAlignment(.trailing)
@@ -8724,7 +8724,7 @@ struct StatsSettings: View {
                     }
                     .settingsHighlight(id: highlightID("Disk I/O"))
                 } header: {
-                    Text("Graph Visibility")
+                    Text("Graph visibility")
                 } footer: {
                     if enabledGraphsCount >= 4 {
                         Text("With \(enabledGraphsCount) graphs enabled, the Dynamic Island will expand horizontally to accommodate all graphs in a single row.")
@@ -8820,7 +8820,7 @@ struct StatsSettings: View {
                         }
                     }
                 } header: {
-                    Text("Live Performance Data")
+                    Text("Live performance data")
                 }
 
                 Section {
@@ -9031,7 +9031,7 @@ struct ClipboardSettings: View {
                     }
                 }
             } header: {
-                Text("Clipboard Manager")
+                Text("Clipboard manager")
             } footer: {
                 if let shortcut = boundShortcutDescription(for: .clipboardHistoryPanel) {
                     Text("Monitor clipboard changes and keep a history of recent copies. Press \(shortcut) to open clipboard history.")
@@ -9118,7 +9118,7 @@ struct ClipboardSettings: View {
                         }
                     }
                 } header: {
-                    Text("Clipboard Source")
+                    Text("Clipboard source")
                 } footer: {
                     Text(clipboardProvider.description)
                 }
@@ -9228,7 +9228,7 @@ struct ClipboardSettings: View {
                                 .padding(.vertical, 2)
                             }
                         } header: {
-                            Text("Current History")
+                            Text("Current history")
                         }
                     }
                 }
@@ -9306,7 +9306,7 @@ struct ScreenAssistantSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Enable Screen Assistant"))
             } header: {
-                Text("AI Assistant")
+                Text("AI assistant")
             } footer: {
                 Text("AI-powered assistant that can analyze files, images, and provide conversational help. Use Cmd+Shift+A to quickly access the assistant.")
             }
@@ -9426,7 +9426,7 @@ struct ScreenAssistantSettings: View {
                             .padding(.vertical, 2)
                         }
                     } header: {
-                        Text("Attached Files")
+                        Text("Attached files")
                     }
                 }
             }
@@ -9481,7 +9481,7 @@ struct ColorPickerSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Enable Color Picker"))
             } header: {
-                Text("Color Picker")
+                Text("Color picker")
             } footer: {
                 Text("Enable screen color picking functionality. Use Cmd+Shift+P to quickly access the color picker.")
             }
@@ -9557,7 +9557,7 @@ struct ColorPickerSettings: View {
                     .disabled(!enableColorPickerFeature)
 
                 } header: {
-                    Text("Status & Actions")
+                    Text("Status & actions")
                 }
 
                 Section {
@@ -9573,7 +9573,7 @@ struct ColorPickerSettings: View {
                     .disabled(!enableColorPickerFeature || colorPickerManager.isPickingColor)
 
                 } header: {
-                    Text("Quick Actions")
+                    Text("Quick actions")
                 } footer: {
                     Text("Clear color history removes all picked colors. Start color picking begins screen color capture mode.")
                 }
