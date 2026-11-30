@@ -790,13 +790,17 @@ final class SystemBrightnessController {
     private let minimumEmissionInterval: TimeInterval = 0.04  // ~25 fps max
 
     private init() {
-        registerExternalNotifications()
         if let systemLevel = readSystemBrightness() {
             lastEmittedBrightness = systemLevel
         }
     }
 
     func start() {
+        // Watch for outside brightness changes only while this app handles the
+        // brightness keys. With a DDC app such as BetterDisplay in charge, reading
+        // the level back on every change it makes, as it drags its slider, sent
+        // the screen to minimum brightness at the top of the slider (#950).
+        registerExternalNotifications()
         if coreBrightnessClient.isAvailable {
             NSLog("✅ SystemBrightnessController: CoreBrightnessDisplayClient is available — using notification-driven detection")
         } else {
@@ -811,6 +815,7 @@ final class SystemBrightnessController {
     }
 
     func stop() {
+        removeExternalNotifications()
         onBrightnessChange = nil
         usesPollingFallback = false
         brightnessAnimationTimer?.invalidate()
@@ -1092,6 +1097,13 @@ final class SystemBrightnessController {
             }
         }
         notificationsInstalled = true
+    }
+
+    private func removeExternalNotifications() {
+        guard notificationsInstalled else { return }
+        observers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
+        observers.removeAll()
+        notificationsInstalled = false
     }
 
     private func stopPolling() {
