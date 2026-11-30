@@ -174,6 +174,22 @@ final class NetEaseLyricsTests: XCTestCase {
         XCTAssertNil(lines.first?.words)
     }
 
+    func testUnusableWordLyricsFallBackToTheLRC() {
+        // The yrc parses to a single blank line beside a credit object: not
+        // nothing, but nothing to show. The LRC beside it must win.
+        // Blank word first, so trimming the body does not remove it.
+        let yrc = #"[1000,1000](1000,1000,0) \n{\"t\":0,\"c\":[{\"tx\":\"作词: \"},{\"tx\":\"Bart Howard\"}]}"#
+        let body = #"{"lrc":{"lyric":"[00:19.59]Fly me to the moon"},"yrc":{"lyric":""# + yrc + #""},"code":200}"#
+        // As served, the yrc does parse to a line -- one with no text.
+        let parsedYRC = YRCParser.parse(NetEaseLyrics.parseWordLyricResponse(Data(body.utf8)) ?? "")
+        XCTAssertEqual(parsedYRC.map(\.text), [""])
+
+        let resolution = NetEaseLyrics.parseResolution(Data(body.utf8))
+        XCTAssertEqual(resolution.availability, .timed)
+        XCTAssertEqual(resolution.lines.map(\.text), ["Fly me to the moon"])
+        XCTAssertNil(resolution.lines.first?.words)
+    }
+
     func testEmptyQueryBuildsNoRequest() {
         XCTAssertNil(NetEaseLyrics.searchURL(title: "  ", artist: ""))
     }

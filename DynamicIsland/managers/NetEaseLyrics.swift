@@ -126,10 +126,12 @@ enum NetEaseLyrics {
            json["nolyric"] as? Bool == true {
             return LyricsResolution(instrumental: true)
         }
-        // Word timing when NetEase has it, line timing otherwise.
+        // Word timing when NetEase has it, line timing otherwise. A yrc body
+        // that parses to nothing usable -- only blank or credit lines -- must
+        // not hide a good LRC body served beside it.
         if let yrc = parseWordLyricResponse(data) {
-            let lines = YRCParser.parse(yrc)
-            if !lines.isEmpty { return LyricsResolution(lines: lines) }
+            let resolution = LyricsResolution(lines: YRCParser.parse(yrc))
+            if resolution.availability != .unavailable { return resolution }
         }
         return LyricsResolution(lines: parseLyricResponse(data).map(LRCParser.parse) ?? [])
     }

@@ -145,4 +145,29 @@ final class LRCParserTests: XCTestCase {
         XCTAssertEqual(second.start, 6, accuracy: 0.0001)
         XCTAssertEqual(second.end, 7, accuracy: 0.0001)
     }
+
+    func testATagWithNoWordAfterItIsStillStripped() throws {
+        let lines = LRCParser.parse("[00:10.00]Hello<00:12.00>\n[00:15.00]next")
+
+        let line = try XCTUnwrap(lines.first)
+        XCTAssertEqual(line.text, "Hello")
+        XCTAssertNil(line.words, "No tag is followed by text, so no word is timed")
+        XCTAssertTrue(line.isTimed)
+    }
+
+    func testALineOfTagsAloneShowsNoTags() throws {
+        let lines = LRCParser.parse("[00:10.00]<00:10.00> <00:12.00>\n[00:15.00]next")
+
+        let line = try XCTUnwrap(lines.first)
+        XCTAssertEqual(line.text, "")
+        XCTAssertNil(line.words)
+        XCTAssertEqual(lines.map(\.text), ["", "next"])
+    }
+
+    func testASpaceTimedBeforeAnyWordStaysInTheText() throws {
+        let line = try XCTUnwrap(LRCParser.parse("[00:10.00]Hi<00:10.50> <00:11.00>there<00:12.00>").first)
+
+        XCTAssertEqual(line.text, "Hi there")
+        XCTAssertEqual(line.words?.map(\.text).joined(), "Hi there")
+    }
 }

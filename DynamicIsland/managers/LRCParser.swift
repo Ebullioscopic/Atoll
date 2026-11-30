@@ -52,8 +52,10 @@ enum LRCParser {
             // Keep it as an empty line so callers can see the gap.
             let body = nsLine.substring(from: textStart)
             let tagged = words(in: body, offset: offset)
-            let text = (tagged.map { ($0.prefix + $0.words.map(\.text).joined()) } ?? body)
-                .trimmingCharacters(in: .whitespaces)
+            // Word tags never reach the screen, whether or not they time any
+            // words: a tag with no text after it (`Hello<00:12.00>`, or a
+            // line of tags alone) times nothing, but is still markup.
+            let text = strippingWordTags(from: body).trimmingCharacters(in: .whitespaces)
 
             // The word tags time the first occurrence of a line. A repeated
             // chorus written once with several line tags gets the same words
@@ -105,7 +107,7 @@ enum LRCParser {
         let nsBody = body as NSString
         let tags = regex.matches(in: body, range: NSRange(location: 0, length: nsBody.length))
         guard !tags.isEmpty else { return nil }
-        let prefix = nsBody.substring(to: tags[0].range.location)
+        var prefix = nsBody.substring(to: tags[0].range.location)
 
         var words: [LyricWord] = []
         for (position, tag) in tags.enumerated() {
@@ -115,9 +117,15 @@ enum LRCParser {
             let text = nsBody.substring(with: NSRange(location: textStart, length: textEnd - textStart))
             guard !text.trimmingCharacters(in: .whitespaces).isEmpty else {
                 // A space timed on its own (`<00:11> <00:12>`) still separates
-                // the words around it; it goes onto the word before.
-                if !text.isEmpty, let last = words.popLast() {
-                    words.append(LyricWord(text: last.text + text, start: last.start, end: last.end))
+                // the words around it; it goes onto the word before, or onto
+                // the untimed text when no word came before. Either way the
+                // words join up to the same text the line displays.
+                if !text.isEmpty {
+                    if let last = words.popLast() {
+                        words.append(LyricWord(text: last.text + text, start: last.start, end: last.end))
+                    } else {
+                        prefix += text
+                    }
                 }
                 continue
             }
@@ -130,6 +138,13 @@ enum LRCParser {
             ))
         }
         return words.isEmpty ? nil : (prefix, words)
+    }
+
+    /// The line body with every enhanced-LRC word tag taken out.
+    private static func strippingWordTags(from body: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: wordTagPattern) else { return body }
+        let range = NSRange(location: 0, length: (body as NSString).length)
+        return regex.stringByReplacingMatches(in: body, range: range, withTemplate: "")
     }
 
     /// Ends each line's open last word where the next line begins.
