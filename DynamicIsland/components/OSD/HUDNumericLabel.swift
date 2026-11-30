@@ -19,6 +19,20 @@
 #if os(macOS)
 import SwiftUI
 
+/// How a HUD level (1 = 100%) is shown. Brightness upscaling can report more than 100%: the
+/// number shows the true value, while bars and rings fill up to 100% and stay full beyond it.
+enum HUDLevel {
+    static func percent(_ value: CGFloat) -> Int {
+        guard value.isFinite else { return 0 }
+        return max(0, Int((value * 100).rounded()))
+    }
+
+    static func fill(_ value: CGFloat) -> CGFloat {
+        guard value.isFinite else { return 0 }
+        return min(max(value, 0), 1)
+    }
+}
+
 /// Shared numeric label for HUD/OSD styles with rolling value animation.
 struct HUDNumericLabel: View {
     let value: CGFloat
@@ -49,10 +63,10 @@ struct HUDNumericLabel: View {
     }
     
     private var formattedValue: String {
-        let clamped = max(0, min(100, Int(round(animatedValue * 100))))
+        let percent = HUDLevel.percent(animatedValue)
         let digits = max(1, minimumDigits)
         let format = "%\(digits)d"
-        return String(format: format, clamped)
+        return String(format: format, percent)
     }
 }
 #endif

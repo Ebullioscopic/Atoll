@@ -17,6 +17,7 @@
  */
 
 import CoreGraphics
+import Foundation
 
 enum RecordingHUDPresentation: String, CaseIterable {
     case compact
@@ -36,6 +37,18 @@ enum RecordingHUDPresentation: String, CaseIterable {
 
     var extraHeight: CGFloat {
         self == .expanded ? 70 : 0
+    }
+
+    /// How long the stop control has to have been showing before a press on it
+    /// counts. It appears on hover, right where a pointer reaching for the notch
+    /// or the menu bar beside it lands, so a click or tap-to-click aimed at
+    /// whatever was there a moment ago would otherwise stop the recording (#955).
+    static let stopControlArmingDelay: TimeInterval = 0.4
+
+    /// Whether a press on the stop control, shown since `shownAt`, is deliberate.
+    static func acceptsStopPress(shownAt: Date?, now: Date) -> Bool {
+        guard let shownAt else { return false }
+        return now.timeIntervalSince(shownAt) >= stopControlArmingDelay
     }
 }
 

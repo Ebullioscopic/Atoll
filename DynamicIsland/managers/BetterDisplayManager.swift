@@ -74,6 +74,36 @@ private let volumeControlTargets: Set<String> = [
     "mute",
 ]
 
+// MARK: - BetterDisplay Value Mapping
+
+/// Turns the levels BetterDisplay reports into the 0...1 scale the HUDs use, where 1 is the
+/// hardware maximum and brightness upscaling (HDR/XDR boost) goes above it.
+enum BetterDisplayBrightnessMapping {
+    /// Upper bound on a combined brightness reply, as a fraction of hardware maximum. Far above any
+    /// real boost, it only keeps a nonsensical reply from reaching the integer conversion in the HUD.
+    static let maximumPlausibleCombinedBrightness: Double = 100
+
+    /// An OSD payload's `value` out of `maxValue` (step counts), clamped to 0...1.
+    static func normalizedLevel(value: Double?, maxValue: Double?) -> CGFloat {
+        guard let value, value.isFinite else { return 0 }
+        let maxVal = maxValue ?? 1.0
+        guard maxVal.isFinite, maxVal > 0 else { return 0 }
+        return CGFloat(Swift.min(Swift.max(value / maxVal, 0), 1))
+    }
+
+    /// The reply to `get -combinedBrightness`, a fraction of hardware maximum that exceeds 1.0 while
+    /// upscaling is boosting the panel, or nil if it is not a usable number.
+    static func combinedBrightness(fromReply payload: String) -> CGFloat? {
+        guard let level = Double(payload.trimmingCharacters(in: .whitespacesAndNewlines)),
+              level.isFinite, level >= 0, level <= maximumPlausibleCombinedBrightness
+        else { return nil }
+        // Settle on a whole percent here, rounding halves to even as BetterDisplay does (37.5%
+        // reads 38, 62.5% reads 62), so the HUD's own rounding cannot land one off.
+        let percent = (level * 100).rounded(.toNearestOrEven)
+        return CGFloat(percent / 100)
+    }
+}
+
 // MARK: - BetterDisplay Manager
 
 /// Manages integration with the BetterDisplay app (waydabber.BetterDisplay).
@@ -88,6 +118,39 @@ final class BetterDisplayManager: ObservableObject {
 
     /// The bundle identifier of BetterDisplay.
     nonisolated static let bundleID = "pro.betterdisplay.BetterDisplay"
+
+    /// How long to wait for BetterDisplay to report the true combined brightness before falling back
+    /// to the OSD payload's own `value / maxValue`. A reply normally arrives within a few milliseconds.
+    private static let combinedBrightnessQueryTimeout: TimeInterval = 0.15
+
+    /// Staleness markers for combined-brightness replies still in flight. Each display has its own
+    /// generation, bumped whenever a HUD is shown for it, so a reply is dropped once that display
+    /// has shown something newer while another display's events leave it alone. The epoch
+    /// invalidates every display at once.
+    private var brightnessQueryEpoch = 0
+    private var brightnessQueryGenerations: [Int: Int] = [:]
+
+    private struct BrightnessQueryToken: Equatable {
+        let epoch: Int
+        let generation: Int
+    }
+
+    /// Marks any combined-brightness reply in flight for `displayID` as superseded. An event with
+    /// no display ID is shown on every screen, so it supersedes them all.
+    private func supersedeBrightnessQuery(displayID: Int?) {
+        if let displayID {
+            brightnessQueryGenerations[displayID, default: 0] += 1
+        } else {
+            brightnessQueryEpoch += 1
+        }
+    }
+
+    private func brightnessQueryToken(displayID: Int) -> BrightnessQueryToken {
+        BrightnessQueryToken(
+            epoch: brightnessQueryEpoch,
+            generation: brightnessQueryGenerations[displayID, default: 0]
+        )
+    }
 
     // Notification names
     private static let osdNotificationName = NSNotification.Name("com.betterdisplay.BetterDisplay.osd")
@@ -200,6 +263,8 @@ final class BetterDisplayManager: ObservableObject {
             osdObserver = nil
             NSLog("⏹ BetterDisplay OSD listener stopped")
         }
+        // A query still in flight must not show a HUD once the integration is off.
+        brightnessQueryEpoch += 1
     }
 
     // MARK: - OSD Handling
@@ -239,7 +304,7 @@ final class BetterDisplayManager: ObservableObject {
     /// Route a decoded BetterDisplay OSD notification to the active Atoll HUD variant.
     private func routeOSDToHUD(_ osd: BetterDisplayOSDNotification) {
         let category = classifyControlTarget(osd.controlTarget, systemIconID: osd.systemIconID)
-        let normalizedValue = normalizeValue(osd.value, maxValue: osd.maxValue)
+        let normalizedValue = BetterDisplayBrightnessMapping.normalizedLevel(value: osd.value, maxValue: osd.maxValue)
         let targetScreen = resolveScreen(for: osd.displayID)
         let isExternalDisplay = isExternal(displayID: osd.displayID, resolvedScreen: targetScreen)
         let inferredMute = osd.controlTarget == "mute" || osd.systemIconID == 4
@@ -260,7 +325,33 @@ final class BetterDisplayManager: ObservableObject {
         switch category {
         case .brightness:
             let icon = isExternalDisplay ? "display" : nil
-            dispatchBrightnessHUD(value: normalizedValue, customSymbol: icon, onScreen: targetScreen)
+            // The OSD payload cannot tell whether brightness upscaling is on: `value` and `maxValue`
+            // are the same step counts either way, while the level they stand for is 0-100% without
+            // upscaling and reaches past 100% with it. So for `combinedBrightness` ask BetterDisplay
+            // for the level it is actually showing, and fall back to `value / maxValue` if it does
+            // not answer. Other brightness targets keep the plain 0...1 normalization.
+            guard osd.controlTarget == "combinedBrightness", let displayID = osd.displayID else {
+                supersedeBrightnessQuery(displayID: osd.displayID)
+                dispatchBrightnessHUD(value: normalizedValue, customSymbol: icon, onScreen: targetScreen)
+                return
+            }
+            // The HUD waits for the reply rather than showing a provisional value first, so the
+            // number never flickers between two scales. Replies normally arrive in order; if one
+            // for an older key press does turn up late, it is dropped instead of overwriting the
+            // newer level.
+            supersedeBrightnessQuery(displayID: displayID)
+            let token = brightnessQueryToken(displayID: displayID)
+            fetchCombinedBrightness(displayID: displayID) { [weak self] reported in
+                guard let self,
+                      token == self.brightnessQueryToken(displayID: displayID),
+                      self.isBetterDisplayIntegrationEnabled, self.isRunning
+                else { return }
+                self.dispatchBrightnessHUD(
+                    value: reported ?? normalizedValue,
+                    customSymbol: icon,
+                    onScreen: targetScreen
+                )
+            }
 
         case .volume:
             guard externalVolumeListenerEnabled else {
@@ -268,33 +359,40 @@ final class BetterDisplayManager: ObservableObject {
                 return
             }
             let isMuted = osd.controlTarget == "mute" || osd.systemIconID == 4
-            dispatchVolumeHUD(value: normalizedValue, isMuted: isMuted, onScreen: targetScreen)
+            dispatchVolumeHUD(value: normalizedValue, isMuted: isMuted, displayID: osd.displayID, onScreen: targetScreen)
 
         case .other:
             // For unsupported control targets (contrast, gamma, temperature, etc.),
             // show a generic brightness-style HUD if the user has brightness HUD enabled
             let icon = isExternalDisplay ? "display" : osd.customSymbol
+            supersedeBrightnessQuery(displayID: osd.displayID)
             dispatchBrightnessHUD(value: normalizedValue, customSymbol: icon, onScreen: targetScreen)
         }
     }
 
     // MARK: - HUD Dispatch (mirrors SystemChangesObserver logic)
 
-    private func dispatchVolumeHUD(value: CGFloat, isMuted: Bool, onScreen targetScreen: NSScreen? = nil) {
+    private func dispatchVolumeHUD(value: CGFloat, isMuted: Bool, displayID: Int?, onScreen targetScreen: NSScreen? = nil) {
         if HUDSuppressionCoordinator.shared.shouldSuppressVolumeHUD { return }
 
+        // Each branch that shows a volume HUD makes a combined-brightness reply still in flight
+        // the older update. A volume event that shows nothing leaves that reply alone.
         if Defaults[.enableCircularHUD] {
+            supersedeBrightnessQuery(displayID: displayID)
             CircularHUDWindowManager.shared.show(type: .volume, value: value, onScreen: targetScreen)
             return
         }
         if Defaults[.enableVerticalHUD] {
+            supersedeBrightnessQuery(displayID: displayID)
             VerticalHUDWindowManager.shared.show(type: .volume, value: value, icon: "", onScreen: targetScreen)
             return
         }
         if Defaults[.enableCustomOSD] && Defaults[.enableOSDVolume] {
+            supersedeBrightnessQuery(displayID: displayID)
             CustomOSDWindowManager.shared.showVolume(value: value, onScreen: targetScreen)
         }
         if Defaults[.enableSystemHUD] && !Defaults[.enableCustomOSD] && !Defaults[.enableVerticalHUD] && !Defaults[.enableCircularHUD] {
+            supersedeBrightnessQuery(displayID: displayID)
             coordinator?.toggleSneakPeek(
                 status: true,
                 type: .volume,
@@ -326,6 +424,26 @@ final class BetterDisplayManager: ObservableObject {
                 icon: icon,
                 onScreen: targetScreen
             )
+        }
+    }
+
+    /// Ask BetterDisplay for the combined brightness of a display as a fraction of hardware maximum,
+    /// which exceeds 1.0 while brightness upscaling is boosting the panel. Calls back with nil if
+    /// BetterDisplay does not answer in time or the reply is not a usable number.
+    private func fetchCombinedBrightness(
+        displayID: Int,
+        completion: @escaping @MainActor @Sendable (CGFloat?) -> Void
+    ) {
+        sendRequest(
+            commands: ["get"],
+            parameters: ["displayID": String(displayID), "combinedBrightness": nil],
+            timeout: Self.combinedBrightnessQueryTimeout
+        ) { response in
+            guard response?.result == true, let payload = response?.payload else {
+                completion(nil)
+                return
+            }
+            completion(BetterDisplayBrightnessMapping.combinedBrightness(fromReply: payload))
         }
     }
 
@@ -409,13 +527,6 @@ final class BetterDisplayManager: ObservableObject {
         }
     }
 
-    /// Normalize a BetterDisplay value (0...maxValue) to 0...1 range.
-    private func normalizeValue(_ value: Double?, maxValue: Double?) -> CGFloat {
-        guard let value else { return 0 }
-        let maxVal = maxValue ?? 1.0
-        guard maxVal > 0 else { return 0 }
-        return CGFloat(Swift.min(Swift.max(value / maxVal, 0), 1))
-    }
 
     // MARK: - Request API
 
@@ -423,10 +534,12 @@ final class BetterDisplayManager: ObservableObject {
     /// - Parameters:
     ///   - commands: e.g. ["set"], ["get"]
     ///   - parameters: e.g. ["brightness": "0.8"]
+    ///   - timeout: How long to wait for a response before calling `completion` with nil.
     ///   - completion: Called with the response on the main queue, or nil on timeout.
     func sendRequest(
         commands: [String],
         parameters: [String: String?],
+        timeout: TimeInterval = 5.0,
         completion: (@MainActor @Sendable (BetterDisplayResponseData?) -> Void)? = nil
     ) {
         guard isRunning else {
@@ -452,6 +565,7 @@ final class BetterDisplayManager: ObservableObject {
                     DistributedNotificationCenter.default().removeObserver(obs)
                     state.observer = nil
                 }
+                state.timeoutItem = nil
                 Task { @MainActor in
                     completion(nil)
                 }
@@ -472,6 +586,7 @@ final class BetterDisplayManager: ObservableObject {
                 else { return }
 
                 state.timeoutItem?.cancel()
+                state.timeoutItem = nil
                 if let obs = state.observer {
                     DistributedNotificationCenter.default().removeObserver(obs)
                     state.observer = nil
@@ -481,7 +596,7 @@ final class BetterDisplayManager: ObservableObject {
                 }
             }
 
-            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: timeoutItem)
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: timeoutItem)
         }
 
         // Send the request

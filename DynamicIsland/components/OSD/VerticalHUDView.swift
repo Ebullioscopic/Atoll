@@ -84,7 +84,7 @@ struct VerticalHUDView: View {
                         Spacer(minLength: 0)
                         Rectangle()
                             .fill(fillStyle)
-                            .frame(height: geo.size.height * state.value)
+                            .frame(height: geo.size.height * HUDLevel.fill(state.value))
                             // Super Smooth Fill
                             .animation(.interactiveSpring(response: 0.55, dampingFraction: 0.85, blendDuration: 0.3), value: state.value)
                     }

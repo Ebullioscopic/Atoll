@@ -28,6 +28,8 @@ struct RecordingLiveActivity: View {
     @Binding var hoverAnimation: Bool
     @Binding var gestureProgress: CGFloat
     @State private var isVisible = false
+    /// When the stop control last appeared; see `RecordingHUDPresentation.acceptsStopPress`.
+    @State private var stopControlShownAt: Date?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,6 +60,9 @@ struct RecordingLiveActivity: View {
             withAnimation(.smooth(duration: 0.32)) {
                 isVisible = true
             }
+        }
+        .onChange(of: presentation, initial: true) { _, newPresentation in
+            stopControlShownAt = newPresentation == .compact ? nil : Date()
         }
         .onChange(of: recordingManager.isRecording) { _, isRecording in
             withAnimation(.smooth(duration: isRecording ? 0.32 : 0.2)) {
@@ -191,6 +196,7 @@ struct RecordingLiveActivity: View {
 
     private func stopButton(size: CGFloat, lineWidth: CGFloat) -> some View {
         Button {
+            guard RecordingHUDPresentation.acceptsStopPress(shownAt: stopControlShownAt, now: Date()) else { return }
             recordingManager.stopActiveRecording()
         } label: {
             ZStack {
