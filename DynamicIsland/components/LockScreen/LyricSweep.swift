@@ -167,9 +167,14 @@ enum LyricSweepPieces {
     /// - whitespace ends a piece and puts a space after it, however many
     ///   spaces the source had and whichever word carried them;
     /// - two timed words with no space between them stay one piece in spaced
-    ///   scripts ("beau" "ti" "ful " is one word), but split with no space in
-    ///   CJK, so those lines sweep and wrap syllable by syllable -- except
-    ///   before punctuation, which stays on the syllable it follows;
+    ///   scripts ("beau" "ti" "ful " is one word);
+    /// - every CJK character starts a piece of its own, with no space before
+    ///   it, whether or not it starts a timed word -- a long untagged kana
+    ///   run or a several-character yrc word can then still wrap, and sweeps
+    ///   character by character on its share of the word's time;
+    /// - so does a switch from CJK back to a spaced script ("日本語word" is
+    ///   "日", "本", "語", "word");
+    /// - punctuation never starts a piece: it stays on whatever it follows;
     /// - each word's time is shared out over its own non-space characters,
     ///   which splits a multi-word run in proportion to its words.
     static func timed(
@@ -185,7 +190,7 @@ enum LyricSweepPieces {
         var pieces: [LyricSweepPiece] = []
         var text = ""
         var segments: [(word: Int, characters: Int, start: Double, end: Double)] = []
-        var previous: (word: Int, character: Character)?
+        var previous: Character?
 
         func finishPiece(spaceAfter: Bool) {
             guard !text.isEmpty else { return }
@@ -214,9 +219,7 @@ enum LyricSweepPieces {
                     previous = nil
                     continue
                 }
-                if let previous, previous.word != index,
-                   isUnspacedScript(previous.character) || isUnspacedScript(character),
-                   !character.isPunctuation {
+                if let previous, startsNewPiece(after: previous, at: character) {
                     finishPiece(spaceAfter: false)
                 }
 
@@ -229,7 +232,7 @@ enum LyricSweepPieces {
                 } else {
                     segments.append((index, 1, charStart, charEnd))
                 }
-                previous = (index, character)
+                previous = character
             }
         }
         finishPiece(spaceAfter: false)
@@ -278,6 +281,14 @@ enum LyricSweepPieces {
             lit += local * Double(piece.characterCount) + (local >= 1 ? Double(space) : 0)
         }
         return total > 0 ? min(max(lit / Double(total), 0), 1) : lineProgress
+    }
+
+    /// Whether `character`, following `previous` with no space between them,
+    /// begins a new piece: any CJK character does, and so does the first
+    /// character after a CJK one. Punctuation never does.
+    static func startsNewPiece(after previous: Character, at character: Character) -> Bool {
+        guard !character.isPunctuation else { return false }
+        return isUnspacedScript(character) || isUnspacedScript(previous)
     }
 
     /// Scripts written without spaces between words, where a line can break

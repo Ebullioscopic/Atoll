@@ -191,6 +191,53 @@ final class LyricSweepPiecesTests: XCTestCase {
         XCTAssertEqual(LyricSweepPieces.characterProgress(pieces, at: 1), 1)
         XCTAssertEqual(LyricSweepPieces.characterProgress(nil, at: 0.42), 0.42)
     }
+
+    // MARK: CJK runs inside one timed word
+
+    func testALongUntaggedKanaPrefixSplitsIntoCharacters() throws {
+        // Enhanced LRC: "あいうえお" is untimed text before the first tag, so
+        // it arrives as one timed run. It must still wrap and sweep per kana.
+        let pieces = try XCTUnwrap(LyricSweepPieces.timed(
+            words: [word("あいうえお", 0, 5), word("か", 5, 6)],
+            window: (0, 10)
+        ))
+        XCTAssertEqual(pieces.map(\.text), ["あ", "い", "う", "え", "お", "か"])
+        XCTAssertEqual(pieces.map(\.spaceAfter), Array(repeating: false, count: 6))
+        assertFractions(pieces.map(\.start), [0, 0.1, 0.2, 0.3, 0.4, 0.5], accuracy: 0.0001)
+        assertFractions(pieces.map(\.end), [0.1, 0.2, 0.3, 0.4, 0.5, 0.6], accuracy: 0.0001)
+    }
+
+    func testAMultiCharacterYRCWordSplitsIntoCharacters() throws {
+        let pieces = try XCTUnwrap(LyricSweepPieces.timed(
+            words: [word("我爱你", 0, 3)],
+            window: (0, 3)
+        ))
+        XCTAssertEqual(pieces.map(\.text), ["我", "爱", "你"])
+        assertFractions(pieces.map(\.end), [1.0 / 3, 2.0 / 3, 1], accuracy: 0.0001)
+    }
+
+    func testMixedScriptsSplitAtTheSwitchWithNoSpace() throws {
+        let pieces = try XCTUnwrap(LyricSweepPieces.timed(
+            words: [word("日本語word", 0, 7)],
+            window: (0, 7)
+        ))
+        XCTAssertEqual(pieces.map(\.text), ["日", "本", "語", "word"])
+        XCTAssertEqual(pieces.map(\.spaceAfter), [false, false, false, false])
+        // "word" keeps its four characters' share of the word's time.
+        XCTAssertEqual(pieces[3].start, 3.0 / 7, accuracy: 0.0001)
+        XCTAssertEqual(pieces[3].end, 1, accuracy: 0.0001)
+        XCTAssertEqual(pieces[3].segments.count, 1)
+    }
+
+    func testPunctuationStaysOnThePieceBeforeIt() throws {
+        let pieces = try XCTUnwrap(LyricSweepPieces.timed(
+            words: [word("你好，世界！", 0, 6), word("Hi, there!", 6, 8)],
+            window: (0, 8)
+        ))
+        XCTAssertEqual(pieces.map(\.text), ["你", "好，", "世", "界！", "Hi,", "there!"])
+        XCTAssertEqual(pieces.map(\.spaceAfter), [false, false, false, false, true, false])
+    }
+
 }
 
 private func assertFractions(_ lhs: [Double], _ rhs: [Double], accuracy: Double,
