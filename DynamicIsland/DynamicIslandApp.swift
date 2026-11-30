@@ -611,24 +611,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Use minimalistic or normal size based on settings
         let baseSize = Defaults[.enableMinimalisticUI] ? minimalisticOpenNotchSize(isDynamicIslandMode: shouldUseDynamicIslandMode(for: vm.screen)) : openNotchSize
         
-        // `resizeWindows` applies one size to every window, so this has to ask
-        // whether *any* notch is open rather than only the primary one. With
-        // showOnAllDisplays and the primary closed, reading `vm` alone resolved
-        // the short height and shrank the window belonging to an open month
-        // calendar on another display, clipping it.
-        //
-        // Sizing each display from its own view model is the fuller answer, but
-        // every closed-notch branch above reads the primary `vm` the same way --
-        // the sneak peek, the recording HUD, the battery HUD -- so that is a
-        // property of this function rather than of the calendar, and changing it
-        // would change those surfaces too.
-        let isAnyNotchOpen = vm.notchState == .open
-            || viewModels.values.contains { $0.notchState == .open }
-
+        // Sized for the open tab even while closed (#956), so opening and
+        // closing never resize the window under the animating notch. Growing
+        // it in `open()` (the month calendar's 340pt was gated on the open
+        // state) moved the window's origin mid-animation, and a quick re-open
+        // grew detached from the top edge; closing shrank it under the still
+        // tall notch and cut it flat. The window is transparent outside the
+        // notch. This also keeps a closed primary from shrinking an open notch
+        // on another display, as one size serves every window.
         let adjustedContentSize = notchTabContentSize(
             from: baseSize,
             view: coordinator.currentView,
-            isNotchOpen: isAnyNotchOpen,
+            isNotchOpen: true,
             statsSecondRowProgress: coordinator.statsSecondRowExpansion,
             // One size serves every window, so make room for the tallest header.
             closedNotchHeight: ([vm] + Array(viewModels.values)).map(\.effectiveClosedNotchHeight).max() ?? 0

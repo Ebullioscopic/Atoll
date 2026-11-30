@@ -74,10 +74,10 @@ func notchTabContentSize(
            let preferred = extensionMinimalisticPreferredHeight(baseSize: baseSize) {
             size.height = preferred
         } else if isNotchOpen, standaloneCalendarActive(), Defaults[.showCalendarDatePicker] {
-            // Gated on the open state: a closed notch draws nothing that needs
-            // the month's height, and sizing the window for it would leave a
-            // tall transparent slab over the top of the screen while the notch
-            // is a sliver. Opening does not depend on this -- the view model
+            // Gated on the open state for the SwiftUI content frame: a closed
+            // notch draws nothing that needs the month's height. The window
+            // asks as if open, so it does not resize as the notch opens or
+            // closes (#956). Opening does not depend on this -- the view model
             // computes the expanded target and applies it before it sets
             // `notchState`.
             size.height = max(size.height, Defaults[.calendarViewMode].notchHeight)
