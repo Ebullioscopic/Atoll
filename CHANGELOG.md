@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 ### Fixed
+- **HUDs:** The screen recording stop button no longer stops a recording from a click that lands the moment it appears under the pointer. (#955)
 - **Settings:** Opening Lock Screen › Widgets no longer crashes Atoll on macOS 15. (#951)
 
 ### Removed
