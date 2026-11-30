@@ -1114,6 +1114,15 @@ struct LockScreenMusicPanel: View {
             removal: .move(edge: .top).combined(with: .opacity)
         )
 
+        // The line's word timing, worked out once here rather than per frame,
+        // and only when the text on screen is that line's.
+        let timedPieces = LyricSweepPieces.timed(
+            lineAt: musicManager.currentLyricIndex,
+            in: musicManager.syncedLyrics,
+            duration: musicManager.songDuration,
+            showing: line
+        )
+
         // Redraws each frame while playing so the highlight tracks the music
         // rather than stepping a whole line at a time.
         return TimelineView(.animation(paused: !musicManager.isPlaying)) { timeline in
@@ -1143,7 +1152,7 @@ struct LockScreenMusicPanel: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .lyricSweep(
-                            progress: progress,
+                            progress: LyricSweepPieces.characterProgress(timedPieces, at: progress),
                             isCurrent: true,
                             sung: widgetAppearance.primary(opacity: 1),
                             unsung: widgetAppearance.primary(opacity: 0.45),

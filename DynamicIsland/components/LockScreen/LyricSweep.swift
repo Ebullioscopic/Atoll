@@ -77,7 +77,236 @@ extension View {
     }
 }
 
-/// A lyric line drawn one word at a time, so the highlight travels in reading
+/// One piece of a swept line -- a word, or a single syllable in scripts that
+/// set no spaces -- and the stretch of the line's progress it is sung over.
+///
+/// Progress here is the line's own 0...1, as `currentLyricSweepProgress`
+/// reports it. A piece is lit from left to right by `segments`: runs of its
+/// characters, each with its own start and end, so a word sung as several
+/// timed syllables lights each syllable on time.
+struct LyricSweepPiece: Equatable {
+    struct Segment: Equatable {
+        let characters: Int
+        let start: Double
+        let end: Double
+    }
+
+    let text: String
+    let segments: [Segment]
+    /// Whether a space separates this piece from the next one. Never set on
+    /// the last piece of a line.
+    let spaceAfter: Bool
+    let characterCount: Int
+
+    init(text: String, segments: [Segment], spaceAfter: Bool) {
+        self.text = text
+        self.segments = segments
+        self.spaceAfter = spaceAfter
+        characterCount = segments.reduce(0) { $0 + $1.characters }
+    }
+
+    var start: Double { segments.first?.start ?? 0 }
+    var end: Double { segments.last?.end ?? 0 }
+
+    /// How much of this piece is lit, 0...1, when the line is at `lineProgress`.
+    /// Between two timed words nothing moves, so a held gap holds.
+    func progress(at lineProgress: Double) -> Double {
+        guard characterCount > 0 else { return lineProgress >= end ? 1 : 0 }
+        var lit = 0.0
+        for segment in segments {
+            if lineProgress >= segment.end {
+                lit += Double(segment.characters)
+                continue
+            }
+            if lineProgress > segment.start {
+                lit += Double(segment.characters) * (lineProgress - segment.start) / (segment.end - segment.start)
+            }
+            break
+        }
+        return min(max(lit / Double(characterCount), 0), 1)
+    }
+}
+
+/// Splits a lyric line into the pieces the sweep lights one after another.
+enum LyricSweepPieces {
+    /// The line's real word timing when it has some, the length-based
+    /// estimate otherwise.
+    static func pieces(
+        text: String,
+        words: [LyricWord]?,
+        window: (start: TimeInterval, end: TimeInterval)?
+    ) -> [LyricSweepPiece] {
+        timed(words: words, window: window) ?? estimated(text: text)
+    }
+
+    /// The timed pieces for line `index` of `lines`, or nil when that line has
+    /// no word timing -- or, given `text`, when the line on screen is not that
+    /// line's text, so timings are never laid over other words.
+    static func timed(
+        lineAt index: Int,
+        in lines: [LyricLine],
+        duration: TimeInterval,
+        showing text: String? = nil
+    ) -> [LyricSweepPiece]? {
+        guard lines.indices.contains(index) else { return nil }
+        let line = lines[index]
+        if let text,
+           text.trimmingCharacters(in: .whitespacesAndNewlines) != line.text.trimmingCharacters(in: .whitespacesAndNewlines) {
+            return nil
+        }
+        return timed(words: line.words, window: MusicManager.lyricWindow(at: index, in: lines, duration: duration))
+    }
+
+    /// Pieces from real word timestamps, as fractions of `window` -- the same
+    /// window the sweep's progress is measured against. Nil without words.
+    ///
+    /// Word texts arrive as served: "Fly ", "me ", "to" for spaced scripts,
+    /// "我", "爱", "你" for unspaced ones, and sometimes several words in one
+    /// timed run (enhanced LRC's text before its first tag). So the pieces are
+    /// cut from the characters, not from the words:
+    /// - whitespace ends a piece and puts a space after it, however many
+    ///   spaces the source had and whichever word carried them;
+    /// - two timed words with no space between them stay one piece in spaced
+    ///   scripts ("beau" "ti" "ful " is one word), but split with no space in
+    ///   CJK, so those lines sweep and wrap syllable by syllable -- except
+    ///   before punctuation, which stays on the syllable it follows;
+    /// - each word's time is shared out over its own non-space characters,
+    ///   which splits a multi-word run in proportion to its words.
+    static func timed(
+        words: [LyricWord]?,
+        window: (start: TimeInterval, end: TimeInterval)?
+    ) -> [LyricSweepPiece]? {
+        guard let words, !words.isEmpty, let window, window.end > window.start else { return nil }
+        let length = window.end - window.start
+        func fraction(_ time: TimeInterval) -> Double {
+            min(max((time - window.start) / length, 0), 1)
+        }
+
+        var pieces: [LyricSweepPiece] = []
+        var text = ""
+        var segments: [(word: Int, characters: Int, start: Double, end: Double)] = []
+        var previous: (word: Int, character: Character)?
+
+        func finishPiece(spaceAfter: Bool) {
+            guard !text.isEmpty else { return }
+            pieces.append(LyricSweepPiece(
+                text: text,
+                segments: segments.map { .init(characters: $0.characters, start: $0.start, end: $0.end) },
+                spaceAfter: spaceAfter
+            ))
+            text = ""
+            segments = []
+        }
+
+        // Monotonic: a word never starts before the one ahead of it ended,
+        // so a sloppy source cannot light a later word first.
+        var cursor = 0.0
+        for (index, word) in words.enumerated() {
+            let start = max(fraction(word.start), cursor)
+            let end = max(fraction(word.end), start)
+            cursor = end
+            let sung = word.text.reduce(0) { $0 + ($1.isWhitespace ? 0 : 1) }
+            var position = 0
+
+            for character in word.text {
+                if character.isWhitespace {
+                    finishPiece(spaceAfter: true)
+                    previous = nil
+                    continue
+                }
+                if let previous, previous.word != index,
+                   isUnspacedScript(previous.character) || isUnspacedScript(character),
+                   !character.isPunctuation {
+                    finishPiece(spaceAfter: false)
+                }
+
+                let charStart = start + (end - start) * Double(position) / Double(sung)
+                let charEnd = start + (end - start) * Double(position + 1) / Double(sung)
+                position += 1
+                text.append(character)
+                if let last = segments.last, last.word == index {
+                    segments[segments.count - 1] = (index, last.characters + 1, last.start, charEnd)
+                } else {
+                    segments.append((index, 1, charStart, charEnd))
+                }
+                previous = (index, character)
+            }
+        }
+        finishPiece(spaceAfter: false)
+
+        guard !pieces.isEmpty else { return nil }
+        // Only a space *between* pieces counts; one trailing the line does not.
+        let last = pieces[pieces.count - 1]
+        pieces[pieces.count - 1] = LyricSweepPiece(text: last.text, segments: last.segments, spaceAfter: false)
+        return pieces
+    }
+
+    /// Pieces from each word's length, for lines timed only as a whole --
+    /// lrclib is line-level. Still an estimate, just one in reading order.
+    static func estimated(text: String) -> [LyricSweepPiece] {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !words.isEmpty else { return [] }
+
+        // Longer words take longer to sing, near enough. Counting characters
+        // rather than measuring pixels keeps the pace even across a wide glyph.
+        let weights = words.map { Double($0.count) + 1 }
+        let total = weights.reduce(0, +)
+
+        var cursor: Double = 0
+        return zip(words, weights).enumerated().map { index, pair in
+            let start = cursor / total
+            cursor += pair.1
+            return LyricSweepPiece(
+                text: pair.0,
+                segments: [.init(characters: pair.0.count, start: start, end: cursor / total)],
+                spaceAfter: index < words.count - 1
+            )
+        }
+    }
+
+    /// How far along its characters a line drawn as one `Text` should be lit,
+    /// for surfaces that sweep the whole line with a single gradient. Follows
+    /// the timed words; without them it is `lineProgress` unchanged.
+    static func characterProgress(_ pieces: [LyricSweepPiece]?, at lineProgress: Double) -> Double {
+        guard let pieces, !pieces.isEmpty else { return lineProgress }
+        var total = 0
+        var lit = 0.0
+        for piece in pieces {
+            let space = piece.spaceAfter ? 1 : 0
+            total += piece.characterCount + space
+            let local = piece.progress(at: lineProgress)
+            lit += local * Double(piece.characterCount) + (local >= 1 ? Double(space) : 0)
+        }
+        return total > 0 ? min(max(lit / Double(total), 0), 1) : lineProgress
+    }
+
+    /// Scripts written without spaces between words, where a line can break
+    /// between any two syllables: CJK ideographs, kana, Hangul, and their
+    /// punctuation and full-width forms.
+    static func isUnspacedScript(_ character: Character) -> Bool {
+        character.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x1100...0x11FF,   // Hangul Jamo
+                 0x2E80...0x2FDF,   // CJK radicals
+                 0x3000...0x303F,   // CJK symbols and punctuation
+                 0x3040...0x30FF,   // Hiragana, Katakana
+                 0x3130...0x318F,   // Hangul compatibility Jamo
+                 0x31F0...0x31FF,   // Katakana phonetic extensions
+                 0x3400...0x4DBF,   // CJK extension A
+                 0x4E00...0x9FFF,   // CJK unified ideographs
+                 0xAC00...0xD7AF,   // Hangul syllables
+                 0xF900...0xFAFF,   // CJK compatibility ideographs
+                 0xFF00...0xFFEF,   // Half-width and full-width forms
+                 0x20000...0x3FFFF: // CJK extensions B onwards
+                return true
+            default:
+                return false
+            }
+        }
+    }
+}
+
+/// A lyric line drawn one piece at a time, so the highlight travels in reading
 /// order instead of wiping straight across the block.
 ///
 /// A single `Text` sweeps as one rectangle: on a line that wraps, the second
@@ -85,9 +314,9 @@ extension View {
 /// like being sung. Laying the words out individually and giving each its own
 /// slice of the line's progress fixes that, and reads as word by word.
 ///
-/// The slices come from each word's length, not from real per-word timestamps
-/// -- lrclib is line-level only. This is still an estimate; it just estimates
-/// in reading order.
+/// With `timedPieces` -- a line that carries its own word timing -- each
+/// piece is lit when it is actually sung. Without them the slices come from
+/// each word's length, which is an estimate, just one in reading order.
 struct SweptLyricText: View {
     let text: String
     let fontSize: CGFloat
@@ -99,23 +328,24 @@ struct SweptLyricText: View {
     let idle: Color
     /// The accent the gradient style runs from and back into.
     var tint: Color = .white
+    /// The line's own word timing, as pieces worked out once by the caller
+    /// when the lyrics arrive. Nil for lines timed only as a whole.
+    var timedPieces: [LyricSweepPiece]? = nil
 
-    /// A word and the stretch of the line's progress that belongs to it.
-    private struct Word {
-        let text: String
-        let start: Double
-        let end: Double
-    }
-
-    /// The word slices and the space width for one line, worked out once.
+    /// The estimated pieces and the space width for one line, worked out once.
     ///
     /// `SweptLyricText` is rebuilt on every frame of the timeline that drives
     /// the sweep, and none of this depends on `progress` -- only on the text
     /// and the face it is set in. Recomputing it per frame meant splitting the
     /// string, allocating the weights and measuring a glyph through `NSFont`
     /// sixty times a second, for every visible line.
+    ///
+    /// Keyed by text and face alone, which is all it depends on. Timed
+    /// pieces never go in here: they come from the line itself, so a line
+    /// with the same words but other timings -- or none -- can never be
+    /// handed this one's.
     private struct Layout {
-        let words: [Word]
+        let estimatedPieces: [LyricSweepPiece]
         let spaceWidth: CGFloat
     }
 
@@ -125,7 +355,10 @@ struct SweptLyricText: View {
         let key = "\(text)|\(fontSize)|\(weight)"
         if let cached = Self.layoutCache.withLock({ $0[key] }) { return cached }
 
-        let built = Layout(words: Self.words(in: text), spaceWidth: Self.spaceWidth(fontSize: fontSize, weight: weight))
+        let built = Layout(
+            estimatedPieces: LyricSweepPieces.estimated(text: text),
+            spaceWidth: Self.spaceWidth(fontSize: fontSize, weight: weight)
+        )
         Self.layoutCache.withLock { cache in
             // A song is a few dozen lines; anything past that is old tracks,
             // and dropping the lot is cheaper than tracking which.
@@ -133,24 +366,6 @@ struct SweptLyricText: View {
             cache[key] = built
         }
         return built
-    }
-
-    private static func words(in text: String) -> [Word] {
-        let pieces = text.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !pieces.isEmpty else { return [] }
-
-        // Longer words take longer to sing, near enough. Counting characters
-        // rather than measuring pixels keeps the pace even across a wide glyph.
-        let weights = pieces.map { Double($0.count) + 1 }
-        let total = weights.reduce(0, +)
-        guard total > 0 else { return [] }
-
-        var cursor: Double = 0
-        return zip(pieces, weights).map { piece, share in
-            let start = cursor / total
-            cursor += share
-            return Word(text: piece, start: start, end: cursor / total)
-        }
     }
 
     @Default(.lyricHighlightStyle) private var highlightStyle
@@ -194,10 +409,13 @@ struct SweptLyricText: View {
 
     private var sweptLine: some View {
         let layout = self.layout
-        return WordFlowLayout(spacing: layout.spaceWidth, lineSpacing: fontSize * 0.28) {
-            ForEach(Array(layout.words.enumerated()), id: \.offset) { _, word in
-                let wordProgress = localProgress(for: word)
-                Text(word.text)
+        let pieces = timedPieces ?? layout.estimatedPieces
+        // A space only where the line has one: CJK syllables sit flush.
+        let gaps = pieces.map { $0.spaceAfter ? layout.spaceWidth : 0 }
+        return WordFlowLayout(spacings: gaps, defaultSpacing: layout.spaceWidth, lineSpacing: fontSize * 0.28) {
+            ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+                let wordProgress = piece.progress(at: progress)
+                Text(piece.text)
                     .font(.system(size: fontSize, weight: weight))
                     .lyricSweep(
                         progress: wordProgress,
@@ -208,12 +426,6 @@ struct SweptLyricText: View {
                     )
             }
         }
-    }
-
-    private func localProgress(for word: Word) -> Double {
-        let span = word.end - word.start
-        guard span > 0 else { return progress >= word.end ? 1 : 0 }
-        return min(max((progress - word.start) / span, 0), 1)
     }
 
     /// The real width of a space in this face, so the words sit where the text
@@ -242,8 +454,15 @@ private extension Font.Weight {
 
 /// Wraps its subviews the way text wraps, which is all a line of words needs.
 private struct WordFlowLayout: Layout {
-    let spacing: CGFloat
+    /// The gap after each subview, in order: a space after a word, nothing
+    /// between two CJK syllables. Subviews past the end get `defaultSpacing`.
+    let spacings: [CGFloat]
+    let defaultSpacing: CGFloat
     let lineSpacing: CGFloat
+
+    private func spacing(after index: Int) -> CGFloat {
+        index < spacings.count ? spacings[index] : defaultSpacing
+    }
 
     /// The width both passes wrap at.
     ///
@@ -264,20 +483,24 @@ private struct WordFlowLayout: Layout {
         var y: CGFloat = 0
         var lineHeight: CGFloat = 0
         var widest: CGFloat = 0
+        // The gap added after the last subview placed, which a row does not
+        // keep at its end.
+        var trailingGap: CGFloat = 0
 
-        for subview in subviews {
+        for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(.unspecified)
             if x > 0, x + size.width > maxWidth {
-                widest = max(widest, x - spacing)
+                widest = max(widest, x - trailingGap)
                 y += lineHeight + lineSpacing
                 x = 0
                 lineHeight = 0
             }
-            x += size.width + spacing
+            trailingGap = spacing(after: index)
+            x += size.width + trailingGap
             lineHeight = max(lineHeight, size.height)
         }
 
-        widest = max(widest, x - spacing)
+        widest = max(widest, x - trailingGap)
         return CGSize(width: min(widest, maxWidth), height: y + lineHeight)
     }
 
@@ -290,7 +513,7 @@ private struct WordFlowLayout: Layout {
         var y: CGFloat = 0
         var lineHeight: CGFloat = 0
 
-        for subview in subviews {
+        for (index, subview) in subviews.enumerated() {
             let size = subview.sizeThatFits(.unspecified)
             if x > 0, x + size.width > maxWidth {
                 y += lineHeight + lineSpacing
@@ -302,7 +525,7 @@ private struct WordFlowLayout: Layout {
                 anchor: .topLeading,
                 proposal: ProposedViewSize(size)
             )
-            x += size.width + spacing
+            x += size.width + spacing(after: index)
             lineHeight = max(lineHeight, size.height)
         }
     }
