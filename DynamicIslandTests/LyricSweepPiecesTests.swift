@@ -238,6 +238,24 @@ final class LyricSweepPiecesTests: XCTestCase {
         XCTAssertEqual(pieces.map(\.spaceAfter), [false, false, false, false, true, false])
     }
 
+    func testPunctuationDoesNotHideASwitchOfScript() throws {
+        let pieces = try XCTUnwrap(LyricSweepPieces.timed(
+            words: [word("你,hello ", 0, 6), word("hi,你", 6, 10)],
+            window: (0, 10)
+        ))
+        XCTAssertEqual(pieces.map(\.text), ["你,", "hello", "hi,", "你"])
+        XCTAssertEqual(pieces.map(\.spaceAfter), [false, true, false, false])
+    }
+
+    func testPunctuationKeepsOrdinaryRunsTogether() throws {
+        let pieces = try XCTUnwrap(LyricSweepPieces.timed(
+            words: [word("hello,world", 0, 2), word("你,好", 2, 4)],
+            window: (0, 4)
+        ))
+        // Latin stays one piece across the comma; CJK still splits after it.
+        XCTAssertEqual(pieces.map(\.text), ["hello,world", "你,", "好"])
+    }
+
     // MARK: Measured edge for single-Text lines
 
     func testTheEdgeLandsOnTheMeasuredGlyphs() throws {

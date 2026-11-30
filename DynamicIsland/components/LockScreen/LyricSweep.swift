@@ -191,6 +191,9 @@ enum LyricSweepPieces {
         var pieces: [LyricSweepPiece] = []
         var text = ""
         var segments: [(word: Int, characters: Int, start: Double, end: Double)] = []
+        // The last character that is not punctuation. Punctuation attaches to
+        // what it follows and must not hide it: in "你,hello" the switch from
+        // CJK to Latin is still a boundary after the comma.
         var previous: Character?
 
         func finishPiece(spaceAfter: Bool) {
@@ -233,7 +236,9 @@ enum LyricSweepPieces {
                 } else {
                     segments.append((index, 1, charStart, charEnd))
                 }
-                previous = character
+                if !character.isPunctuation {
+                    previous = character
+                }
             }
         }
         finishPiece(spaceAfter: false)
@@ -287,7 +292,9 @@ enum LyricSweepPieces {
 
     /// Whether `character`, following `previous` with no space between them,
     /// begins a new piece: any CJK character does, and so does the first
-    /// character after a CJK one. Punctuation never does.
+    /// character after a CJK one. Punctuation never does. `previous` is the
+    /// last character that is not punctuation, so punctuation in between
+    /// doesn't hide a switch of script.
     static func startsNewPiece(after previous: Character, at character: Character) -> Bool {
         guard !character.isPunctuation else { return false }
         return isUnspacedScript(character) || isUnspacedScript(previous)
