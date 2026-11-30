@@ -55,11 +55,20 @@ struct PinnedLyricsModifier: ViewModifier {
             context: context)
         // The current line's word timing, once per update rather than per
         // frame -- and only when the slot shows that very line.
+        let currentText = slots.first { $0.isCurrent }?.text ?? ""
         let currentPieces = LyricSweepPieces.timed(
             lineAt: musicManager.currentLyricIndex,
             in: musicManager.syncedLyrics,
             duration: musicManager.songDuration,
-            showing: slots.first { $0.isCurrent }?.text ?? ""
+            showing: currentText
+        )
+        // Measured in the face the row is drawn in, so the edge lands on the
+        // glyph being sung. The measurement is cached per text and face.
+        let currentTrack = LyricSweepTrack(
+            pieces: currentPieces,
+            text: currentText,
+            fontSize: PinnedLyricsView.fontSize,
+            weight: .medium
         )
         return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !musicManager.isPlaying || isContentHidden)) { timeline in
             VStack(spacing: 0) {
@@ -71,10 +80,11 @@ struct PinnedLyricsModifier: ViewModifier {
                         .truncationMode(.tail)
                         .contentTransition(.opacity)
                         .lyricSweep(
-                            // One Text, one gradient: follow the timed words
-                            // through its characters when the line has them.
-                            progress: LyricSweepPieces.characterProgress(
-                                slot.isCurrent ? currentPieces : nil,
+                            // One Text, one gradient: put its edge on the
+                            // timed word being sung when the line has them.
+                            progress: LyricSweepTrack.progress(
+                                slot.isCurrent ? currentTrack : nil,
+                                pieces: slot.isCurrent ? currentPieces : nil,
                                 at: musicManager.currentLyricSweepProgress(at: timeline.date)
                             ),
                             isCurrent: slot.isCurrent,

@@ -238,6 +238,52 @@ final class LyricSweepPiecesTests: XCTestCase {
         XCTAssertEqual(pieces.map(\.spaceAfter), [false, false, false, false, true, false])
     }
 
+    // MARK: Measured edge for single-Text lines
+
+    func testTheEdgeLandsOnTheMeasuredGlyphs() throws {
+        let text = "iiii WWWW"
+        let pieces = try XCTUnwrap(LyricSweepPieces.timed(
+            words: [word("iiii ", 0, 1), word("WWWW", 2, 3)],
+            window: (0, 4)
+        ))
+        let track = try XCTUnwrap(LyricSweepTrack(pieces: pieces, text: text, fontSize: 14, weight: .semibold))
+        let glyphs = try XCTUnwrap(LyricSweepTrack.glyphs(of: text, fontSize: 14, weight: .semibold))
+        XCTAssertEqual(glyphs.count, 8)
+
+        // "iiii" sung, holding in the gap: the edge rests at the end of the
+        // fourth "i" -- far short of the 5/9 a character count would give.
+        let afterFirstWord = track.edge(at: 0.375)
+        XCTAssertEqual(afterFirstWord, glyphs[3].end, accuracy: 0.0001)
+        XCTAssertLessThan(afterFirstWord, 0.3)
+        XCTAssertGreaterThan(LyricSweepPieces.characterProgress(pieces, at: 0.375), 0.5)
+
+        // Halfway through "WWWW": halfway across the measured "WW|WW".
+        XCTAssertEqual(track.edge(at: 0.625), glyphs[5].end, accuracy: 0.0001)
+        XCTAssertEqual(track.edge(at: 0), 0)
+        XCTAssertEqual(track.edge(at: 1), 1)
+    }
+
+    func testTheEdgeFallsBackWithoutAMatchingTrack() throws {
+        let pieces = try XCTUnwrap(LyricSweepPieces.timed(words: [word("ab ", 0, 1), word("cd", 3, 4)], window: (0, 4)))
+        // The text on screen is not the timed words: no track, counted instead.
+        XCTAssertNil(LyricSweepTrack(pieces: pieces, text: "something else", fontSize: 14, weight: .semibold))
+        XCTAssertEqual(LyricSweepTrack.progress(nil, pieces: pieces, at: 0.5), 3.0 / 5.0, accuracy: 0.0001)
+        // No word timing at all: plain line progress.
+        XCTAssertNil(LyricSweepTrack(pieces: nil, text: "ab cd", fontSize: 14, weight: .semibold))
+        XCTAssertEqual(LyricSweepTrack.progress(nil, pieces: nil, at: 0.42), 0.42)
+    }
+
+    func testMeasurementIsCachedPerTextAndFace() throws {
+        let first = try XCTUnwrap(LyricSweepTrack.glyphs(of: "Fly me", fontSize: 10, weight: .medium))
+        XCTAssertEqual(LyricSweepTrack.glyphs(of: "Fly me", fontSize: 10, weight: .medium), first)
+        // One span per non-space character, as fractions of the whole line.
+        XCTAssertEqual(first.count, 5)
+        XCTAssertEqual(first.first?.start ?? -1, 0, accuracy: 0.0001)
+        XCTAssertEqual(first.last?.end ?? 0, 1, accuracy: 0.0001)
+        for (earlier, later) in zip(first, first.dropFirst()) {
+            XCTAssertLessThanOrEqual(earlier.end, later.start + 0.0001)
+        }
+    }
 }
 
 private func assertFractions(_ lhs: [Double], _ rhs: [Double], accuracy: Double,

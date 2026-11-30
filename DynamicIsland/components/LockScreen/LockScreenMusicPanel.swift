@@ -1122,6 +1122,9 @@ struct LockScreenMusicPanel: View {
             duration: musicManager.songDuration,
             showing: line
         )
+        // Measured in the face the line is drawn in below, so the sweep's
+        // edge lands on the glyph being sung; cached per text and face.
+        let track = LyricSweepTrack(pieces: timedPieces, text: line, fontSize: fontSize, weight: .semibold)
 
         // Redraws each frame while playing so the highlight tracks the music
         // rather than stepping a whole line at a time.
@@ -1152,7 +1155,7 @@ struct LockScreenMusicPanel: View {
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .lyricSweep(
-                            progress: LyricSweepPieces.characterProgress(timedPieces, at: progress),
+                            progress: LyricSweepTrack.progress(track, pieces: timedPieces, at: progress),
                             isCurrent: true,
                             sung: widgetAppearance.primary(opacity: 1),
                             unsung: widgetAppearance.primary(opacity: 0.45),

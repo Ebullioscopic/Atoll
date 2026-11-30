@@ -8,6 +8,7 @@
  * (at your option) any later version.
  */
 
+import CoreText
 import Defaults
 import os
 import SwiftUI
@@ -268,8 +269,9 @@ enum LyricSweepPieces {
     }
 
     /// How far along its characters a line drawn as one `Text` should be lit,
-    /// for surfaces that sweep the whole line with a single gradient. Follows
-    /// the timed words; without them it is `lineProgress` unchanged.
+    /// counting characters rather than measuring them. `LyricSweepTrack` is
+    /// the measured version; this is its fallback for text it cannot match.
+    /// Without timed words it is `lineProgress` unchanged.
     static func characterProgress(_ pieces: [LyricSweepPiece]?, at lineProgress: Double) -> Double {
         guard let pieces, !pieces.isEmpty else { return lineProgress }
         var total = 0
@@ -314,6 +316,112 @@ enum LyricSweepPieces {
                 return false
             }
         }
+    }
+}
+
+/// Where the sweep's edge belongs on a timed line drawn as one `Text`.
+///
+/// The pinned strip and the lock screen paint a whole line with one gradient,
+/// whose position is a fraction of the line's width. Counting characters puts
+/// that edge in the wrong place in a proportional face -- after "iiii" it sits
+/// well inside "WWWW". So the line is measured once, glyph by glyph, with the
+/// font the view draws it in, and the sung characters are mapped onto those
+/// measured positions.
+///
+/// Measured as a single row. A view that wraps the line onto two rows still
+/// sweeps both rows together, as it always has; the edge then follows the
+/// line's measured length across the box rather than any one row.
+struct LyricSweepTrack {
+    /// One non-space character's left and right edge, as fractions of the
+    /// line's width.
+    struct Glyph: Equatable {
+        let start: Double
+        let end: Double
+    }
+
+    let pieces: [LyricSweepPiece]
+    let glyphs: [Glyph]
+
+    /// Pairs timed pieces with measured glyphs; nil unless they describe the
+    /// same characters, in the same order.
+    init?(pieces: [LyricSweepPiece], glyphs: [Glyph]) {
+        guard !pieces.isEmpty,
+              pieces.reduce(0, { $0 + $1.characterCount }) == glyphs.count
+        else { return nil }
+        self.pieces = pieces
+        self.glyphs = glyphs
+    }
+
+    /// Measures `text` as drawn in the system font at `fontSize` and `weight`.
+    /// Nil when the line has no timed pieces or they are not this text's.
+    init?(pieces: [LyricSweepPiece]?, text: String, fontSize: CGFloat, weight: Font.Weight) {
+        guard let pieces, !pieces.isEmpty,
+              pieces.map(\.text).joined() == String(text.filter { !$0.isWhitespace }),
+              let glyphs = Self.glyphs(of: text, fontSize: fontSize, weight: weight)
+        else { return nil }
+        self.init(pieces: pieces, glyphs: glyphs)
+    }
+
+    /// The gradient position for a single-`Text` line: measured when there
+    /// is a track, counted by characters when there are timed pieces that
+    /// could not be measured, and plain line progress for lines without
+    /// word timing.
+    static func progress(_ track: LyricSweepTrack?, pieces: [LyricSweepPiece]?, at lineProgress: Double) -> Double {
+        track?.edge(at: lineProgress) ?? LyricSweepPieces.characterProgress(pieces, at: lineProgress)
+    }
+
+    /// The gradient position for `lineProgress`: the measured x of the
+    /// character being sung, as a fraction of the line's width.
+    func edge(at lineProgress: Double) -> Double {
+        var lit = 0.0
+        for piece in pieces {
+            let local = piece.progress(at: lineProgress)
+            lit += local * Double(piece.characterCount)
+            // Pieces are sung in order, so nothing after an unfinished one
+            // has started.
+            if local < 1 { break }
+        }
+        guard lit > 0 else { return 0 }
+        let index = Int(lit)
+        guard index < glyphs.count else { return 1 }
+        let fraction = lit - Double(index)
+        // Between two words the edge rests where the last one ended, not
+        // past the space after it.
+        if fraction == 0 { return glyphs[index - 1].end }
+        let glyph = glyphs[index]
+        return glyph.start + (glyph.end - glyph.start) * fraction
+    }
+
+    private static let glyphCache = OSAllocatedUnfairLock(initialState: [String: [Glyph]]())
+
+    /// Each non-space character's span, measured once per text and face.
+    static func glyphs(of text: String, fontSize: CGFloat, weight: Font.Weight) -> [Glyph]? {
+        let key = "\(text)|\(fontSize)|\(weight)"
+        if let cached = glyphCache.withLock({ $0[key] }) { return cached }
+
+        let font = NSFont.systemFont(ofSize: fontSize, weight: weight.nsWeight)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+        guard width > 0 else { return nil }
+
+        var measured: [Glyph] = []
+        var offset = 0
+        for character in text {
+            let length = character.utf16.count
+            if !character.isWhitespace {
+                let start = CTLineGetOffsetForStringIndex(line, offset, nil)
+                let end = CTLineGetOffsetForStringIndex(line, offset + length, nil)
+                measured.append(Glyph(start: min(max(start / width, 0), 1), end: min(max(end / width, 0), 1)))
+            }
+            offset += length
+        }
+
+        let glyphs = measured
+        glyphCache.withLock { cache in
+            if cache.count > 200 { cache.removeAll() }
+            cache[key] = glyphs
+        }
+        return glyphs
     }
 }
 
