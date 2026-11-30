@@ -231,6 +231,37 @@ class ClipboardPanel: NSPanel {
         setContentSize(preferredSize)
     }
     
+    func positionNearNotch() {
+        guard let screen = NSScreen.main else { return }
+        
+        let screenFrame = screen.visibleFrame
+        let panelFrame = frame
+        
+        // Check if we have a saved position
+        if let savedPosition = getSavedPosition() {
+            let savedFrame = NSRect(origin: savedPosition, size: panelFrame.size)
+            if screenFrame.contains(savedFrame) {
+                setFrameOrigin(savedPosition)
+                return
+            }
+            // Merely intersecting is not enough: a position saved when the
+            // panel was narrower can now hang off the edge. Nudge it back
+            // inside rather than throwing the user's placement away.
+            if screenFrame.intersects(savedFrame) {
+                setFrameOrigin(
+                    ClipboardPanel.clampedOrigin(savedPosition, size: panelFrame.size, within: screenFrame)
+                )
+                return
+            }
+        }
+        
+        // Default to center of screen (not top center)
+        let xPosition = (screenFrame.width - panelFrame.width) / 2 + screenFrame.minX
+        let yPosition = (screenFrame.height - panelFrame.height) / 2 + screenFrame.minY
+        
+        setFrameOrigin(NSPoint(x: xPosition, y: yPosition))
+    }
+    
     /// Keeps a frame of `size` fully inside `bounds`, pinning to the origin
     /// edges if the panel is somehow larger than the visible frame.
     static func clampedOrigin(_ origin: NSPoint, size: NSSize, within bounds: NSRect) -> NSPoint {
@@ -240,6 +271,38 @@ class ClipboardPanel: NSPanel {
             x: min(max(origin.x, bounds.minX), maxX),
             y: min(max(origin.y, bounds.minY), maxY)
         )
+    }
+
+    /// Whether moving the panel remembers its place for the next opening.
+    /// Off while it opens at the pointer, so that placement doesn't overwrite
+    /// the one the user dragged it to.
+    var persistsPosition = true
+
+    private func getSavedPosition() -> NSPoint? {
+        let defaults = UserDefaults.standard
+        let x = defaults.double(forKey: "clipboardPanelPositionX")
+        let y = defaults.double(forKey: "clipboardPanelPositionY")
+        
+        // Check if we have valid saved coordinates (not default 0.0)
+        if x != 0.0 || y != 0.0 {
+            return NSPoint(x: x, y: y)
+        }
+        return nil
+    }
+    
+    private func saveCurrentPosition() {
+        let currentOrigin = frame.origin
+        let defaults = UserDefaults.standard
+        defaults.set(currentOrigin.x, forKey: "clipboardPanelPositionX")
+        defaults.set(currentOrigin.y, forKey: "clipboardPanelPositionY")
+    }
+    
+    override func setFrameOrigin(_ point: NSPoint) {
+        super.setFrameOrigin(point)
+        // Save position whenever it changes (user dragging)
+        if persistsPosition {
+            saveCurrentPosition()
+        }
     }
 
     /// Resolves the visible frame of the display containing `mouseLocation`,
@@ -361,6 +424,7 @@ struct ClipboardPanelView: View {
     @State private var selectedTab: ClipboardTab = .history
     @State private var searchText = ""
     @State private var hoveredItemId: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var filteredItems: [ClipboardItem] {
         let allItems = selectedTab == .history ? clipboardManager.regularHistory : clipboardManager.pinnedItems
@@ -415,7 +479,7 @@ struct ClipboardPanelView: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .onChange(of: navigation.selectedItemId) { _, newId in
                         guard let newId else { return }
-                        withAnimation(.easeOut(duration: 0.14)) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.14)) {
                             proxy.scrollTo(newId, anchor: .center)
                         }
                     }
@@ -479,6 +543,17 @@ struct ClipboardPanelHeader: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                         .focused($isSearchFieldFocused)
+                        // Type to search: the field takes the keyboard as soon
+                        // as the panel opens; arrows and Return still reach
+                        // the list through `ClipboardPanel.sendEvent`.
+                        .onAppear {
+                            DispatchQueue.main.async { isSearchFieldFocused = true }
+                        }
+                        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                            if note.object is ClipboardPanel {
+                                isSearchFieldFocused = true
+                            }
+                        }
 
                     if !searchText.isEmpty {
                         Button {
@@ -699,6 +774,13 @@ struct ClipboardPanelItemRow: View {
                 }
                 .font(.system(size: 10.5, weight: .medium))
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityHint(Text("Copies the item"))
+            .accessibilityAction {
+                onSelect()
+                copy()
+            }
 
             Spacer(minLength: 4)
 
@@ -865,6 +947,7 @@ private struct ClipboardRowActionButton: View {
             }
         }
         .help(help)
+        .accessibilityLabel(Text(LocalizedStringKey(help)))
     }
 
     private var resolvedTint: Color {

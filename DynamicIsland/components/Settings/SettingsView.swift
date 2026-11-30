@@ -9048,6 +9048,7 @@ struct ClipboardSettings: View {
     @Default(.clipboardHistorySize) var clipboardHistorySize
     @Default(.showClipboardIcon) var showClipboardIcon
     @Default(.clipboardDisplayMode) var clipboardDisplayMode
+    @Default(.clipboardPanelOpensAtPointer) var clipboardPanelOpensAtPointer
     @Default(.clipboardProvider) var clipboardProvider
 
     private func highlightID(_ title: String) -> String {
@@ -9203,6 +9204,12 @@ struct ClipboardSettings: View {
                         }
                         .settingsHighlight(id: highlightID("Display Mode"))
 
+                        if clipboardDisplayMode == .panel {
+                            Defaults.Toggle(key: .clipboardPanelOpensAtPointer) {
+                                Text("Open at pointer")
+                            }
+                        }
+
                         HStack {
                             Text("History Size")
                             Spacer()
@@ -9244,7 +9251,11 @@ struct ClipboardSettings: View {
                         case .popover:
                             Text("Popover mode shows clipboard as a dropdown attached to the clipboard button.")
                         case .panel:
-                            Text("Panel mode shows clipboard in a floating window at the mouse pointer.")
+                            if clipboardPanelOpensAtPointer {
+                                Text("Panel mode shows clipboard in a floating window at the mouse pointer, which closes when you click elsewhere.")
+                            } else {
+                                Text("Panel mode shows clipboard in a floating window near the notch.")
+                            }
                         case .separateTab:
                             Text("Separate Tab mode integrates Copied Items and Notes into a single view. If both are enabled, Notes appear on the right and Clipboard on the left.")
                         case .notchTab:

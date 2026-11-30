@@ -30,6 +30,10 @@
         }
       }
     },
+    "Copies the item" : {},
+    "Open at pointer" : {},
+    "Panel mode shows clipboard in a floating window at the mouse pointer, which closes when you click elsewhere." : {},
+    "Pin" : {},
     "Power input: %.1f W" : {
       "comment" : "Actual measured power; adapter capacity is not used as a substitute.",
       "localizations" : {
@@ -113,6 +117,7 @@
         }
       }
     },
+    "Unpin" : {},
     "When an Atoll timer ends, it rings for the selected duration, then stays silent for the selected interval. This repeats until you stop the timer. Changes also apply to an active reminder." : {
       "comment" : "Help text below the Atoll timer alert settings.",
       "extractionState" : "manual",

@@ -345,7 +345,7 @@ enum ThirdPartyCalendarApp: String, CaseIterable, Codable, Defaults.Serializable
 
 enum ClipboardDisplayMode: String, CaseIterable, Codable, Defaults.Serializable {
     case popover = "popover"     // Traditional popover attached to button
-    case panel = "panel"         // Floating panel at mouse pointer
+    case panel = "panel"         // Floating panel near notch
     case separateTab = "separateTab" // Separate tab in Dynamic Island (merges with Notes)
     case notchTab = "notchTab"   // Dedicated clipboard tab inside the notch (draggable items)
 
@@ -361,7 +361,7 @@ enum ClipboardDisplayMode: String, CaseIterable, Codable, Defaults.Serializable 
     var description: String {
         switch self {
         case .popover: return "Shows clipboard as a dropdown attached to the clipboard button"
-        case .panel: return "Shows clipboard in a floating panel at the mouse pointer"
+        case .panel: return "Shows clipboard in a floating panel near the notch"
         case .separateTab: return "Shows copied items in a separate tab within the Dynamic Island (merges with Notes if enabled)"
         case .notchTab: return "Shows copied items in a dedicated clipboard tab inside the notch; drag items straight out to other apps"
         }
@@ -1476,6 +1476,9 @@ extension Defaults.Keys {
     static let persistClipboardHistory = Key<Bool>("persistClipboardHistory", default: true)
     static let showClipboardIcon = Key<Bool>("showClipboardIcon", default: true)
     static let clipboardDisplayMode = Key<ClipboardDisplayMode>("clipboardDisplayMode", default: .panel)
+    /// Panel mode opens next to the mouse pointer and closes on a click
+    /// elsewhere. Off keeps the panel where it was last placed.
+    static let clipboardPanelOpensAtPointer = Key<Bool>("clipboardPanelOpensAtPointer", default: false)
     static let clipboardProvider = Key<ClipboardProvider>("clipboardProvider", default: .builtIn)
     
     // MARK: Cleaning Toggles

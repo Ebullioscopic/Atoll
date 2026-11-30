@@ -17,6 +17,7 @@
  */
 
 import AppKit
+import Defaults
 import SwiftUI
 
 class ClipboardPanelManager: ObservableObject {
@@ -73,8 +74,14 @@ class ClipboardPanelManager: ObservableObject {
         dismissingLocalClick = nil
         hideClipboardPanel() // Close any existing panel
 
+        let opensAtPointer = Defaults[.clipboardPanelOpensAtPointer]
         let panel = ClipboardPanel()
-        panel.positionNearMouse()
+        if opensAtPointer {
+            panel.persistsPosition = false
+            panel.positionNearMouse()
+        } else {
+            panel.positionNearNotch()
+        }
         panel.onClosePanel = { [weak self, weak panel] in
             guard let self, self.clipboardPanel === panel else { return }
             self.removeDismissMonitors()
@@ -90,7 +97,11 @@ class ClipboardPanelManager: ObservableObject {
         // Activate the app to ensure proper focus handling
         NSApp.activate(ignoringOtherApps: true)
 
-        installDismissMonitors(for: panel)
+        // A panel opened at the pointer is transient, like a menu; the
+        // default floating panel stays until it is closed.
+        if opensAtPointer {
+            installDismissMonitors(for: panel)
+        }
 
         // Ensure the panel becomes the key window for text input
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak panel] in

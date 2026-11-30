@@ -8,10 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Clipboard:** Panel mode now supports keyboard navigation with `↑`/`↓` and `⌃N`/`⌃P`, copying the selected item with `Return`, and closing with `Escape`. (#960)
+- **Clipboard:** The clipboard panel can be used from the keyboard: type to search, `↑`/`↓` (or `⌃N`/`⌃P`) to choose an item, `Return` to copy it and `Esc` to close. (#960)
+- **Clipboard:** New "Open at pointer" option opens the clipboard panel next to the mouse pointer on that display and closes it when you click elsewhere. (#960)
 
 ### Changed
-- **Clipboard:** Panel mode now opens at the current mouse pointer on the active display instead of the screen center and dismisses when clicking outside. (#960)
 
 ### Fixed
 - **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#957)
