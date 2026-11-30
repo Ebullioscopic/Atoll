@@ -74,7 +74,10 @@ struct LyricsLookupKey: Hashable {
 
     enum Recording: Hashable {
         case identifier(source: String, value: String)
-        case duration(TimeInterval?)
+        // Carries the source too: two players can report the same title,
+        // artist, album and length, and one's cached lyrics must not answer
+        // for the other -- Apple Music reads its own local lyrics first.
+        case duration(source: String, value: TimeInterval?)
     }
 
     init(title: String, artist: String, album: String, source: String,
@@ -87,7 +90,7 @@ struct LyricsLookupKey: Hashable {
             recording = .identifier(source: source, value: identifier)
         } else {
             // Whole seconds absorb insignificant provider precision differences.
-            recording = .duration(duration.isFinite && duration > 0 ? duration.rounded() : nil)
+            recording = .duration(source: source, value: duration.isFinite && duration > 0 ? duration.rounded() : nil)
         }
     }
 
@@ -1913,21 +1916,50 @@ class MusicManager: ObservableObject {
         let requestTitle = lookup.requestTitle
         let requestAlbum = lookup.requestAlbum
 
+        // The source of the update being handled. `bundleIdentifier` is only
+        // assigned after lyrics are prepared, so on the first Apple Music
+        // update it still named nothing and the local lyrics were skipped.
+        let source = lastArtworkBundleIdentifier ?? bundleIdentifier
+        // Only with the Apple Music source selected, which already scripts
+        // Music: under Now Playing this would raise a new Automation prompt.
+        let readsLocalLyrics = source == AppleMusicLocalLyrics.bundleIdentifier
+            && Defaults[.mediaController] == .appleMusic
+        let localTrack = AppleMusicLocalLyrics.Track(
+            title: songTitle,
+            artist: artistName,
+            album: album,
+            duration: songDuration.isFinite && songDuration > 0 ? songDuration : nil
+        )
+
         lyricsFetchTask = Task { [weak self] in
             guard let self else { return }
 
-            let lyrics = await LyricsProviderFallback.resolve(
-                primary: {
-                    try await self.fetchLyricsFromAPI(
-                        artist: requestArtist,
-                        title: requestTitle,
-                        album: requestAlbum
-                    )
-                },
-                fallback: {
-                    try await self.fetchLyricsFromNetEase(artist: requestArtist, title: requestTitle)
-                }
-            )
+            // Music's own lyrics for the track come first when it is the
+            // player. Timed ones are used outright; plain ones only when the
+            // online sources have nothing, so they never displace synced lyrics.
+            let local = readsLocalLyrics
+                ? await AppleMusicLocalLyrics.fetch(expecting: localTrack)
+                : nil
+            guard !Task.isCancelled else { return }
+
+            let online: LyricsResolution
+            if let local, local.availability == .timed {
+                online = local
+            } else {
+                online = await LyricsProviderFallback.resolve(
+                    primary: {
+                        try await self.fetchLyricsFromAPI(
+                            artist: requestArtist,
+                            title: requestTitle,
+                            album: requestAlbum
+                        )
+                    },
+                    fallback: {
+                        try await self.fetchLyricsFromNetEase(artist: requestArtist, title: requestTitle)
+                    }
+                )
+            }
+            let lyrics = (online.availability == .unavailable ? local : nil) ?? online
             guard !Task.isCancelled else { return }
 
             await MainActor.run {
