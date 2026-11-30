@@ -31,12 +31,60 @@ final class AppleMusicLocalLyricsTests: XCTestCase {
 
     private let track = AppleMusicLocalLyrics.Track(title: "Fly Me", artist: "Frank", album: "It Might as Well Be Swing")
 
-    private func reply(_ fields: [String]) -> NSAppleEventDescriptor {
+    private func reply(_ fields: [String], duration: Double? = nil) -> NSAppleEventDescriptor {
         let list = NSAppleEventDescriptor.list()
         for (index, field) in fields.enumerated() {
             list.insert(NSAppleEventDescriptor(string: field), at: index + 1)
         }
+        if let duration {
+            var value = duration
+            let real = NSAppleEventDescriptor(descriptorType: typeIEEE64BitFloatingPoint, bytes: &value, length: MemoryLayout<Double>.size)!
+            list.insert(real, at: fields.count + 1)
+        }
         return list
+    }
+
+    private let timedTrack = AppleMusicLocalLyrics.Track(title: "Fly Me", artist: "Frank", album: "It Might as Well Be Swing", duration: 148)
+    private let fields = ["Fly Me", "Frank", "It Might as Well Be Swing", "[00:12.00]Fly me"]
+
+    func testTheScriptChecksMusicIsRunningItself() async {
+        var script = ""
+        _ = await AppleMusicLocalLyrics.fetch(
+            expecting: track,
+            isMusicRunning: { true },
+            runScript: { source in
+                script = source
+                return nil
+            }
+        )
+        let check = script.range(of: "if application \"Music\" is running then")
+        let tell = script.range(of: "tell application \"Music\"")
+        XCTAssertNotNil(check, "The script must not reach Music without checking it is still running")
+        XCTAssertLessThan(try XCTUnwrap(check).lowerBound, try XCTUnwrap(tell).lowerBound)
+    }
+
+    func testSameRecordingWithinToleranceAnswers() async throws {
+        let resolution = await AppleMusicLocalLyrics.fetch(
+            expecting: timedTrack,
+            isMusicRunning: { true },
+            runScript: { _ in self.reply(self.fields, duration: 147.6) }
+        )
+        XCTAssertEqual(try XCTUnwrap(resolution).availability, .timed)
+    }
+
+    func testAnotherRecordingWithTheSameTagsDoesNotAnswer() async {
+        let resolution = await AppleMusicLocalLyrics.fetch(
+            expecting: timedTrack,
+            isMusicRunning: { true },
+            runScript: { _ in self.reply(self.fields, duration: 214) }
+        )
+        XCTAssertNil(resolution, "A different recording's lyrics would be cached under this one's key")
+    }
+
+    func testUnknownLengthOnEitherSideStillMatches() {
+        let noLength = AppleMusicLocalLyrics.Track(title: "Fly Me", artist: "Frank", album: "It Might as Well Be Swing")
+        XCTAssertTrue(noLength.matches(timedTrack))
+        XCTAssertTrue(timedTrack.matches(noLength))
     }
 
     func testNoScriptRunsWhenMusicIsNotRunning() async {

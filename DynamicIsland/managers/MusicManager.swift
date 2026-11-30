@@ -1921,7 +1921,12 @@ class MusicManager: ObservableObject {
         // update it still named nothing and the local lyrics were skipped.
         let source = lastArtworkBundleIdentifier ?? bundleIdentifier
         let readsLocalLyrics = source == AppleMusicLocalLyrics.bundleIdentifier
-        let localTrack = AppleMusicLocalLyrics.Track(title: songTitle, artist: artistName, album: album)
+        let localTrack = AppleMusicLocalLyrics.Track(
+            title: songTitle,
+            artist: artistName,
+            album: album,
+            duration: songDuration.isFinite && songDuration > 0 ? songDuration : nil
+        )
 
         lyricsFetchTask = Task { [weak self] in
             guard let self else { return }

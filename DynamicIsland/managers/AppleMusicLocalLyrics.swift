@@ -25,13 +25,26 @@ enum AppleMusicLocalLyrics {
         let title: String
         let artist: String
         let album: String
+        /// Length in seconds; nil when unknown. Tells apart two recordings
+        /// that share a title, artist and album.
+        var duration: TimeInterval? = nil
+
+        /// How far two reports of one recording's length may differ: the
+        /// player's own report and Music's `duration` are rounded differently.
+        static let durationTolerance: TimeInterval = 2
 
         func matches(_ other: Track) -> Bool {
             func same(_ lhs: String, _ rhs: String) -> Bool {
                 lhs.trimmingCharacters(in: .whitespaces)
                     .compare(rhs.trimmingCharacters(in: .whitespaces), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
             }
-            return same(title, other.title) && same(artist, other.artist) && same(album, other.album)
+            guard same(title, other.title), same(artist, other.artist), same(album, other.album) else { return false }
+            // Only compared when both sides know it: a missing length must not
+            // reject an otherwise matching track.
+            if let lhs = duration, let rhs = other.duration, lhs > 0, rhs > 0 {
+                return abs(lhs - rhs) <= Self.durationTolerance
+            }
+            return true
         }
     }
 
@@ -50,15 +63,23 @@ enum AppleMusicLocalLyrics {
         // script runs, not only when the lookup began.
         guard isMusicRunning() else { return nil }
 
+        // The script checks again itself: it runs later, on another task,
+        // and the running-applications cache only catches up with a quit
+        // asynchronously. `application "Music" is running` asks without
+        // launching it.
         let script = """
-        tell application "Music"
-            if player state is stopped then return {"", "", "", ""}
-            try
-                return {name of current track, artist of current track, album of current track, lyrics of current track}
-            on error
-                return {"", "", "", ""}
-            end try
-        end tell
+        if application "Music" is running then
+            tell application "Music"
+                if player state is stopped then return {"", "", "", "", 0}
+                try
+                    return {name of current track, artist of current track, album of current track, lyrics of current track, duration of current track}
+                on error
+                    return {"", "", "", "", 0}
+                end try
+            end tell
+        else
+            return {"", "", "", "", 0}
+        end if
         """
         guard let descriptor = try? await runScript(script),
               descriptor.numberOfItems >= 4,
@@ -67,12 +88,15 @@ enum AppleMusicLocalLyrics {
               let album = descriptor.atIndex(3)?.stringValue,
               let body = descriptor.atIndex(4)?.stringValue
         else { return nil }
+        let duration = descriptor.numberOfItems >= 5 ? descriptor.atIndex(5)?.doubleValue : nil
 
         // The track may have changed while the script ran -- possibly to
-        // another recording with the same title. Only the track the lookup
-        // started for may answer it, or its lyrics would be cached under the
-        // previous track's key.
-        guard Track(title: name, artist: artist, album: album).matches(track) else { return nil }
+        // another recording with the same title, artist and album, which only
+        // its length tells apart. Only the track the lookup started for may
+        // answer it, or its lyrics would be cached under the previous track's
+        // key.
+        let playing = Track(title: name, artist: artist, album: album, duration: duration)
+        guard playing.matches(track) else { return nil }
         return resolution(from: body)
     }
 
