@@ -280,15 +280,15 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .general, title: "Clean keyboard", keywords: ["cleaning", "lock keyboard", "wipe", "keys"], highlightID: SettingsTab.general.highlightID(for: "Clean keyboard")),
 
         // Live Activities
-        SettingsSearchEntry(tab: .liveActivities, title: "Enable Screen Recording Detection", keywords: ["screen recording", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Screen Recording Detection")),
-        SettingsSearchEntry(tab: .liveActivities, title: "Show Recording Indicator", keywords: ["recording indicator", "red dot"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Recording Indicator")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable screen recording detection", keywords: ["screen recording", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Screen Recording Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show recording indicator", keywords: ["recording indicator", "red dot"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Recording Indicator")),
         SettingsSearchEntry(tab: .liveActivities, title: "Recording Controls", keywords: ["screen recording", "stop button", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Controls")),
         SettingsSearchEntry(tab: .liveActivities, title: "Recording Hover Style", keywords: ["screen recording", "hover", "inline", "stop"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Hover Style")),
-        SettingsSearchEntry(tab: .liveActivities, title: "Enable Focus Detection", keywords: ["focus", "do not disturb", "dnd"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Focus Detection")),
-        SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Indicator", keywords: ["focus icon", "moon"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Indicator")),
-        SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Label", keywords: ["focus label", "text"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Label")),
-        SettingsSearchEntry(tab: .liveActivities, title: "Enable Camera Detection", keywords: ["camera", "privacy indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Camera Detection")),
-        SettingsSearchEntry(tab: .liveActivities, title: "Enable Microphone Detection", keywords: ["microphone", "privacy"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Microphone Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable Focus detection", keywords: ["focus", "do not disturb", "dnd"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Focus Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Focus indicator", keywords: ["focus icon", "moon"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Indicator")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Focus label", keywords: ["focus label", "text"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Label")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable camera detection", keywords: ["camera", "privacy indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Camera Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable microphone detection", keywords: ["microphone", "privacy"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Microphone Detection")),
         SettingsSearchEntry(tab: .liveActivities, title: "Enable music live activity", keywords: ["music", "now playing"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable music live activity")),
         SettingsSearchEntry(tab: .liveActivities, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable reminder live activity")),
 
@@ -4788,13 +4788,36 @@ struct LiveActivitiesSettings: View {
     var body: some View {
         Form {
             Section {
+                Toggle(
+                    "Enable music live activity",
+                    isOn: $coordinator.musicLiveActivityEnabled.animation()
+                )
+                .settingsHighlight(id: highlightID("Enable music live activity"))
+            } header: {
+                Text("Media Live Activity")
+            } footer: {
+                Text("Use the Media tab to configure sneak peek, lyrics, and floating media controls.")
+            }
+
+            Section {
+                Defaults.Toggle(key: .enableReminderLiveActivity) {
+                    Text("Enable reminder live activity")
+                }
+                .settingsHighlight(id: highlightID("Enable reminder live activity"))
+            } header: {
+                Text("Reminder Live Activity")
+            } footer: {
+                Text("Configure countdown style and lock screen widgets in the Calendar tab.")
+            }
+
+            Section {
                 Defaults.Toggle(key: .enableScreenRecordingDetection) {
-                    Text("Enable Screen Recording Detection")
+                    Text("Enable screen recording detection")
                 }
                 .settingsHighlight(id: highlightID("Enable Screen Recording Detection"))
 
                 Defaults.Toggle(key: .showRecordingIndicator) {
-                    Text("Show Recording Indicator")
+                    Text("Show recording indicator")
                 }
                 .disabled(!enableScreenRecordingDetection)
                 .settingsHighlight(id: highlightID("Show Recording Indicator"))
@@ -4828,9 +4851,7 @@ struct LiveActivitiesSettings: View {
                 .settingsHighlight(id: highlightID("Recording Hover Style"))
 
                 if recordingManager.isMonitoring {
-                    HStack {
-                        Text("Detection Status")
-                        Spacer()
+                    LabeledContent("Detection status") {
                         if recordingManager.isRecording {
                             HStack(spacing: 4) {
                                 Circle()
@@ -4846,7 +4867,7 @@ struct LiveActivitiesSettings: View {
                     }
                 }
             } header: {
-                Text("Screen Recording")
+                Text("Screen recording")
             } footer: {
                 Text("Uses event-driven private API for real-time screen recording detection")
             }
@@ -4866,18 +4887,18 @@ struct LiveActivitiesSettings: View {
                 }
 
                 Defaults.Toggle(key: .enableDoNotDisturbDetection) {
-                    Text("Enable Focus Detection")
+                    Text("Enable Focus detection")
                 }
                 .settingsHighlight(id: highlightID("Enable Focus Detection"))
 
                 Defaults.Toggle(key: .showDoNotDisturbIndicator) {
-                    Text("Show Focus Indicator")
+                    Text("Show Focus indicator")
                 }
                 .disabled(!enableDoNotDisturbDetection)
                 .settingsHighlight(id: highlightID("Show Focus Indicator"))
 
                 Defaults.Toggle(key: .showDoNotDisturbLabel) {
-                    Text("Show Focus Label")
+                    Text("Show Focus label")
                 }
                 .disabled(!enableDoNotDisturbDetection || focusIndicatorNonPersistent)
                 .help(focusIndicatorNonPersistent ? "Labels are forced to compact on/off text while brief toast mode is enabled." : "Show the active Focus name inside the indicator.")
@@ -4891,9 +4912,7 @@ struct LiveActivitiesSettings: View {
                 .help("When enabled, Focus appears briefly (on/off) and then collapses instead of staying visible.")
 
                 if doNotDisturbManager.isMonitoring {
-                    HStack {
-                        Text("Focus Status")
-                        Spacer()
+                    LabeledContent("Focus status") {
                         if doNotDisturbManager.isDoNotDisturbActive {
                             HStack(spacing: 4) {
                                 Circle()
@@ -4908,9 +4927,7 @@ struct LiveActivitiesSettings: View {
                         }
                     }
                 } else {
-                    HStack {
-                        Text("Focus Status")
-                        Spacer()
+                    LabeledContent("Focus status") {
                         Text("Disabled")
                             .foregroundColor(.secondary)
                     }
@@ -4923,7 +4940,7 @@ struct LiveActivitiesSettings: View {
 
             Section {
                 Defaults.Toggle(key: .enableCapsLockIndicator) {
-                    Text("Show Caps Lock Indicator")
+                    Text("Show Caps Lock indicator")
                 }
                 .settingsHighlight(id: highlightID("Show Caps Lock Indicator"))
 
@@ -4941,25 +4958,23 @@ struct LiveActivitiesSettings: View {
                 .disabled(!Defaults[.enableCapsLockIndicator])
                 .settingsHighlight(id: highlightID("Caps Lock color"))
             } header: {
-                Text("Caps Lock Indicator")
+                Text("Caps Lock indicator")
             } footer: {
                 Text("Adds a notch HUD when Caps Lock is enabled, with optional label and tint controls.")
             }
 
             Section {
                 Defaults.Toggle(key: .enableCameraDetection) {
-                    Text("Enable Camera Detection")
+                    Text("Enable camera detection")
                 }
                 .settingsHighlight(id: highlightID("Enable Camera Detection"))
                 Defaults.Toggle(key: .enableMicrophoneDetection) {
-                    Text("Enable Microphone Detection")
+                    Text("Enable microphone detection")
                 }
                 .settingsHighlight(id: highlightID("Enable Microphone Detection"))
 
                 if privacyManager.isMonitoring {
-                    HStack {
-                        Text("Camera Status")
-                        Spacer()
+                    LabeledContent("Camera status") {
                         if privacyManager.cameraActive {
                             HStack(spacing: 4) {
                                 Circle()
@@ -4974,9 +4989,7 @@ struct LiveActivitiesSettings: View {
                         }
                     }
 
-                    HStack {
-                        Text("Microphone Status")
-                        Spacer()
+                    LabeledContent("Microphone status") {
                         if privacyManager.microphoneActive {
                             HStack(spacing: 4) {
                                 Circle()
@@ -4992,32 +5005,9 @@ struct LiveActivitiesSettings: View {
                     }
                 }
             } header: {
-                Text("Privacy Indicators")
+                Text("Privacy indicators")
             } footer: {
                 Text("Shows green camera icon and yellow microphone icon when in use. Uses event-driven CoreAudio and CoreMediaIO APIs.")
-            }
-
-            Section {
-                Toggle(
-                    "Enable music live activity",
-                    isOn: $coordinator.musicLiveActivityEnabled.animation()
-                )
-                .settingsHighlight(id: highlightID("Enable music live activity"))
-            } header: {
-                Text("Media Live Activity")
-            } footer: {
-                Text("Use the Media tab to configure sneak peek, lyrics, and floating media controls.")
-            }
-
-            Section {
-                Defaults.Toggle(key: .enableReminderLiveActivity) {
-                    Text("Enable reminder live activity")
-                }
-                .settingsHighlight(id: highlightID("Enable reminder live activity"))
-            } header: {
-                Text("Reminder Live Activity")
-            } footer: {
-                Text("Configure countdown style and lock screen widgets in the Calendar tab.")
             }
         }
         .navigationTitle("Live Activities")
