@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 ### Changed
+- **Settings:** The Settings window looks and reads more like System Settings, with matching sidebar icons, tidier grouping and sentence-case section headings.
 
 ### Fixed
 - **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#957)

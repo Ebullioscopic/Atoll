@@ -75,10 +75,10 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general, .appearance:                                          return .core
         case .media, .liveActivities, .lockScreen, .devices:                 return .mediaAndDisplay
-        case .hudAndOSD, .battery:                                           return .system
+        case .hudAndOSD, .battery, .shortcuts:                               return .system
         case .timer, .calendar, .notes:                                      return .productivity
         case .clipboard, .screenAssistant, .colorPicker, .shelf,
-             .downloads, .shortcuts:                                         return .utilities
+             .downloads:                                                     return .utilities
         case .stats, .terminal:                                              return .developer
         case .extensions:                                                    return .integrations
         case .about:                                                         return .info
@@ -137,34 +137,59 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Icon tile colours, System Settings style: distinct hues within each
+    /// sidebar group so neighbouring rows never share a colour.
     var tint: Color {
         switch self {
-        case .general: return .blue
-        case .liveActivities: return .pink
+        case .general: return .gray
+        case .liveActivities: return .red
         case .appearance: return .purple
-        case .lockScreen: return .orange
-        case .media: return .green
-        case .devices: return Color(red: 0.1, green: 0.11, blue: 0.12)
-        case .extensions: return Color(red: 0.557, green: 0.353, blue: 0.957)
-        case .timer: return .red
-        case .calendar: return .cyan
-        case .hudAndOSD: return .indigo
-        case .battery: return Color(red: 0.202, green: 0.783, blue: 0.348, opacity: 1.000)
-        case .stats: return .teal
-        case .clipboard: return .mint
-        case .screenAssistant: return .pink
-        case .colorPicker: return .accentColor
-        case .downloads: return .gray
+        case .lockScreen: return .indigo
+        case .media: return .pink
+        case .devices: return .blue
+        case .extensions: return .indigo
+        case .timer: return .orange
+        case .calendar: return .red
+        case .hudAndOSD: return .cyan
+        case .battery: return .green
+        case .stats: return .green
+        case .clipboard: return .teal
+        case .screenAssistant: return .purple
+        case .colorPicker: return .pink
+        case .downloads: return .blue
         case .shelf: return .brown
-        case .shortcuts: return .orange
-        case .notes: return Color(red: 0.979, green: 0.716, blue: 0.153, opacity: 1.000)
-        case .terminal: return Color(red: 0.2, green: 0.8, blue: 0.4)
-        case .about: return .secondary
+        case .shortcuts: return .gray
+        case .notes: return .yellow
+        case .terminal: return Color(nsColor: .darkGray)
+        case .about: return .gray
         }
+    }
+
+    /// Experimental panes, marked with the same Beta badge used inside the panes.
+    var isBeta: Bool {
+        self == .downloads || self == .extensions
     }
 
     func highlightID(for title: String) -> String {
         "\(rawValue)-\(title)"
+    }
+}
+
+/// A pane's symbol on a tinted rounded square, as in System Settings.
+private struct SettingsTabIcon: View {
+    let tab: SettingsTab
+
+    var body: some View {
+        Image(systemName: tab.systemImage)
+            .font(.system(size: 12, weight: .medium))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(Color.white)
+            .frame(width: 22, height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(tab.tint.gradient)
+            )
+            .accessibilityHidden(true)
     }
 }
 
@@ -653,9 +678,6 @@ struct SettingsView: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 12)
 
-                Divider()
-                    .padding(.horizontal, 12)
-
                 List(selection: selectionBinding) {
                     ForEach(groupedFilteredTabs, id: \.group) { section in
                         Section {
@@ -676,7 +698,7 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 240)
-                .environment(\.defaultMinListRowHeight, 44)
+                .environment(\.defaultMinListRowHeight, 32)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } detail: {
@@ -758,62 +780,16 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func sidebarIcon(for tab: SettingsTab) -> some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        tab.tint.opacity(1),
-                        tab.tint.opacity(0.7)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .frame(width: 26, height: 26)
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.7)
-                    .blendMode(.plusLighter)
-            }
-            .shadow(color: tab.tint.opacity(0.35), radius: 2, x: 0, y: 1)
-            .overlay {
-                Image(systemName: tab.systemImage)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white)
-            }
-    }
-
-    @ViewBuilder
     private func sidebarRow(for tab: SettingsTab) -> some View {
-        HStack(spacing: 10) {
-            sidebarIcon(for: tab)
+        HStack(spacing: 8) {
+            SettingsTabIcon(tab: tab)
             Text(LocalizedStringKey(tab.title))
-            if tab == .downloads {
-                Spacer()
-                Text("BETA")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(Color.blue)
-                    )
-            } else if tab == .extensions {
-                Spacer()
-                Text("BETA")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(Color.blue)
-                    )
+            if tab.isBeta {
+                Spacer(minLength: 4)
+                customBadge(text: "Beta")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
     }
 
     private var availableTabs: [SettingsTab] {
@@ -831,17 +807,17 @@ struct SettingsView: View {
             // System
             .hudAndOSD,
             .battery,
-            // Productivity
-            .timer,
-            .calendar,
-            .notes,
-            // Utilities
-            .clipboard,
-            .screenAssistant,
-            .colorPicker,
-            .shelf,
-            .downloads,
             .shortcuts,
+            // Productivity
+            .calendar,
+            .timer,
+            .notes,
+            // Utilities (experimental panes last)
+            .clipboard,
+            .shelf,
+            .colorPicker,
+            .screenAssistant,
+            .downloads,
             // Developer
             .stats,
             .terminal,
@@ -955,14 +931,7 @@ struct SettingsView: View {
                         selectSuggestion(suggestion)
                     } label: {
                         HStack(spacing: 10) {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(suggestion.tab.tint)
-                                .frame(width: 28, height: 28)
-                                .overlay {
-                                    Image(systemName: suggestion.tab.systemImage)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Color.white)
-                                }
+                            SettingsTabIcon(tab: suggestion.tab)
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(LocalizedStringKey(suggestion.title))
@@ -987,7 +956,7 @@ struct SettingsView: View {
 
                     if suggestion.id != suggestions.last?.id {
                         Divider()
-                            .padding(.leading, 48)
+                            .padding(.leading, 42)
                     }
                 }
             }
