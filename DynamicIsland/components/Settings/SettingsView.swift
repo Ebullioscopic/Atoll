@@ -2449,7 +2449,7 @@ private struct HUDAndOSDSettingsView: View {
                             }
                         }
                     } header: {
-                        Text("Behavior & Style")
+                        Text("Behavior & style")
                     }
 
                     Section {
@@ -2459,9 +2459,8 @@ private struct HUDAndOSDSettingsView: View {
                         }
                         .pickerStyle(.menu)
 
-                        VStack(alignment: .leading) {
+                        Slider(value: $verticalHUDPadding, in: 0...100, step: 4) {
                             Text("Screen Padding: \(Int(verticalHUDPadding))px")
-                            Slider(value: $verticalHUDPadding, in: 0...100, step: 4)
                         }
                     } header: {
                         Text("Position")
@@ -2472,13 +2471,11 @@ private struct HUDAndOSDSettingsView: View {
                     }
 
                     Section {
-                        VStack(alignment: .leading) {
+                        Slider(value: $verticalHUDWidth, in: 24...80, step: 2) {
                             Text("Width: \(Int(verticalHUDWidth))px")
-                            Slider(value: $verticalHUDWidth, in: 24...80, step: 2)
                         }
-                        VStack(alignment: .leading) {
+                        Slider(value: $verticalHUDHeight, in: 100...500, step: 10) {
                             Text("Height: \(Int(verticalHUDHeight))px")
-                            Slider(value: $verticalHUDHeight, in: 100...500, step: 10)
                         }
                         Button("Reset to Default") {
                             verticalHUDWidth = 36
@@ -2540,13 +2537,11 @@ private struct HUDAndOSDSettingsView: View {
                     }
 
                     Section {
-                        VStack(alignment: .leading) {
+                        Slider(value: $circularHUDSize, in: 40...200, step: 5) {
                             Text("Size: \(Int(circularHUDSize))px")
-                            Slider(value: $circularHUDSize, in: 40...200, step: 5)
                         }
-                        VStack(alignment: .leading) {
+                        Slider(value: $circularHUDStrokeWidth, in: 2...16, step: 1) {
                             Text("Line Width: \(Int(circularHUDStrokeWidth))px")
-                            Slider(value: $circularHUDStrokeWidth, in: 2...16, step: 1)
                         }
                         Button("Reset to Default") {
                             circularHUDSize = 65
@@ -2780,9 +2775,7 @@ private struct ExternalDisplayIntegrationsSection: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                    HStack {
-                        Text("Status")
-                        Spacer()
+                    LabeledContent("Status") {
                         Text(providerStatusText)
                             .font(.caption)
                             .foregroundStyle(providerStatusColor)
@@ -2804,6 +2797,8 @@ private struct ExternalDisplayIntegrationsSection: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            } header: {
+                Text("External display integrations")
             } footer: {
                 if enableThirdPartyDDCIntegration {
                     Text("Atoll always listens to selected-provider brightness events, and listens to provider volume events only when external volume listener is enabled.")
@@ -3059,42 +3054,6 @@ struct HUD: View {
             }
 
             Section {
-                Defaults.Toggle(key: .useColorCodedVolumeDisplay) {
-                    Text("Color-coded volume display")
-                }
-                .disabled(colorCodingDisabled)
-                .settingsHighlight(id: highlightID("Color-coded volume display"))
-
-                if !colorCodingDisabled && (Defaults[.useColorCodedBatteryDisplay] || Defaults[.useColorCodedVolumeDisplay]) {
-                    Defaults.Toggle(key: .useSmoothColorGradient) {
-                        Text("Smooth color transitions")
-                    }
-                    .settingsHighlight(id: highlightID("Smooth color transitions"))
-                }
-
-                Defaults.Toggle(key: .showProgressPercentages) {
-                    Text("Show percentages beside progress bars")
-                }
-                .settingsHighlight(id: highlightID("Show percentages beside progress bars"))
-            } header: {
-                Text("Dynamic Island Progress Bars")
-            } footer: {
-                if colorCodingDisabled {
-                    Text("Color-coded fills and smooth gradients are unavailable in Segmented mode. Switch to Hierarchical or Gradient to adjust these options.")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                } else if Defaults[.useSmoothColorGradient] {
-                    Text("Smooth transitions blend Green (0–60%), Yellow (60–85%), and Red (85–100%) through the entire fill.")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                } else {
-                    Text("Discrete transitions snap between Green (0–60%), Yellow (60–85%), and Red (85–100%).")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                }
-            }
-
-            Section {
                 Picker("HUD style", selection: $inlineHUD) {
                     Text("Default")
                         .tag(false)
@@ -3132,6 +3091,43 @@ struct HUD: View {
                     Text("Appearance")
                 }
             }
+
+            Section {
+                Defaults.Toggle(key: .useColorCodedVolumeDisplay) {
+                    Text("Color-coded volume display")
+                }
+                .disabled(colorCodingDisabled)
+                .settingsHighlight(id: highlightID("Color-coded volume display"))
+
+                if !colorCodingDisabled && (Defaults[.useColorCodedBatteryDisplay] || Defaults[.useColorCodedVolumeDisplay]) {
+                    Defaults.Toggle(key: .useSmoothColorGradient) {
+                        Text("Smooth color transitions")
+                    }
+                    .settingsHighlight(id: highlightID("Smooth color transitions"))
+                }
+
+                Defaults.Toggle(key: .showProgressPercentages) {
+                    Text("Show percentages beside progress bars")
+                }
+                .settingsHighlight(id: highlightID("Show percentages beside progress bars"))
+            } header: {
+                Text("Dynamic Island progress bars")
+            } footer: {
+                if colorCodingDisabled {
+                    Text("Color-coded fills and smooth gradients are unavailable in Segmented mode. Switch to Hierarchical or Gradient to adjust these options.")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                } else if Defaults[.useSmoothColorGradient] {
+                    Text("Smooth transitions blend Green (0–60%), Yellow (60–85%), and Red (85–100%) through the entire fill.")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                } else {
+                    Text("Discrete transitions snap between Green (0–60%), Yellow (60–85%), and Red (85–100%).")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                }
+            }
+
         }
         .navigationTitle("Controls")
         .onAppear {
