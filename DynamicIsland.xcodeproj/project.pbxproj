@@ -11,6 +11,7 @@
 		6B8DE5BE065E4BFE9E531A74 /* MarqueeTextMeasurementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DC2ACF06B40405DB1A8F99E /* MarqueeTextMeasurementTests.swift */; };
 		178C4EBB63E3449B923997D0 /* LockScreenDisplayContextProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17B37667F763422E97DEEB49 /* LockScreenDisplayContextProviderTests.swift */; };
 		CE20A66A10514B5F971EEE48 /* BetterDisplayBrightnessMappingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2824CBC37ED44D88A5EB7EC5 /* BetterDisplayBrightnessMappingTests.swift */; };
+		435163EA675946E0AA0F6C0B /* RecordingStopControlArmingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19D855F80434F3D98D77F5D /* RecordingStopControlArmingTests.swift */; };
 		FF89E6AFBAC449C18A983E98 /* ProcessStatsThrottleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC08A284E2F84880BCBF9FA9 /* ProcessStatsThrottleTests.swift */; };
 		BF061D79877D4EF1805EEC39 /* WallpaperBackupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8717E453B88445FB87C5F2A /* WallpaperBackupTests.swift */; };
 		738C4EBB63E3449B923997D0 /* MenuBarClearanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EB37667F763422E97DEEB49 /* MenuBarClearanceTests.swift */; };
@@ -106,6 +107,7 @@
 		2137D0F9431A495AA62ACE96 /* NowPlayingPayloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingPayloadTests.swift; sourceTree = "<group>"; };
 		17B37667F763422E97DEEB49 /* LockScreenDisplayContextProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LockScreenDisplayContextProviderTests.swift; sourceTree = "<group>"; };
 		2824CBC37ED44D88A5EB7EC5 /* BetterDisplayBrightnessMappingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BetterDisplayBrightnessMappingTests.swift; sourceTree = "<group>"; };
+		F19D855F80434F3D98D77F5D /* RecordingStopControlArmingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingStopControlArmingTests.swift; sourceTree = "<group>"; };
 		CC08A284E2F84880BCBF9FA9 /* ProcessStatsThrottleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProcessStatsThrottleTests.swift; sourceTree = "<group>"; };
 		D8717E453B88445FB87C5F2A /* WallpaperBackupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WallpaperBackupTests.swift; sourceTree = "<group>"; };
 		567B546B35884741C48ED857 /* SystemNowPlayingProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemNowPlayingProbeTests.swift; sourceTree = "<group>"; };
@@ -284,6 +286,7 @@
 				C1DE0FAV0001000000000002 /* CiderFavoritingTests.swift */,
 				17B37667F763422E97DEEB49 /* LockScreenDisplayContextProviderTests.swift */,
 				2824CBC37ED44D88A5EB7EC5 /* BetterDisplayBrightnessMappingTests.swift */,
+				F19D855F80434F3D98D77F5D /* RecordingStopControlArmingTests.swift */,
 				CC08A284E2F84880BCBF9FA9 /* ProcessStatsThrottleTests.swift */,
 				D8717E453B88445FB87C5F2A /* WallpaperBackupTests.swift */,
 				2EB37667F763422E97DEEB49 /* MenuBarClearanceTests.swift */,
@@ -587,6 +590,7 @@
 				C1DE0FAV0001000000000001 /* CiderFavoritingTests.swift in Sources */,
 				178C4EBB63E3449B923997D0 /* LockScreenDisplayContextProviderTests.swift in Sources */,
 				CE20A66A10514B5F971EEE48 /* BetterDisplayBrightnessMappingTests.swift in Sources */,
+				435163EA675946E0AA0F6C0B /* RecordingStopControlArmingTests.swift in Sources */,
 				FF89E6AFBAC449C18A983E98 /* ProcessStatsThrottleTests.swift in Sources */,
 				BF061D79877D4EF1805EEC39 /* WallpaperBackupTests.swift in Sources */,
 				738C4EBB63E3449B923997D0 /* MenuBarClearanceTests.swift in Sources */,
