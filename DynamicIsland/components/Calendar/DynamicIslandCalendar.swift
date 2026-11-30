@@ -384,6 +384,11 @@ struct CalendarView: View {
     @Default(.hideAllDayEvents) private var hideAllDayEvents
     @Default(.hideCompletedReminders) private var hideCompletedReminders
 
+    /// The music player's title size, so the two headings read as one line.
+    static let titleFontSize = LyricsHeroMetrics.classicTitleFontSize
+    /// Level with the music player's title beside it.
+    static let titleTopInset = LyricsHeroMetrics.classicTitleTopInset
+
     var body: some View {
         VStack(spacing: 0) {
             // Compact-by-default date header: when collapsed it shows a single
@@ -405,15 +410,18 @@ struct CalendarView: View {
                             .fontWeight(.regular)
                             .foregroundColor(Color(white: 0.65))
                     } else {
+                        // The music player's title size, so the two
+                        // headings beside each other read as one line.
                         Text(selectedDate.formatted(.dateTime.weekday(.abbreviated))
                              + ", " + selectedDate.formatted(.dateTime.month(.abbreviated))
                              + " " + selectedDate.formatted(.dateTime.day()))
-                            .font(.subheadline)
-                            .fontWeight(.medium)
+                            .font(.system(size: Self.titleFontSize, weight: .medium))
                             .foregroundColor(.white)
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                 }
-                .frame(width: 72, alignment: .leading)
+                .frame(minWidth: 72, alignment: .leading)
 
                 ZStack {
                     WheelPicker(selectedDate: $selectedDate, config: Config())
@@ -437,7 +445,8 @@ struct CalendarView: View {
                 .clipped()
             }
             .padding(.horizontal, 4)
-            .padding(.top, 2)
+            // Level with the music player's title beside it.
+            .padding(.top, Self.titleTopInset)
             .contentShape(Rectangle())
             .onHover { inside in
                 withAnimation(.easeInOut(duration: 0.18)) {

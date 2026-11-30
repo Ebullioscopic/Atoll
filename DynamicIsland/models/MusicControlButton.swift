@@ -31,6 +31,9 @@ enum MusicControlButton: String, CaseIterable, Identifiable, Codable, Defaults.S
     case mediaOutput
     case airPlay
     case lyrics
+    /// Switches the home view between the large lyrics row and the classic
+    /// lyrics panel.
+    case lyricsLayout
     case likeTrack
     case seekBackward
     case seekForward
@@ -63,6 +66,7 @@ enum MusicControlButton: String, CaseIterable, Identifiable, Codable, Defaults.S
         .shuffle,
         .repeatMode,
         .lyrics,
+        .lyricsLayout,
         .likeTrack,
         .mediaOutput,
         .airPlay
@@ -103,6 +107,8 @@ enum MusicControlButton: String, CaseIterable, Identifiable, Codable, Defaults.S
             return String(localized: "AirPlay")
         case .lyrics:
             return String(localized: "Lyrics")
+        case .lyricsLayout:
+            return String(localized: "Lyrics Layout")
         case .likeTrack:
             return String(localized: "Favorite Song")
         case .seekBackward:
@@ -132,6 +138,8 @@ enum MusicControlButton: String, CaseIterable, Identifiable, Codable, Defaults.S
             return "airplayaudio"
         case .lyrics:
             return "quote.bubble"
+        case .lyricsLayout:
+            return "rectangle.split.3x1"
         case .likeTrack:
             return "heart"
         case .seekBackward:

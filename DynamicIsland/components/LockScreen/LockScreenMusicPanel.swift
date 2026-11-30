@@ -857,7 +857,8 @@ struct LockScreenMusicPanel: View {
         let seekInterval: TimeInterval = 10
 
         switch control {
-        case .none:
+        case .none, .lyricsLayout:
+            // The lyrics layout only applies to the standard notch player.
             Spacer(minLength: 0)
         case .playPause:
             playPauseButton

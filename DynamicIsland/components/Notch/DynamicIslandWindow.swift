@@ -61,6 +61,30 @@ class DynamicIslandWindow: NSPanel {
         ScreenCaptureVisibilityManager.shared.register(self, scope: .entireInterface)
     }
     
+    /// Keeps the notch centred on its screen whatever resizes the window.
+    ///
+    /// The app sizes and centres the window itself (`resizeWindow`), but the
+    /// hosting view also grows it when the content briefly needs more room --
+    /// switching to the wider lyrics layout, say -- and AppKit grows a window
+    /// from its left edge. The notch then sat off to the right until the next
+    /// explicit resize, usually not before it closed.
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(centredOnScreen(frameRect), display: flag)
+    }
+
+    private func centredOnScreen(_ rect: NSRect) -> NSRect {
+        // The screen the frame is going to, not necessarily the one the
+        // window is on now: positioning it on another display passes a frame
+        // already on that display.
+        let target = NSScreen.screens.max { lhs, rhs in
+            lhs.frame.intersection(rect).area < rhs.frame.intersection(rect).area
+        }
+        guard let target, !target.frame.intersection(rect).isEmpty else { return rect }
+        var centred = rect
+        centred.origin.x = (target.frame.midX - rect.width / 2).rounded()
+        return centred
+    }
+
     /// The notch's view model, so closing it can tell whether this window holds the keyboard.
     weak var notchViewModel: DynamicIslandViewModel?
 
@@ -92,4 +116,8 @@ func notchTabTakesKeyboardInput(_ view: NotchViews, arrowKeySeekEnabled: Bool) -
     case .stats, .llmUsage, .colorPicker:
         return false
     }
+}
+
+private extension CGRect {
+    var area: CGFloat { isNull ? 0 : width * height }
 }

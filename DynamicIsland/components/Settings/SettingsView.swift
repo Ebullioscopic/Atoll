@@ -332,6 +332,11 @@ private enum SettingsSearchIndex {
         // scrolls to nothing for anyone who has not turned them on yet -- which
         // is everyone, by default.
         SettingsSearchEntry(tab: .media, title: "Lyric highlight", keywords: ["lyrics", "highlight", "sweep", "gradient", "solid", "karaoke", "animation"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+        // Targets the lyrics toggle: the timing toggle only exists while
+        // lyrics are on, so pointing at it would find nothing to scroll to.
+        SettingsSearchEntry(tab: .media, title: "Word-by-word timing", keywords: ["lyrics", "word", "syllable", "karaoke", "netease", "yrc", "timing"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+        // The layout picker only exists while lyrics are on; target the toggle.
+        SettingsSearchEntry(tab: .media, title: "Lyrics layout", keywords: ["lyrics", "layout", "large", "classic", "panel", "apple music"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
         SettingsSearchEntry(tab: .media, title: "Side lyrics width", keywords: ["lyrics", "width", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics width")),
         SettingsSearchEntry(tab: .media, title: "Side lyrics horizontal offset", keywords: ["lyrics", "offset", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics horizontal offset")),
         SettingsSearchEntry(tab: .media, title: "Show live canvas in Dynamic Island", keywords: ["canvas", "live canvas", "album art", "dynamic island", "spotify canvas"], highlightID: SettingsTab.media.highlightID(for: "Show live canvas in Dynamic Island")),
@@ -3369,19 +3374,27 @@ struct Media: View {
     @Default(.lockScreenMusicFullscreenArtworkEnabled) private var lockScreenMusicFullscreenArtworkEnabled
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.autoHideInactiveNotchMediaPlayer) private var autoHideInactiveNotchMediaPlayer
-    @Default(.showCalendar) private var showCalendar
     @Default(.enableLyrics) private var enableLyrics
     @Default(.pinLyricsWhenClosed) private var pinLyricsWhenClosed
     @Default(.pinnedLyricContext) private var pinnedLyricContext
     @Default(.lyricHighlightStyle) private var lyricHighlightStyle
     @Default(.lyricsPanelWidth) private var lyricsPanelWidth
     @Default(.lyricsPanelOffset) private var lyricsPanelOffset
+    @Default(.lyricsLayout) private var lyricsLayout
+    @Default(.showCalendar) private var showCalendar
+    @Default(.showCalendarBesideMusicPlayer) private var showCalendarBesideMusicPlayer
     @Default(.visualizerBarCount) private var visualizerBarCount
     @Default(.enableWaveformScrubber) private var enableWaveformScrubber
     @Default(.colorExtractionMode) private var colorExtractionMode
     @Default(.parallaxEffectIntensity) private var parallaxEffectIntensity
 
     
+    /// Whether the calendar takes the space beside the player, which puts
+    /// the classic layout's lyrics on one line under the artist name.
+    private var calendarBesidePlayer: Bool {
+        showCalendar && showCalendarBesideMusicPlayer
+    }
+
     @ObservedObject private var musicManager = MusicManager.shared
 
     private var isAppleMusicActive: Bool {
@@ -3594,6 +3607,22 @@ struct Media: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .settingsHighlight(id: highlightID("Lyric highlight"))
+
+                    SettingsSegmentedPicker(
+                        "Layout",
+                        selection: $lyricsLayout,
+                        items: Array(LyricsLayoutStyle.allCases)
+                    ) { $0.localizedName }
+                    .settingsHighlight(id: highlightID("Lyrics layout"))
+
+                    Defaults.Toggle(key: .preferWordTimedLyrics) {
+                        Text("Word-by-word timing")
+                    }
+                    .settingsHighlight(id: highlightID("Word-by-word timing"))
+                    Text("When LRCLIB only times each line, also looks the track up on NetEase, whose lyrics often time every word. The highlight then follows the words as they are sung instead of estimating them.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {
@@ -3618,9 +3647,11 @@ struct Media: View {
                 }
 
                 Text(
-                    showCalendar
-                        ? "Lyrics sit on one line under the artist name, since the calendar is using the rest of the notch. Turn the calendar off to give them a full panel beside the player."
-                        : "Lyrics get their own panel beside the player. Turn the calendar on to move them under the artist name instead."
+                    lyricsLayout == .large
+                        ? "Lyrics get their own column between the player and the calendar, and the player switches to a compact layout to make room."
+                        : calendarBesidePlayer
+                            ? "Lyrics sit on one line under the artist name, since the calendar is using the rest of the notch. Turn the calendar off, or stop showing it beside the player, to give them a full panel."
+                            : "Lyrics get their own panel beside the player. Show the calendar beside the player to move them under the artist name instead."
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -3635,7 +3666,8 @@ struct Media: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                if enableLyrics && !enableMinimalisticUI && !showCalendar && showStandardMediaControls {
+                if enableLyrics && !enableMinimalisticUI && showStandardMediaControls
+                    && (lyricsLayout == .large || !calendarBesidePlayer) {
                     Slider(value: $lyricsPanelWidth, in: 180...420, step: 10) {
                         HStack {
                             Text("Side lyrics width")
@@ -3656,7 +3688,11 @@ struct Media: View {
                     }
                     .settingsHighlight(id: highlightID("Side lyrics horizontal offset"))
 
-                    Text("These controls apply when the calendar is disabled.")
+                    Text(
+                        lyricsLayout == .large
+                            ? "Moves and sizes the lyrics column. The calendar beside it makes room for the offset."
+                            : "These controls apply while the calendar is not beside the player."
+                    )
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -3872,6 +3908,7 @@ struct CalendarSettings: View {
     @Default(.calendarViewMode) var calendarViewMode: CalendarViewMode
     @Default(.showCalendarDatePicker) private var showCalendarDatePicker
     @Default(.enableLyrics) private var enableLyrics
+    @Default(.lyricsLayout) private var lyricsLayout
     @Default(.enableReminderLiveActivity) var enableReminderLiveActivity
     @Default(.reminderPresentationStyle) var reminderPresentationStyle
     @Default(.reminderLeadTime) var reminderLeadTime
@@ -3952,7 +3989,11 @@ struct CalendarSettings: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if enableLyrics && showCalendarBesideMusicPlayer {
-                    Text("Lyrics are on too, so the two share the notch and lyrics drop to a single line under the artist name.")
+                    Text(
+                        lyricsLayout == .large
+                            ? "Lyrics are on too, so the calendar sits to the right of the lyrics panel."
+                            : "Lyrics are on too, so the two share the notch and lyrics drop to a single line under the artist name."
+                    )
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

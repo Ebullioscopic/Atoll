@@ -261,6 +261,8 @@ struct MusicSlotConfigurationView: View {
             return musicManager.repeatMode == .off ? .primary : .red
         case .lyrics:
             return Defaults[.enableLyrics] ? .accentColor : .primary
+        case .lyricsLayout:
+            return Defaults[.lyricsLayout] == .large ? .accentColor : .primary
         case .likeTrack:
             return musicManager.isCurrentTrackLiked == true ? .accentColor : .primary
         default:

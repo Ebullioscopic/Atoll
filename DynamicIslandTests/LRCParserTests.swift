@@ -90,4 +90,59 @@ final class LRCParserTests: XCTestCase {
 
         XCTAssertEqual(lines.map(\.text), ["a", "b", "c"])
     }
+
+    func testEnhancedLRCWordTagsBecomeTimedWords() throws {
+        let lines = LRCParser.parse("[00:12.00]<00:12.00>Fly <00:12.80>me <00:13.20>to<00:14.00>")
+
+        let line = try XCTUnwrap(lines.first)
+        XCTAssertEqual(line.text, "Fly me to")
+        let words = try XCTUnwrap(line.words)
+        XCTAssertEqual(words.map(\.text), ["Fly ", "me ", "to"])
+        XCTAssertEqual(words[1].start, 12.8, accuracy: 0.0001)
+        XCTAssertEqual(words[2].end, 14.0, accuracy: 0.0001)
+    }
+
+    func testOpenLastWordEndsAtTheNextLine() throws {
+        let lines = LRCParser.parse("[00:12.00]<00:12.00>Fly <00:12.80>me\n[00:15.00]next")
+
+        let words = try XCTUnwrap(lines.first?.words)
+        XCTAssertEqual(words.last?.end ?? 0, 15.0, accuracy: 0.0001)
+        XCTAssertNil(lines.last?.words)
+    }
+
+    func testTextBeforeTheFirstWordTagIsKept() throws {
+        let lines = LRCParser.parse("[00:10.00]Hello <00:11.00>world<00:12.00>")
+
+        let line = try XCTUnwrap(lines.first)
+        XCTAssertEqual(line.text, "Hello world")
+        let words = try XCTUnwrap(line.words)
+        XCTAssertEqual(words.map(\.text), ["Hello ", "world"])
+        XCTAssertEqual(words[0].start, 10, accuracy: 0.0001)
+        XCTAssertEqual(words[0].end, 11, accuracy: 0.0001)
+    }
+
+    func testRepeatedLineTagsMoveTheWordTimings() throws {
+        let lines = LRCParser.parse("[00:10.00][00:20.00]<00:10.00>Hi<00:11.00>")
+
+        XCTAssertEqual(lines.count, 2)
+        let second = try XCTUnwrap(lines.last?.words?.first)
+        XCTAssertEqual(second.start, 20, accuracy: 0.0001)
+        XCTAssertEqual(second.end, 21, accuracy: 0.0001)
+        XCTAssertEqual(lines.first?.words?.first?.start ?? 0, 10, accuracy: 0.0001)
+    }
+
+    func testASpaceTimedOnItsOwnStillSeparatesWords() throws {
+        let lines = LRCParser.parse("[00:10.00]<00:10.00>Hello<00:11.00> <00:12.00>world<00:13.00>")
+        XCTAssertEqual(lines.first?.text, "Hello world")
+    }
+
+    func testRepeatSpacingIsMeasuredBeforeTheOffsetClamp() throws {
+        // +5 s offset pulls the first occurrence below zero; the repeat must
+        // still sit 10 s after where the first was written.
+        let lines = LRCParser.parse("[offset:+5000]\n[00:01.00][00:11.00]<00:01.00>Hi<00:02.00>")
+
+        let second = try XCTUnwrap(lines.last?.words?.first)
+        XCTAssertEqual(second.start, 6, accuracy: 0.0001)
+        XCTAssertEqual(second.end, 7, accuracy: 0.0001)
+    }
 }

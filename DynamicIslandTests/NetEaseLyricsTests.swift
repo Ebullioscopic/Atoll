@@ -150,12 +150,28 @@ final class NetEaseLyricsTests: XCTestCase {
         XCTAssertEqual(query.first { $0.name == "type" }?.value, "1")
     }
 
-    func testLyricRequestAsksForTheLRCOnly() throws {
+    func testLyricRequestAsksForTheLRCAndWordLyricsOnly() throws {
         let url = try XCTUnwrap(NetEaseLyrics.lyricURL(songID: 186016))
         let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-        XCTAssertEqual(query.map(\.name), ["id", "lv"])
+        XCTAssertEqual(query.map(\.name), ["id", "lv", "yv"])
         XCTAssertEqual(query.first { $0.name == "id" }?.value, "186016")
         XCTAssertEqual(query.first { $0.name == "lv" }?.value, "-1")
+        XCTAssertEqual(query.first { $0.name == "yv" }?.value, "-1")
+    }
+
+    func testWordLyricsWinOverTheLRC() {
+        let body = #"{"lrc":{"lyric":"[00:19.59]Fly me to the moon"},"yrc":{"lyric":"[19590,3570](19590,1770,0)Fly (21360,330,0)me"},"code":200}"#
+        let lines = NetEaseLyrics.parseResolution(Data(body.utf8)).lines
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines.first?.text, "Fly me")
+        XCTAssertEqual(lines.first?.words?.count, 2)
+    }
+
+    func testMissingWordLyricsFallBackToTheLRC() {
+        let body = #"{"lrc":{"lyric":"[00:19.59]Fly me to the moon"},"code":200}"#
+        let lines = NetEaseLyrics.parseResolution(Data(body.utf8)).lines
+        XCTAssertEqual(lines.first?.text, "Fly me to the moon")
+        XCTAssertNil(lines.first?.words)
     }
 
     func testEmptyQueryBuildsNoRequest() {

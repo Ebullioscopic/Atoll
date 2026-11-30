@@ -29,10 +29,23 @@ import SwiftUI
 // swiftlint:disable file_length
 
 // MARK: - Lyric Data Structures
+/// One sung word or syllable with its own timing, when the source has it.
+///
+/// `text` is kept exactly as served, trailing space included: the space is
+/// what tells a word boundary from two syllables of one word.
+struct LyricWord: Codable, Equatable {
+    let text: String
+    let start: TimeInterval
+    let end: TimeInterval
+}
+
 struct LyricLine: Identifiable, Codable, Equatable {
     let id = UUID()
     let timestamp: TimeInterval
     let text: String
+    /// Word-level timing, for sources that have it (NetEase's word-by-word
+    /// lyrics, enhanced LRC). Nil when only the line is timed.
+    let words: [LyricWord]?
     /// Whether `timestamp` means anything.
     ///
     /// Some tracks only have plain lyrics available, with no timings at all.
@@ -40,10 +53,11 @@ struct LyricLine: Identifiable, Codable, Equatable {
     /// nothing may pretend to know which line is being sung.
     let isTimed: Bool
 
-    init(timestamp: TimeInterval, text: String, isTimed: Bool = true) {
+    init(timestamp: TimeInterval, text: String, isTimed: Bool = true, words: [LyricWord]? = nil) {
         self.timestamp = timestamp
         self.text = text
         self.isTimed = isTimed
+        self.words = (words?.isEmpty ?? true) ? nil : words
     }
 
     /// Splits an untimed lyrics body into the lines it is written as.
@@ -63,6 +77,7 @@ struct LyricLine: Identifiable, Codable, Equatable {
     // lyrics parsed twice would otherwise never compare equal
     static func == (lhs: LyricLine, rhs: LyricLine) -> Bool {
         lhs.timestamp == rhs.timestamp && lhs.text == rhs.text && lhs.isTimed == rhs.isTimed
+            && lhs.words == rhs.words
     }
 }
 
@@ -74,7 +89,10 @@ struct LyricsLookupKey: Hashable {
 
     enum Recording: Hashable {
         case identifier(source: String, value: String)
-        case duration(TimeInterval?)
+        // Carries the source too: two players can report the same title,
+        // artist, album and length, and one's cached lyrics must not answer
+        // for the other -- Apple Music reads its own local lyrics first.
+        case duration(source: String, value: TimeInterval?)
     }
 
     init(title: String, artist: String, album: String, source: String,
@@ -87,7 +105,7 @@ struct LyricsLookupKey: Hashable {
             recording = .identifier(source: source, value: identifier)
         } else {
             // Whole seconds absorb insignificant provider precision differences.
-            recording = .duration(duration.isFinite && duration > 0 ? duration.rounded() : nil)
+            recording = .duration(source: source, value: duration.isFinite && duration > 0 ? duration.rounded() : nil)
         }
     }
 
@@ -754,6 +772,15 @@ class MusicManager: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // What was cached was resolved with or without asking NetEase for
+        // word timing, so drop it and look the current track up again.
+        Defaults.publisher(.preferWordTimedLyrics, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.refetchLyricsForPreferenceChange()
+            }
+            .store(in: &cancellables)
+
         // Observe Pear Desktop launch/terminate for auto-detection
         setupPearDesktopAutoDetection()
 
@@ -1065,7 +1092,22 @@ class MusicManager: ObservableObject {
         let shuffleChanged = state.isShuffled != self.isShuffled
         let repeatModeChanged = state.repeatMode != self.repeatMode
 
-        if timeChanged {
+        // A report sampled before a seek or a "back" was made describes where
+        // playback used to be; applying it would pull the progress bar and
+        // the lyrics back until the player's next report.
+        // Only a different track is exempt. New artwork alone is not: Apple
+        // Music republishes the position it read earlier when the catalog
+        // artwork arrives, and that position predates the seek just the same.
+        let trackChanged = titleChanged || artistChanged || albumChanged
+            || bundleChanged || contentIdentifierChanged || contentURLChanged
+        let predatesAnchor = !trackChanged && playbackAnchor.map { anchor in
+            Date() < anchor.holdUntil && state.lastUpdated < anchor.date
+        } ?? false
+        if !predatesAnchor {
+            playbackAnchor = nil
+        }
+
+        if timeChanged && !predatesAnchor {
             self.elapsedTime = state.currentTime
             // Update current lyric based on elapsed time
             self.updateCurrentLyric(for: state.currentTime)
@@ -1106,7 +1148,7 @@ class MusicManager: ObservableObject {
         // seconds apart during this work carried a byte-identical timestamp.
         // Nearly every one of those assignments was writing a value that had
         // not changed.
-        if state.lastUpdated != self.timestampDate {
+        if state.lastUpdated != self.timestampDate && !predatesAnchor {
             self.timestampDate = state.lastUpdated
         }
 
@@ -1685,6 +1727,10 @@ class MusicManager: ObservableObject {
 
     func previousTrack() {
         guard let controller = activeController else { return }
+        // Back always lands at the start: of this track when it restarts it,
+        // of the one before when it goes back. Show that now rather than when
+        // the player next reports in.
+        anchorPlayback(at: 0)
         Task {
             await MainActor.run {
                 beginManualTrackArtworkHandoff()
@@ -1694,10 +1740,32 @@ class MusicManager: ObservableObject {
     }
 
     func seek(to position: TimeInterval) {
+        anchorPlayback(at: position)
         Task {
             await activeController?.seek(to: position)
         }
     }
+
+    /// Moves the playback position to `position` straight away, ahead of the
+    /// player's own report, so the progress bar and the lyrics answer the
+    /// click immediately. The report that follows confirms or corrects it.
+    private func anchorPlayback(at position: TimeInterval) {
+        guard !isLiveStream else { return }
+        let clamped = songDuration > 0 ? min(max(0, position), songDuration) : max(0, position)
+        let now = Date()
+        elapsedTime = clamped
+        timestampDate = now
+        // Hold the anchor against reports sampled before it -- a read already
+        // in flight when the click came -- but only briefly, so a player whose
+        // reports never carry a newer sample time cannot freeze the position.
+        playbackAnchor = (now, now.addingTimeInterval(Self.playbackAnchorHold))
+        updateCurrentLyric(for: clamped)
+    }
+
+    /// The last position set ahead of the player's report, and until when
+    /// reports sampled before it are ignored.
+    private var playbackAnchor: (date: Date, holdUntil: Date)?
+    private static let playbackAnchorHold: TimeInterval = 1.5
 
     func seek(by offset: TimeInterval) {
         guard !isLiveStream else { return }
@@ -1790,6 +1858,23 @@ class MusicManager: ObservableObject {
         prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: Defaults[.enableLyrics])
     }
 
+    /// Drops what was cached under the previous setting and looks the current
+    /// track up again. Without the "Loading lyrics..." placeholder: the lines
+    /// on screen stay until the new ones replace them.
+    private func refetchLyricsForPreferenceChange() {
+        lyricsCache.removeAll()
+        lyricsCacheOrder.removeAll()
+        // A lookup already in flight was started under the old setting; stop
+        // it so the new one is not skipped as a repeat.
+        lyricsFetchTask?.cancel()
+        lyricsFetchTask = nil
+        lyricsFetchKey = nil
+        lyricsFetchID = nil
+        if Defaults[.enableLyrics] {
+            prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: false)
+        }
+    }
+
     private func handleLyricsPreferenceChange(isEnabled: Bool) {
         showLyrics = isEnabled
 
@@ -1872,21 +1957,43 @@ class MusicManager: ObservableObject {
         let requestTitle = lookup.requestTitle
         let requestAlbum = lookup.requestAlbum
 
+        // The source of the update being handled. `bundleIdentifier` is only
+        // assigned after lyrics are prepared, so on the first Apple Music
+        // update it still named nothing and the local lyrics were skipped.
+        let source = lastArtworkBundleIdentifier ?? bundleIdentifier
+        let readsLocalLyrics = source == AppleMusicLocalLyrics.bundleIdentifier
+        let localTrack = AppleMusicLocalLyrics.Track(title: songTitle, artist: artistName, album: album)
+
         lyricsFetchTask = Task { [weak self] in
             guard let self else { return }
 
-            let lyrics = await LyricsProviderFallback.resolve(
-                primary: {
-                    try await self.fetchLyricsFromAPI(
-                        artist: requestArtist,
-                        title: requestTitle,
-                        album: requestAlbum
-                    )
-                },
-                fallback: {
-                    try await self.fetchLyricsFromNetEase(artist: requestArtist, title: requestTitle)
-                }
-            )
+            // Music's own lyrics for the track come first when it is the
+            // player. Timed ones are used outright; plain ones only when the
+            // online sources have nothing, so they never displace synced lyrics.
+            let local = readsLocalLyrics
+                ? await AppleMusicLocalLyrics.fetch(expecting: localTrack)
+                : nil
+            guard !Task.isCancelled else { return }
+
+            let online: LyricsResolution
+            if let local, local.availability == .timed {
+                online = local
+            } else {
+                online = await LyricsProviderFallback.resolve(
+                    primary: {
+                        try await self.fetchLyricsFromAPI(
+                            artist: requestArtist,
+                            title: requestTitle,
+                            album: requestAlbum
+                        )
+                    },
+                    fallback: {
+                        try await self.fetchLyricsFromNetEase(artist: requestArtist, title: requestTitle)
+                    },
+                    prefersWordTiming: Defaults[.preferWordTimedLyrics]
+                )
+            }
+            let lyrics = (online.availability == .unavailable ? local : nil) ?? online
             guard !Task.isCancelled else { return }
 
             await MainActor.run {
@@ -2101,7 +2208,7 @@ class MusicManager: ObservableObject {
     /// the duration arrives and for streams that never report one -- so it answers
     /// zero however far playback has actually got, which pegs every lyric at the
     /// start of the track. Elapsed time is the better answer there.
-    private func lyricPlaybackPosition(at date: Date = Date()) -> TimeInterval {
+    func lyricPlaybackPosition(at date: Date = Date()) -> TimeInterval {
         // `estimatedPlaybackPosition` clamps to the duration, so a sender that
         // reports none -- a live stream, or a player that simply does not --
         // pins every estimate to zero and the lyrics stop moving between
@@ -2321,7 +2428,58 @@ extension MusicManager {
         }
     }
 
+    /// The album's colour, brightened enough to read on the notch.
+    var albumTint: Color {
+        Color(nsColor: avgColor).ensureMinimumBrightness(factor: 0.6)
+    }
+
+    /// Text tinted from the album when `tinting` (the player colour tinting
+    /// setting) is on, grey otherwise. The setting is passed in so a view
+    /// that reads it with `@Default` keeps redrawing when it changes.
+    func albumTint(tinting: Bool) -> Color {
+        tinting ? albumTint : .gray
+    }
+
+    /// The playing source's own brand colour, for text that names it -- or
+    /// nil when it has none worth showing: no brand colour of its own (the
+    /// accent colour stands in for those elsewhere), or one that is black or
+    /// white, which says nothing as a text colour on the notch.
+    var sourceBrandColor: Color? {
+        if let bundleIdentifier,
+           let color = Self.sourceBrandColor(forBundleIdentifier: bundleIdentifier) {
+            return color
+        }
+        return Self.sourceBrandColor(for: Defaults[.mediaController])
+    }
+
+    private static func sourceBrandColor(forBundleIdentifier bundleIdentifier: String) -> Color? {
+        switch bundleIdentifier {
+        case "com.apple.Music": return appleMusicPink
+        case "com.spotify.client": return spotifyGreen
+        case AmazonMusicController.bundleIdentifier: return amazonOrange
+        case NetEaseCloudMusicController.bundleIdentifier: return netEaseRed
+        case QQMusicController.bundleIdentifier: return qqMusicGreen
+        // TIDAL's brand is black and white.
+        default: return nil
+        }
+    }
+
+    private static func sourceBrandColor(for controller: MediaControllerType) -> Color? {
+        switch controller {
+        case .appleMusic: return appleMusicPink
+        case .spotify: return spotifyGreen
+        case .amazonMusic: return amazonOrange
+        case .youtubeMusic: return youTubeRed
+        case .netEaseCloudMusic: return netEaseRed
+        case .qqMusic: return qqMusicGreen
+        case .tidal, .cider, .nowPlaying: return nil
+        }
+    }
+
     private static let appleMusicPink = Color(red: 0.999, green: 0.171, blue: 0.331)
+    private static let youTubeRed = Color(red: 1.0, green: 0.0, blue: 0.0)
+    private static let netEaseRed = Color(red: 0.902, green: 0.0, blue: 0.149)
+    private static let qqMusicGreen = Color(red: 0.192, green: 0.761, blue: 0.486)
     private static let spotifyGreen = Color(red: 0.0, green: 0.857, blue: 0.302)
     private static let amazonOrange = Color(red: 1.0, green: 0.6, blue: 0.0)
 }

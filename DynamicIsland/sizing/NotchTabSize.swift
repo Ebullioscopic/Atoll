@@ -101,6 +101,10 @@ func notchTabContentSize(
 
     // Both of these no-op unless their own tab is the active one, so applying
     // them to every tab is the same as the per-tab returns they replaced.
+    size = lyricsRowAdjustedNotchSize(
+        from: size,
+        isHomeTabActive: view == .home && isNotchOpen
+    )
     size = inlineLyricsAdjustedNotchSize(
         from: size,
         isHomeTabActive: view == .home && isNotchOpen

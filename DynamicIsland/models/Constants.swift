@@ -486,6 +486,25 @@ enum PinnedLyricContext: Int, CaseIterable, Identifiable, Defaults.Serializable 
     }
 }
 
+/// How the home view lays lyrics out beside the player.
+enum LyricsLayoutStyle: String, CaseIterable, Identifiable, Defaults.Serializable {
+    /// The player, the lyrics and the calendar as three columns, with lyrics
+    /// animated the way Apple Music shows them.
+    case large = "Large"
+    /// The standard player with a lyrics panel beside it, or a single line
+    /// under the artist name while the calendar sits beside the player.
+    case classic = "Classic"
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        switch self {
+        case .large: return String(localized: "Large")
+        case .classic: return String(localized: "Classic")
+        }
+    }
+}
+
 enum LyricHighlightStyle: String, CaseIterable, Identifiable, Defaults.Serializable {
     case sweep = "Sweep"
     case gradient = "Gradient"
@@ -1631,6 +1650,11 @@ extension Defaults.Keys {
 
     /// Whether the sung line is swept or simply lit.
     static let lyricHighlightStyle = Key<LyricHighlightStyle>("lyricHighlightStyle", default: .sweep)
+    /// Also asks NetEase when LRCLIB only times lines, for lyrics timed word by word.
+    static let preferWordTimedLyrics = Key<Bool>("preferWordTimedLyrics", default: true)
+    /// How the home view shows lyrics: the large Apple Music-style row, or the
+    /// classic panel beside the standard player.
+    static let lyricsLayout = Key<LyricsLayoutStyle>("lyricsLayout", default: .large)
     /// Keeps the current line under the closed notch after the panel is gone.
     static let pinnedLyricContext = Key<PinnedLyricContext>("pinnedLyricContext", default: .current)
     static let pinLyricsWhenClosed = Key<Bool>("pinLyricsWhenClosed", default: false)

@@ -51,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lyrics:** The sung line is lit by a highlight that sweeps word by word in time with the music, with a Sweep or Solid setting; instrumental breaks show as music notes. (#755)
 - **Lyrics:** Pin the current line under the closed notch, with Current, 3-line or 5-line context and a stable height through intros and instrumental breaks. Off by default. (#806, #828)
 - **Lyrics:** When LRCLIB has nothing, lyrics are looked up in NetEase Cloud Music's catalogue, confirmed by duration. (#713, #812)
+- **Lyrics:** With lyrics on, the home view shows the player, the lyrics and the calendar side by side, and the lyrics move the way Apple Music shows them: words fill through a soft edge and lift as they are sung, held syllables swell and glow letter by letter, and lines spring into place. Hover a line to light it, click it to jump there, or scroll to browse.
+- **Lyrics:** Word-by-word lyrics from NetEase Cloud Music, and enhanced LRC word tags, time the highlight word by word. A "Word-by-word timing" setting also asks NetEase when LRCLIB only times lines. On by default.
+- **Lyrics:** With Apple Music, lyrics saved on the track itself are used first when they are timed.
 - **Lock Screen:** A volume slider sits under the playback controls, with an "Always show volume control" option; the volume keys move it while the Mac is locked. (#745, #770)
 - **Lock Screen:** The expanded player carries the whole song in its own lyrics column, scrolling to and sweeping the line being sung. (#496, #755)
 - **Lock Screen:** An option opens the lock screen player with large album art as soon as the Mac locks, without changing the wallpaper. Off by default. (#490)
@@ -124,6 +127,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings:** The lock screen reminder controls are disabled, with an explanation, while the reminder live activity is off. (#753)
 - **Settings:** Downloads settings explain what download detection covers. (#759)
 - **Lyrics:** Lyrics lookups fall through to the next provider when one fails, not only when it finds nothing. (#828)
+- **Lyrics:** Two lyrics layouts, switched from a button in the player or in Settings: Large, the lyrics column beside a compact player whose title and artist scroll together under the artwork; and Classic, the standard player with one lyric line under the artist, or the lyrics panel when the calendar is not beside it. Both use the same lyrics and the same Apple Music-style progress bar, and changing layout morphs the artwork, track info, progress bar and controls from one to the other.
+- **Media:** The glow behind the album artwork is evened out across covers: blue and purple artwork glows as clearly as red, and white artwork no longer glares.
+- **Media:** The large player names the source app in its own colour — Apple Music in red, Spotify in green — or a colour from the artwork for apps without one.
 - **LLM Usage:** The pricing table covers current Claude, GPT and Gemini models, and usage-log model IDs are matched more flexibly. (#811)
 - **LLM Usage:** Codex usage is priced by the model each session actually used. (#811)
 - **Localization:** French, Korean and Simplified Chinese are complete, and Spanish, Turkish and Dutch are improved. (#651, #666, #695, #703, #714, #789, #856, #911, #935)
@@ -186,6 +192,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lyrics:** Timed lyrics are preferred over untimed ones, and untimed lyrics are shown as separate lines.
 - **Lyrics:** The pinned strip no longer shows the previous song's lyrics, and an "instrumental" match for a different recording no longer stops the search. (#828)
 - **Lyrics:** Lines appear on time, keep moving on streams without a duration, clear when none is current, and scroll back to the top on a new track.
+- **Media:** With the notch open, Apple Music track changes and restarting a track show up straight away instead of after the notch is reopened, and seeking moves the progress bar and lyrics immediately.
 - **Lock Screen:** Lock screen widgets, artwork and overlays appear on the display set as main. (#374, #524, #945)
 - **Lock Screen:** Turning off weather no longer hides the other status widgets, and stops weather and location requests. (#523)
 - **Lock Screen:** Full-screen artwork no longer freezes Atoll on song changes or spikes memory past 1 GB. (#791, #866)
