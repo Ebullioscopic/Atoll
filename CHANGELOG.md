@@ -7,17 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-### Changed
-
 ### Fixed
 - **HUDs:** With BetterDisplay running, dragging its brightness slider to the top no longer drops the screen to minimum brightness. (#950)
 - **HUDs:** With BetterDisplay's brightness upscaling on, the brightness HUD shows the true level, such as 160%, instead of stopping at 100%. The bar fills at 100% and stays full. (#722)
 - **HUDs:** The screen recording stop button no longer stops a recording from a click that lands the moment it appears under the pointer. (#955)
 - **Settings:** Opening Lock Screen › Widgets no longer crashes Atoll on macOS 15. (#951)
-
-### Removed
 
 ## [3.0.0] - 2026-11-28
 
