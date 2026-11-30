@@ -54,7 +54,14 @@ func notchTabContentSize(
 
     switch view {
     case .timer:
-        size.height = 250 // Extra space for timer presets
+        size.height = TimerTabLayout.tabHeight(
+            baseHeight: baseSize.height,
+            closedNotchHeight: closedNotchHeight,
+            isTimerActive: TimerManager.shared.isTimerActive,
+            showsPresets: Defaults[.showTimerPresetsInNotchTab],
+            presetCount: Defaults[.timerPresets].count,
+            usesRuler: Defaults[.timerInputStyle] == .ruler
+        )
     case .notes:
         size.height = max(size.height, DynamicIslandViewCoordinator.shared.notesLayoutState.preferredHeight)
     case .clipboard:
@@ -74,10 +81,10 @@ func notchTabContentSize(
            let preferred = extensionMinimalisticPreferredHeight(baseSize: baseSize) {
             size.height = preferred
         } else if isNotchOpen, standaloneCalendarActive(), Defaults[.showCalendarDatePicker] {
-            // Gated on the open state: a closed notch draws nothing that needs
-            // the month's height, and sizing the window for it would leave a
-            // tall transparent slab over the top of the screen while the notch
-            // is a sliver. Opening does not depend on this -- the view model
+            // Gated on the open state for the SwiftUI content frame: a closed
+            // notch draws nothing that needs the month's height. The window
+            // asks as if open, so it does not resize as the notch opens or
+            // closes (#956). Opening does not depend on this -- the view model
             // computes the expanded target and applies it before it sets
             // `notchState`.
             size.height = max(size.height, Defaults[.calendarViewMode].notchHeight)
@@ -117,6 +124,74 @@ func notchTabContentSize(
         isStatsTabActive: view == .stats,
         secondRowProgress: statsSecondRowProgress
     )
+}
+
+/// The timer tab's height, shared by ``notchTabContentSize`` and
+/// ``NotchTimerView`` so the notch is as tall as the timer's columns and no
+/// taller. The tab used to ask for a flat 250pt whenever it was shown, and the
+/// view stretched its divider and preset list into that, leaving a band of
+/// empty notch under three presets.
+enum TimerTabLayout {
+    /// Notch height around the columns other than the header row: the gap
+    /// under the header and the view's and notch's bottom padding.
+    static let chromeHeight: CGFloat = 36
+    /// One preset card (44pt) plus its 2pt top and bottom row insets.
+    static let presetRowHeight: CGFloat = 48
+    /// Rows shown before the list scrolls; the half row shows there is more.
+    static let maxVisiblePresetRows: CGFloat = 3.5
+    /// The composer when its buttons sit under the duration fields (beside
+    /// the presets) and the ruler picker, both taller than the side-by-side
+    /// composer the standard height was laid out for.
+    static let stackedComposerHeight: CGFloat = 142
+
+    static func headerHeight(closedNotchHeight: CGFloat) -> CGFloat {
+        max(24, closedNotchHeight)
+    }
+
+    static func presetListHeight(count: Int) -> CGFloat {
+        min(CGFloat(max(count, 0)), maxVisiblePresetRows) * presetRowHeight
+    }
+
+    /// Height of the columns under the header. A running timer replaces the
+    /// composer and the presets with its own card, which fits the standard
+    /// height.
+    static func columnsHeight(
+        baseHeight: CGFloat,
+        closedNotchHeight: CGFloat,
+        isTimerActive: Bool,
+        showsPresets: Bool,
+        presetCount: Int,
+        usesRuler: Bool
+    ) -> CGFloat {
+        let header = headerHeight(closedNotchHeight: closedNotchHeight)
+        var height = max(130, baseHeight - header - chromeHeight)
+        guard !isTimerActive else { return height }
+        if showsPresets || usesRuler {
+            height = max(height, stackedComposerHeight)
+        }
+        if showsPresets {
+            height = max(height, presetListHeight(count: presetCount))
+        }
+        return height
+    }
+
+    static func tabHeight(
+        baseHeight: CGFloat,
+        closedNotchHeight: CGFloat,
+        isTimerActive: Bool,
+        showsPresets: Bool,
+        presetCount: Int,
+        usesRuler: Bool
+    ) -> CGFloat {
+        headerHeight(closedNotchHeight: closedNotchHeight) + chromeHeight + columnsHeight(
+            baseHeight: baseHeight,
+            closedNotchHeight: closedNotchHeight,
+            isTimerActive: isTimerActive,
+            showsPresets: showsPresets,
+            presetCount: presetCount,
+            usesRuler: usesRuler
+        )
+    }
 }
 
 @MainActor

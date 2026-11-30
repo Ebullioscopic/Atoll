@@ -22,4 +22,12 @@ final class TimerCountdownTests: XCTestCase {
         XCTAssertEqual(TimerCountdown.remainingSeconds(until: end, now: start.addingTimeInterval(60)), 0)
         XCTAssertEqual(TimerCountdown.remainingSeconds(until: end, now: start.addingTimeInterval(3_660)), -3_600)
     }
+
+    func testClosedActivityReservesTheWidestTimeForItsFormat() {
+        // Two-digit minutes and hours used to slide under the camera housing.
+        XCTAssertEqual(TimerLiveActivity.widestCountdownText(for: "9:59"), "00:00")
+        XCTAssertEqual(TimerLiveActivity.widestCountdownText(for: "12:34"), "00:00")
+        XCTAssertEqual(TimerLiveActivity.widestCountdownText(for: "1:02:03"), "00:00:00")
+        XCTAssertEqual(TimerLiveActivity.widestCountdownText(for: "-4:05"), "-00:00")
+    }
 }
