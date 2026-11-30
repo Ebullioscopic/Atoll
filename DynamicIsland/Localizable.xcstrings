@@ -94598,7 +94598,447 @@
     "Server API key" : {},
     "Sent only to the base URL above. Your OpenAI API key is only ever sent to OpenAI." : {},
     "Swipe between tabs" : {},
-    "Swipe two fingers left or right over the tab bar to move to the tab on that side. Swipes over the notch's content are unchanged." : {}
+    "Swipe two fingers left or right over the tab bar to move to the tab on that side. Swipes over the notch's content are unchanged." : {},
+    "Back" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retour"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "뒤로"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回"
+          }
+        }
+      }
+    },
+    "Welcome to Atoll" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bienvenue dans Atoll"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atoll에 오신 것을 환영합니다"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "欢迎使用 Atoll"
+          }
+        }
+      }
+    },
+    "Turn the notch into a home for what's happening on your Mac." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faites de l'encoche le centre de tout ce qui se passe sur votre Mac."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노치를 Mac에서 일어나는 모든 일을 한눈에 보는 공간으로 바꿔 보세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让刘海成为 Mac 上一切动态的归属。"
+          }
+        }
+      }
+    },
+    "Timers, downloads, Focus, and charging, right in the notch." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minuteurs, téléchargements, concentration et recharge, directement dans l'encoche."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "타이머, 다운로드, 집중 모드, 충전 상태를 노치에서 바로 확인하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "计时器、下载、专注模式和充电状态，尽在刘海之中。"
+          }
+        }
+      }
+    },
+    "See what's playing and control it without switching apps." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voyez ce qui est en cours de lecture et contrôlez-le sans changer d'app."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "앱을 전환하지 않고도 재생 중인 항목을 확인하고 제어하세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无需切换应用即可查看并控制正在播放的内容。"
+          }
+        }
+      }
+    },
+    "Volume, brightness, and battery alerts that blend into the notch." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Des alertes de volume, de luminosité et de batterie intégrées à l'encoche."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "노치에 자연스럽게 녹아드는 음량, 밝기, 배터리 알림."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "与刘海融为一体的音量、亮度和电池提示。"
+          }
+        }
+      }
+    },
+    "Shelf & Clipboard" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Étagère et presse-papiers"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선반 및 클립보드"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件架与剪贴板"
+          }
+        }
+      }
+    },
+    "Drop files on the notch and get back anything you copied." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déposez des fichiers sur l'encoche et retrouvez tout ce que vous avez copié."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일을 노치에 놓고, 복사한 항목을 언제든 다시 꺼내 쓰세요."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将文件拖到刘海上，随时找回您复制过的内容。"
+          }
+        }
+      }
+    },
+    "Step %lld of %lld" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Étape %1$lld sur %2$lld"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%2$lld단계 중 %1$lld단계"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %1$lld 步，共 %2$lld 步"
+          }
+        }
+      }
+    },
+    "Each permission turns on one feature. Skip any you don't need and allow them later in System Settings." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chaque autorisation active une fonctionnalité. Ignorez celles dont vous n'avez pas besoin et autorisez-les plus tard dans Réglages Système."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "각 권한은 하나의 기능을 켭니다. 필요 없는 권한은 건너뛰고 나중에 시스템 설정에서 허용할 수 있습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每项权限对应一项功能。不需要的可以跳过，之后可在“系统设置”中允许。"
+          }
+        }
+      }
+    },
+    "Replaces the system volume, brightness, and keyboard HUDs with Atoll's own." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remplace les HUD système de volume, de luminosité et de clavier par ceux d'Atoll."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 음량, 밝기, 키보드 HUD를 Atoll의 HUD로 대체합니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 Atoll 自己的 HUD 替换系统的音量、亮度和键盘 HUD。"
+          }
+        }
+      }
+    },
+    "Shows your upcoming events and reminders. Your data is never shared." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affiche vos prochains événements et rappels. Vos données ne sont jamais partagées."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다가오는 일정과 미리 알림을 표시합니다. 데이터는 절대 공유되지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示即将到来的日程和提醒事项。您的数据绝不会被共享。"
+          }
+        }
+      }
+    },
+    "Powers the mirror so you can check your look. Nothing is recorded or stored." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alimente le miroir pour vérifier votre apparence. Rien n'est enregistré ni conservé."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "거울 기능으로 모습을 확인할 수 있습니다. 아무것도 녹화하거나 저장하지 않습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于镜像功能，方便您查看仪容。不会录制或存储任何内容。"
+          }
+        }
+      }
+    },
+    "Allowed" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autorisé"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용됨"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已允许"
+          }
+        }
+      }
+    },
+    "Allow…" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许…"
+          }
+        }
+      }
+    },
+    "Choose a Layout" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choisissez une disposition"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "레이아웃 선택"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择布局"
+          }
+        }
+      }
+    },
+    "You can switch any time in Settings." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous pouvez changer à tout moment dans les réglages."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정에서 언제든지 변경할 수 있습니다."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "您可以随时在设置中切换。"
+          }
+        }
+      }
+    },
+    "Minimalistic" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Minimaliste"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미니멀"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "极简"
+          }
+        }
+      }
+    },
+    "Every feature: tabs, shelf, calendar, widgets, and more." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toutes les fonctionnalités : onglets, étagère, calendrier, widgets et plus encore."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "탭, 선반, 캘린더, 위젯 등 모든 기능."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部功能：标签页、文件架、日历、小组件等。"
+          }
+        }
+      }
+    },
+    "Just media and HUDs, with simpler animations." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uniquement les médias et les HUD, avec des animations plus simples."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "미디어와 HUD만, 더 단순한 애니메이션으로."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅保留媒体和 HUD，动画更简洁。"
+          }
+        }
+      }
+    }
   },
   "version" : "1.2"
 }

@@ -21,93 +21,86 @@
  */
 
 import SwiftUI
-import SwiftUIIntrospect
 
 struct WelcomeView: View {
-    var onGetStarted: (() -> Void)? = nil
     var body: some View {
-        ZStack(alignment: .top) {
-            ZStack {
-                Image("spotlight")
+        VStack(spacing: 0) {
+            Spacer(minLength: 28)
+
+            OnboardingHeader(
+                title: "Welcome to Atoll",
+                subtitle: "Turn the notch into a home for what's happening on your Mac."
+            ) {
+                Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .padding(.bottom)
-                    .blur(radius: 3)
-                    .offset(y: -5)
-                    .background(SparkleView().opacity(0.6))
-                VStack(spacing: 8) {
-                    Image("logo2")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: 100, height: 100)
-                        .padding(.bottom, 8)
-                    Text("Atoll")
-                        .font(.system(.largeTitle, design: .default))
-                        .fontWeight(.semibold)
-                    Text("Welcome")
-                        .font(.title)
-                        .foregroundStyle(.secondary)
-                        .padding(.bottom, 30)
-                    if false {
-                        Text("PRO")
-                            .font(.system(size: 18, design: .rounded))
-                            .fontWeight(.bold)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 3)
-                            .background(
-                                Capsule()
-                                    .fill(LinearGradient(colors: [.white.opacity(0.7), .white.opacity(0.3)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                    .strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0.7), location: 0.3), .init(color: .clear, location: 0.6)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                    .blendMode(.overlay)
-                            )
-                            .padding(.bottom, 30)
-                    }
-
-
-                    Button {
-                        onGetStarted?()
-                    } label: {
-                        Text("Get started")
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 6)
-                    }
-                    .buttonStyle(BorderedProminentButtonStyle())
-                    
-                    // Privacy Policy Link
-                    Button(action: {
-                        if let url = URL(string: "https://ebullioscopic.github.io/DynamicIsland/privacy-policy") {
-                            NSWorkspace.shared.open(url)
-                        }
-                    }) {
-                        Text("Privacy Policy")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 8)
-                }
-                .padding(.top)
+                    .interpolation(.high)
+                    .frame(width: 112, height: 112)
+                    .shadow(color: .black.opacity(0.18), radius: 8, y: 4)
             }
-            
-            Image("ebullioscopic")
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(height: 22)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .padding()
-                .padding(.bottom, 36)
-                .blendMode(.overlay)
+
+            VStack(alignment: .leading, spacing: 18) {
+                WelcomeFeatureRow(
+                    systemName: "waveform",
+                    tint: .orange,
+                    title: "Live Activities",
+                    detail: "Timers, downloads, Focus, and charging, right in the notch."
+                )
+                WelcomeFeatureRow(
+                    systemName: "music.note",
+                    tint: .pink,
+                    title: "Media",
+                    detail: "See what's playing and control it without switching apps."
+                )
+                WelcomeFeatureRow(
+                    systemName: "speaker.wave.2.fill",
+                    tint: .blue,
+                    title: "HUDs",
+                    detail: "Volume, brightness, and battery alerts that blend into the notch."
+                )
+                WelcomeFeatureRow(
+                    systemName: "tray.full.fill",
+                    tint: .teal,
+                    title: "Shelf & Clipboard",
+                    detail: "Drop files on the notch and get back anything you copied."
+                )
+            }
+            .frame(maxWidth: 420, alignment: .leading)
+            .padding(.top, 36)
+
+            Spacer(minLength: 20)
+
+            PrivacyPolicyLink()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .ignoresSafeArea()
-        .background {
-            VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
-                .ignoresSafeArea()
+        .padding(.horizontal, 40)
+        .padding(.top, 12)
+    }
+}
+
+private struct WelcomeFeatureRow: View {
+    let systemName: String
+    let tint: Color
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            OnboardingSymbolTile(systemName: systemName, tint: tint, size: 36)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.headline)
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
 #Preview {
     WelcomeView()
+        .frame(width: 580, height: 560)
 }

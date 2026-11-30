@@ -1729,7 +1729,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func showOnboardingWindow() {
         if onboardingWindowController == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 400, height: 600),
+                contentRect: NSRect(origin: .zero, size: OnboardingView.windowSize),
                 styleMask: [.titled, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
