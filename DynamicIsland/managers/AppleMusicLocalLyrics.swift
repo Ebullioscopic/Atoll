@@ -72,7 +72,15 @@ enum AppleMusicLocalLyrics {
             tell application "Music"
                 if player state is stopped then return {"", "", "", "", 0}
                 try
-                    return {name of current track, artist of current track, album of current track, lyrics of current track, duration of current track}
+                    -- One track for every field: each read of `current track`
+                    -- asks again, so a track change between reads would mix
+                    -- two tracks' fields. `t` keeps the one read first, and a
+                    -- different track by the end rejects the reply.
+                    set t to current track
+                    set trackID to persistent ID of t
+                    set reply to {name of t, artist of t, album of t, lyrics of t, duration of t}
+                    if persistent ID of current track is not trackID then return {"", "", "", "", 0}
+                    return reply
                 on error
                     return {"", "", "", "", 0}
                 end try

@@ -63,6 +63,24 @@ final class AppleMusicLocalLyricsTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(check).lowerBound, try XCTUnwrap(tell).lowerBound)
     }
 
+    func testTheScriptReadsEveryFieldFromOneTrack() async {
+        var script = ""
+        _ = await AppleMusicLocalLyrics.fetch(
+            expecting: track,
+            isMusicRunning: { true },
+            runScript: { source in
+                script = source
+                return nil
+            }
+        )
+        // Reading `current track` once per field would let a track change
+        // between reads mix two tracks into one reply.
+        XCTAssertTrue(script.contains("set t to current track"))
+        XCTAssertTrue(script.contains("{name of t, artist of t, album of t, lyrics of t, duration of t}"))
+        XCTAssertFalse(script.contains("name of current track"))
+        XCTAssertTrue(script.contains("if persistent ID of current track is not trackID then return"))
+    }
+
     func testSameRecordingWithinToleranceAnswers() async throws {
         let resolution = await AppleMusicLocalLyrics.fetch(
             expecting: timedTrack,
