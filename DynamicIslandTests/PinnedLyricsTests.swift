@@ -355,6 +355,13 @@ final class LyricsRecordingIdentityTests: XCTestCase {
         XCTAssertNotEqual(key(0), key(214))
     }
 
+    func testDurationFallbackIsSourceScoped() {
+        // Apple Music reads its own local lyrics first, so another player's
+        // cached lyrics for the same title and length must not answer for it.
+        XCTAssertNotEqual(key(214), key(214, source: "com.apple.Music"))
+        XCTAssertNotEqual(key(0), key(0, source: "com.apple.Music"))
+    }
+
     func testDurationOnlyChangeDoesNotReuseInstrumentalCache() {
         assertRecordingChange(firstDuration: 76, secondDuration: 214)
     }
