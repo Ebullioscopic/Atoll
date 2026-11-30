@@ -74,6 +74,36 @@ private let volumeControlTargets: Set<String> = [
     "mute",
 ]
 
+// MARK: - BetterDisplay Value Mapping
+
+/// Turns the levels BetterDisplay reports into the 0...1 scale the HUDs use, where 1 is the
+/// hardware maximum and brightness upscaling (HDR/XDR boost) goes above it.
+enum BetterDisplayBrightnessMapping {
+    /// Upper bound on a combined brightness reply, as a fraction of hardware maximum. Far above any
+    /// real boost, it only keeps a nonsensical reply from reaching the integer conversion in the HUD.
+    static let maximumPlausibleCombinedBrightness: Double = 100
+
+    /// An OSD payload's `value` out of `maxValue` (step counts), clamped to 0...1.
+    static func normalizedLevel(value: Double?, maxValue: Double?) -> CGFloat {
+        guard let value, value.isFinite else { return 0 }
+        let maxVal = maxValue ?? 1.0
+        guard maxVal.isFinite, maxVal > 0 else { return 0 }
+        return CGFloat(Swift.min(Swift.max(value / maxVal, 0), 1))
+    }
+
+    /// The reply to `get -combinedBrightness`, a fraction of hardware maximum that exceeds 1.0 while
+    /// upscaling is boosting the panel, or nil if it is not a usable number.
+    static func combinedBrightness(fromReply payload: String) -> CGFloat? {
+        guard let level = Double(payload.trimmingCharacters(in: .whitespacesAndNewlines)),
+              level.isFinite, level >= 0, level <= maximumPlausibleCombinedBrightness
+        else { return nil }
+        // Settle on a whole percent here, rounding halves to even as BetterDisplay does (37.5%
+        // reads 38, 62.5% reads 62), so the HUD's own rounding cannot land one off.
+        let percent = (level * 100).rounded(.toNearestOrEven)
+        return CGFloat(percent / 100)
+    }
+}
+
 // MARK: - BetterDisplay Manager
 
 /// Manages integration with the BetterDisplay app (waydabber.BetterDisplay).
@@ -92,10 +122,6 @@ final class BetterDisplayManager: ObservableObject {
     /// How long to wait for BetterDisplay to report the true combined brightness before falling back
     /// to the OSD payload's own `value / maxValue`. A reply normally arrives within a few milliseconds.
     private static let combinedBrightnessQueryTimeout: TimeInterval = 0.15
-
-    /// Upper bound on a combined brightness reply, as a fraction of hardware maximum. Far above any
-    /// real boost, it only keeps a nonsensical reply from reaching the integer conversion in the HUD.
-    private static let maximumPlausibleCombinedBrightness: Double = 100
 
     /// Staleness markers for combined-brightness replies still in flight. Each display has its own
     /// generation, bumped whenever a HUD is shown for it, so a reply is dropped once that display
@@ -278,7 +304,7 @@ final class BetterDisplayManager: ObservableObject {
     /// Route a decoded BetterDisplay OSD notification to the active Atoll HUD variant.
     private func routeOSDToHUD(_ osd: BetterDisplayOSDNotification) {
         let category = classifyControlTarget(osd.controlTarget, systemIconID: osd.systemIconID)
-        let normalizedValue = normalizeValue(osd.value, maxValue: osd.maxValue)
+        let normalizedValue = BetterDisplayBrightnessMapping.normalizedLevel(value: osd.value, maxValue: osd.maxValue)
         let targetScreen = resolveScreen(for: osd.displayID)
         let isExternalDisplay = isExternal(displayID: osd.displayID, resolvedScreen: targetScreen)
         let inferredMute = osd.controlTarget == "mute" || osd.systemIconID == 4
@@ -413,18 +439,11 @@ final class BetterDisplayManager: ObservableObject {
             parameters: ["displayID": String(displayID), "combinedBrightness": nil],
             timeout: Self.combinedBrightnessQueryTimeout
         ) { response in
-            guard response?.result == true,
-                  let payload = response?.payload,
-                  let level = Double(payload.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  level.isFinite, level >= 0, level <= Self.maximumPlausibleCombinedBrightness
-            else {
+            guard response?.result == true, let payload = response?.payload else {
                 completion(nil)
                 return
             }
-            // Settle on a whole percent here, rounding halves to even as BetterDisplay does (37.5%
-            // reads 38, 62.5% reads 62), so the HUD's own rounding cannot land one off.
-            let percent = (level * 100).rounded(.toNearestOrEven)
-            completion(CGFloat(percent / 100))
+            completion(BetterDisplayBrightnessMapping.combinedBrightness(fromReply: payload))
         }
     }
 
@@ -508,13 +527,6 @@ final class BetterDisplayManager: ObservableObject {
         }
     }
 
-    /// Normalize a BetterDisplay value (0...maxValue) to 0...1 range.
-    private func normalizeValue(_ value: Double?, maxValue: Double?) -> CGFloat {
-        guard let value else { return 0 }
-        let maxVal = maxValue ?? 1.0
-        guard maxVal > 0 else { return 0 }
-        return CGFloat(Swift.min(Swift.max(value / maxVal, 0), 1))
-    }
 
     // MARK: - Request API
 

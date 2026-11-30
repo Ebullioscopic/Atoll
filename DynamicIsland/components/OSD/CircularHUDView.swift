@@ -54,10 +54,8 @@ struct CircularHUDView: View {
                 .frame(width: size, height: size)
             
             // 2. Animated Progress Arc (Filled part)
-            // The arc saturates at 100% while the numeric label still shows the true value,
-            // so boosted brightness (>100%) fills the ring without overshooting it.
             Circle()
-                .trim(from: 0.15, to: 0.15 + (0.7 * min(max(value, 0), 1)))
+                .trim(from: 0.15, to: 0.15 + (0.7 * HUDLevel.fill(value)))
                 .stroke(strokeStyle, style: StrokeStyle(lineWidth: strokeWidth * 1.5, lineCap: .round))
                 .rotationEffect(.degrees(90))
                 .frame(width: size, height: size)
@@ -68,7 +66,7 @@ struct CircularHUDView: View {
                 let radius = size / 2
                 let trackWidth = strokeWidth * 1.5
                 let startAngle = 144.0
-                let currentAngle = startAngle + (252.0 * min(max(value, 0), 1))
+                let currentAngle = startAngle + (252.0 * HUDLevel.fill(value))
                 
                 let x = radius + radius * cos(currentAngle * .pi / 180)
                 let y = radius + radius * sin(currentAngle * .pi / 180)

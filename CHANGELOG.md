@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 ### Fixed
+- **HUDs:** With BetterDisplay's brightness upscaling on, the brightness HUD shows the true level, such as 160%, instead of stopping at 100%. The bar fills at 100% and stays full. (#722)
 
 ### Removed
 
@@ -154,7 +155,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **HUDs:** Vertical and circular HUDs no longer appear twice on one screen with multiple displays. (#419, #846)
 - **HUDs:** The keyboard backlight HUD appears for dedicated illumination keys, including keys remapped with Karabiner-Elements. (#276)
 - **HUDs:** With Lunar or BetterDisplay, Atoll handles the volume keys for outputs those apps can't control. (#465)
-- **HUDs:** With BetterDisplay's brightness upscaling on, the brightness HUD shows the true level, such as 160% on an XDR display, instead of stopping at 100%. The bar fills at 100% and stays full. (#948)
 - **HUDs:** Brightness keys no longer snap back after auto-brightness changes the level. (#737, #852)
 - **HUDs:** Media key interception retries until Accessibility is granted, which also keeps macOS 26's native volume HUD hidden. (#377, #601, #751)
 - **HUDs:** Switching off the custom OSD dismisses it immediately. (#785)
