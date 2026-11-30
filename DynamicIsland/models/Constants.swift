@@ -1476,6 +1476,9 @@ extension Defaults.Keys {
     static let persistClipboardHistory = Key<Bool>("persistClipboardHistory", default: true)
     static let showClipboardIcon = Key<Bool>("showClipboardIcon", default: true)
     static let clipboardDisplayMode = Key<ClipboardDisplayMode>("clipboardDisplayMode", default: .panel)
+    /// Panel mode opens next to the mouse pointer and closes on a click
+    /// elsewhere. Off keeps the panel where it was last placed.
+    static let clipboardPanelOpensAtPointer = Key<Bool>("clipboardPanelOpensAtPointer", default: false)
     static let clipboardProvider = Key<ClipboardProvider>("clipboardProvider", default: .builtIn)
     
     // MARK: Cleaning Toggles
