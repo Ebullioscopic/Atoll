@@ -9244,7 +9244,7 @@ struct ClipboardSettings: View {
                         case .popover:
                             Text("Popover mode shows clipboard as a dropdown attached to the clipboard button.")
                         case .panel:
-                            Text("Panel mode shows clipboard in a floating window near the notch.")
+                            Text("Panel mode shows clipboard in a floating window at the mouse pointer.")
                         case .separateTab:
                             Text("Separate Tab mode integrates Copied Items and Notes into a single view. If both are enabled, Notes appear on the right and Clipboard on the left.")
                         case .notchTab:

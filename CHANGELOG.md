@@ -8,8 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Clipboard:** Panel mode now supports keyboard navigation with `↑`/`↓` and `⌃N`/`⌃P`, copying the selected item with `Return`, and closing with `Escape`.
 
 ### Changed
+- **Clipboard:** Panel mode now opens at the current mouse pointer on the active display instead of the screen center and dismisses when clicking outside.
 
 ### Fixed
 - **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#957)
