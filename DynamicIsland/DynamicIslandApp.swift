@@ -882,6 +882,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.updateWindowSizeIfNeeded()
             }
             .store(in: &cancellables)
+
+        // The timer tab's height follows its presets and whether a timer is
+        // running. Both publishers fire before the value changes, so resize on
+        // the next turn of the run loop.
+        let timerTabHeightInputs: [AnyPublisher<Void, Never>] = [
+            TimerManager.shared.$isTimerActive.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.showTimerPresetsInNotchTab, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.timerPresets, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.timerInputStyle, options: []).map { _ in () }.eraseToAnyPublisher()
+        ]
+        Publishers.MergeMany(timerTabHeightInputs)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard self?.coordinator.currentView == .timer else { return }
+                    self?.updateWindowSizeForTabSwitch()
+                }
+            }
+            .store(in: &cancellables)
         
         // Observe stats settings changes - use debounced updates
         Defaults.publisher(.enableStatsFeature, options: []).sink { [weak self] _ in
