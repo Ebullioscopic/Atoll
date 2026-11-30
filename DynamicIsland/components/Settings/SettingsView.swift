@@ -5137,7 +5137,7 @@ struct Appearance: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } header: {
-                    Text("Display Style")
+                    Text("Display style")
                 }
             }
 
@@ -5151,7 +5151,7 @@ struct Appearance: View {
                 }
                 .settingsHighlight(id: highlightID("Enable colored spectrograms"))
                 Defaults.Toggle(key: .playerColorTinting) {
-                    Text("Enable colored spectograms")
+                    Text("Tint player with album art colors")
                 }
                 Defaults.Toggle(key: .lightingEffect) {
                     Text("Enable blur effect behind album art")
@@ -5336,7 +5336,7 @@ struct Appearance: View {
                 }
             } header: {
                 HStack(spacing: 0) {
-                    Text("Custom vizualizers (Lottie)")
+                    Text("Custom visualizers (Lottie)")
                     if !Defaults[.customVisualizers].isEmpty {
                         Text(" – \(Defaults[.customVisualizers].count)")
                             .foregroundStyle(.secondary)
@@ -5615,7 +5615,7 @@ struct Appearance: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         } header: {
-            Text("Tab Bar")
+            Text("Tab bar")
         }
         .onChange(of: tabBarPosition) { _, _ in
             // The leading rail and the header row need different widths.
@@ -5656,74 +5656,66 @@ struct Appearance: View {
                 }
             )
 
-            VStack(alignment: .leading, spacing: 10) {
-                Defaults.Toggle(key: .customizePhysicalNotchWidth) {
-                    Text("Customize physical notch width")
-                }
-                .onChange(of: customizePhysicalNotchWidth) {
-                    NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
-                }
-                .settingsHighlight(id: highlightID("Customize physical notch width"))
-                
-                Slider(
-                    value: closedWidthBinding,
-                    in: closedRange,
-                    step: 5
-                ) {
-                    HStack {
-                        Text("Closed notch / pill width")
-                        Spacer()
-                        Text("\(Int(closedNotchWidth)) px")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .settingsHighlight(id: highlightID("Closed notch / pill width"))
-
-                Divider().padding(.vertical, 4)
-
-                Slider(
-                    value: widthBinding,
-                    in: dynamicRange,
-                    step: 10
-                ) {
-                    HStack {
-                        Text("Expanded notch width")
-                        Spacer()
-                        Text("\(Int(openNotchWidth)) px")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .disabled(enableMinimalisticUI)
-                .settingsHighlight(id: highlightID("Expanded notch width"))
-
+            Defaults.Toggle(key: .customizePhysicalNotchWidth) {
+                Text("Customize physical notch width")
+            }
+            .onChange(of: customizePhysicalNotchWidth) {
+                NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
+            }
+            .settingsHighlight(id: highlightID("Customize physical notch width"))
+            
+            Slider(
+                value: closedWidthBinding,
+                in: closedRange,
+                step: 5
+            ) {
                 HStack {
-                    Text("\(tabCount) tab\(tabCount == 1 ? "" : "s") enabled · min \(Int(recommendedMin)) px")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("Closed notch / pill width")
                     Spacer()
-                    Button("Reset Width") {
-                        openNotchWidth = recommendedMin
-                    }
-                    .disabled(abs(openNotchWidth - recommendedMin) < 0.5)
-                    .buttonStyle(.bordered)
+                    Text("\(Int(closedNotchWidth)) px")
+                        .foregroundStyle(.secondary)
                 }
+            }
+            .settingsHighlight(id: highlightID("Closed notch / pill width"))
 
-                let description = enableMinimalisticUI
-                ? String(localized: "Expanded width adjustments apply only to the standard notch layout. Disable Minimalistic UI to edit this value.")
-                : String(localized: "Recommended minimum width adjusts automatically based on the number of enabled tabs.")
+            Slider(
+                value: widthBinding,
+                in: dynamicRange,
+                step: 10
+            ) {
+                HStack {
+                    Text("Expanded notch width")
+                    Spacer()
+                    Text("\(Int(openNotchWidth)) px")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(enableMinimalisticUI)
+            .settingsHighlight(id: highlightID("Expanded notch width"))
 
-                Text(description)
+            HStack {
+                Text("\(tabCount) tab\(tabCount == 1 ? "" : "s") enabled · min \(Int(recommendedMin)) px")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-            .onAppear {
-                enforceMinimumNotchWidth()
+                Spacer()
+                Button("Reset Width") {
+                    openNotchWidth = recommendedMin
+                }
+                .disabled(abs(openNotchWidth - recommendedMin) < 0.5)
+                .buttonStyle(.bordered)
             }
         } header: {
             HStack {
-                Text("Notch Width")
+                Text("Notch width")
                 customBadge(text: "Beta")
             }
+        } footer: {
+            Text(enableMinimalisticUI
+                ? String(localized: "Expanded width adjustments apply only to the standard notch layout. Disable Minimalistic UI to edit this value.")
+                : String(localized: "Recommended minimum width adjusts automatically based on the number of enabled tabs."))
+        }
+        .onAppear {
+            enforceMinimumNotchWidth()
         }
     }
 
