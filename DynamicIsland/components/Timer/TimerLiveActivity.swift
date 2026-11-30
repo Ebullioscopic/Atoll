@@ -110,8 +110,12 @@ struct TimerLiveActivity: View {
         return CGFloat(count) * inlineButtonSize + CGFloat(max(0, count - 1)) * inlineControlSpacing
     }
 
+    /// Space between the countdown's right-hand content and the outer edge.
+    private var rightTrailingInset: CGFloat { wingPadding / 2 - 9 }
+
     private var rightWingWidth: CGFloat {
-        var width = wingPadding
+        // Half the wing padding keeps the nearest content clear of the notch.
+        var width = wingPadding / 2 + rightTrailingInset
         if ringOnRight {
             width += ringWidth
         }
@@ -134,13 +138,34 @@ struct TimerLiveActivity: View {
         measureTextWidth(timerManager.timerName, font: systemFont(size: 12, weight: .medium))
     }
 
-    private var countdownTextWidth: CGFloat {
-        measureTextWidth(timerManager.formattedRemainingTime(), font: monospacedFont(size: 13, weight: .semibold))
+    /// Both wings take the wider side's width. The closed surface is centred
+    /// on the camera housing, so lopsided wings pushed the middle section off
+    /// it and put the start of the countdown underneath.
+    private var sideWingWidth: CGFloat {
+        max(leftWingWidth, rightWingWidth)
     }
 
+    private var countdownTextWidth: CGFloat {
+        measureTextWidth(timerManager.formattedRemainingTime(), font: countdownFont)
+    }
+
+    private var countdownFont: PlatformFont {
+        monospacedFont(size: 13, weight: .semibold)
+    }
+
+    /// Room for the widest time in the current format, so the wing holds still
+    /// as the digits change and fits 12:34 as well as 9:59.
     private var countdownWidth: CGFloat {
         guard showsCountdown else { return 0 }
-        return max(countdownTextWidth + 16, 72)
+        let widest = Self.widestCountdownText(for: timerManager.formattedRemainingTime())
+        return measureTextWidth(widest, font: countdownFont)
+    }
+
+    /// "9:59" -> "00:00", "1:02:03" -> "00:00:00", "-4:05" -> "-00:00".
+    nonisolated static func widestCountdownText(for text: String) -> String {
+        let sign = text.hasPrefix("-") ? "-" : ""
+        let fields = text.dropFirst(sign.count).split(separator: ":", omittingEmptySubsequences: false)
+        return sign + fields.map { String(repeating: "0", count: max(2, $0.count)) }.joined(separator: ":")
     }
 
     private var clampedProgress: Double {
@@ -276,7 +301,7 @@ struct TimerLiveActivity: View {
     @ViewBuilder
     private func leftWingView() -> some View {
         Color.clear
-            .frame(width: leftWingWidth, height: notchContentHeight)
+            .frame(width: sideWingWidth, height: notchContentHeight)
             .background(alignment: .leading) {
                 HStack(spacing: showsInfoSection ? 8 : 0) {
                     iconSection
@@ -299,7 +324,7 @@ struct TimerLiveActivity: View {
     @ViewBuilder
     private func rightWingView() -> some View {
         Color.clear
-            .frame(width: rightWingWidth, height: notchContentHeight)
+            .frame(width: sideWingWidth, height: notchContentHeight)
             .background(alignment: .trailing) {
                 HStack(spacing: 0) {
                     if ringOnRight {
@@ -314,8 +339,7 @@ struct TimerLiveActivity: View {
                             .padding(.leading, (ringOnRight || showsCountdown) ? inlineControlSpacing : 0)
                     }
                 }
-                // Tighter trailing margin so the countdown clears the notch region.
-                .padding(.trailing, wingPadding / 2 - 9)
+                .padding(.trailing, rightTrailingInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             }
     }

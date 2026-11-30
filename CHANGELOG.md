@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Media:** Refreshing the Apple Music track already showing keeps its catalog artwork instead of clearing it and looking it up again. (#957)
 - **Notch:** Reopening the notch soon after it closes no longer grows it from the middle of the screen with the 1 Month calendar, and closing no longer cuts the calendar off flat. (#956)
 - **Timer:** The Timer tab is only as tall as its presets need, without the empty band under them.
+- **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
 
 ### Removed
 
