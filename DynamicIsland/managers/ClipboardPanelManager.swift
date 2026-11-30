@@ -22,16 +22,35 @@ import SwiftUI
 class ClipboardPanelManager: ObservableObject {
     static let shared = ClipboardPanelManager()
 
-    /// Brief guard window after a local outside click dismisses the panel so
-    /// clicking the notch clipboard button to dismiss does not immediately
-    /// reopen on mouse-up.
-    static let localDismissToggleGuardInterval: TimeInterval = 0.25
+    /// Identifies the mouse-down event that dismissed the panel via a click in
+    /// another Atoll window, so its matching mouse-up release can be suppressed
+    /// from immediately toggling the panel back open.
+    struct LocalDismissClick: Equatable {
+        let eventNumber: Int
+        let windowNumber: Int
+        let buttonNumber: Int
+        let expectedMouseUpType: NSEvent.EventType
+
+        init?(mouseDownEvent event: NSEvent) {
+            let mouseUpType: NSEvent.EventType
+            switch event.type {
+            case .leftMouseDown: mouseUpType = .leftMouseUp
+            case .rightMouseDown: mouseUpType = .rightMouseUp
+            case .otherMouseDown: mouseUpType = .otherMouseUp
+            default: return nil
+            }
+            self.eventNumber = event.eventNumber
+            self.windowNumber = event.windowNumber
+            self.buttonNumber = event.buttonNumber
+            self.expectedMouseUpType = mouseUpType
+        }
+    }
 
     private var clipboardPanel: ClipboardPanel?
     private var globalMouseDownMonitor: Any?
     private var localMouseDownMonitor: Any?
     private var appResignObserver: NSObjectProtocol?
-    private var lastLocalOutsideClickDismissDate: Date?
+    private var dismissingLocalClick: LocalDismissClick?
 
     private init() {}
 
@@ -40,16 +59,18 @@ class ClipboardPanelManager: ObservableObject {
     }
 
     static func shouldSuppressToggle(
-        now: Date,
-        lastLocalOutsideClickDismissDate: Date?,
-        guardInterval: TimeInterval = localDismissToggleGuardInterval
+        currentEvent: NSEvent?,
+        dismissingClick: LocalDismissClick?
     ) -> Bool {
-        guard let lastDismiss = lastLocalOutsideClickDismissDate else { return false }
-        let elapsed = now.timeIntervalSince(lastDismiss)
-        return elapsed >= 0 && elapsed < guardInterval
+        guard let event = currentEvent, let click = dismissingClick else { return false }
+        return event.type == click.expectedMouseUpType
+            && event.eventNumber == click.eventNumber
+            && event.windowNumber == click.windowNumber
+            && event.buttonNumber == click.buttonNumber
     }
 
     func showClipboardPanel() {
+        dismissingLocalClick = nil
         hideClipboardPanel() // Close any existing panel
 
         let panel = ClipboardPanel()
@@ -90,11 +111,12 @@ class ClipboardPanelManager: ObservableObject {
         if let panel = clipboardPanel, panel.isVisible {
             hideClipboardPanel()
         } else {
-            if Self.shouldSuppressToggle(
-                now: Date(),
-                lastLocalOutsideClickDismissDate: lastLocalOutsideClickDismissDate
-            ) {
-                lastLocalOutsideClickDismissDate = nil
+            let shouldSuppress = Self.shouldSuppressToggle(
+                currentEvent: NSApp.currentEvent,
+                dismissingClick: dismissingLocalClick
+            )
+            dismissingLocalClick = nil
+            if shouldSuppress {
                 return
             }
             showClipboardPanel()
@@ -122,7 +144,7 @@ class ClipboardPanelManager: ObservableObject {
             guard let self, let panel else { return event }
             let isInsidePanel = event.window === panel || event.window?.parent === panel
             if !isInsidePanel {
-                self.lastLocalOutsideClickDismissDate = Date()
+                self.dismissingLocalClick = LocalDismissClick(mouseDownEvent: event)
                 self.hideClipboardPanel()
             }
             return event

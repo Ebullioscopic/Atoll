@@ -129,13 +129,22 @@ class ClipboardPanel: NSPanel {
         return true
     }
 
+    private var hasMarkedTextInFirstResponder: Bool {
+        (firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+    }
+
     /// Maps keyboard events to panel navigation actions so shortcuts work even
     /// while the search field's `NSTextView` field editor is first responder.
+    /// Returns `nil` while IME composition (`hasMarkedText`) is active so the
+    /// input method handles candidate navigation and commit/cancel keys.
     static func keyAction(
         keyCode: UInt16,
         charactersIgnoringModifiers: String?,
-        modifierFlags: NSEvent.ModifierFlags
+        modifierFlags: NSEvent.ModifierFlags,
+        hasMarkedText: Bool = false
     ) -> ClipboardPanelKeyAction? {
+        guard !hasMarkedText else { return nil }
+
         let modifiers = modifierFlags.intersection([.command, .option, .control, .shift])
 
         if modifiers.isEmpty {
@@ -164,7 +173,8 @@ class ClipboardPanel: NSPanel {
            let action = ClipboardPanel.keyAction(
                keyCode: event.keyCode,
                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
-               modifierFlags: event.modifierFlags
+               modifierFlags: event.modifierFlags,
+               hasMarkedText: hasMarkedTextInFirstResponder
            ) {
             switch action {
             case .moveDown:

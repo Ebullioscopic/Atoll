@@ -94,28 +94,146 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         XCTAssertEqual(ClipboardPanelNavigationModel.nextSelectedID(current: deleted, in: [a, b], direction: .up), b)
     }
 
-    func testToggleSuppressionGuardPreventsImmediateReopenAfterLocalOutsideClick() {
-        let dismissTime = Date(timeIntervalSince1970: 1_000)
+    func testKeyInterceptionYieldsWhileIMEMarkedTextIsActive() {
+        let arrowFlags: NSEvent.ModifierFlags = [.numericPad, .function]
 
+        XCTAssertNil(
+            ClipboardPanel.keyAction(keyCode: 125, charactersIgnoringModifiers: nil, modifierFlags: arrowFlags, hasMarkedText: true)
+        )
+        XCTAssertNil(
+            ClipboardPanel.keyAction(keyCode: 126, charactersIgnoringModifiers: nil, modifierFlags: arrowFlags, hasMarkedText: true)
+        )
+        XCTAssertNil(
+            ClipboardPanel.keyAction(keyCode: 45, charactersIgnoringModifiers: "n", modifierFlags: .control, hasMarkedText: true)
+        )
+        XCTAssertNil(
+            ClipboardPanel.keyAction(keyCode: 35, charactersIgnoringModifiers: "p", modifierFlags: .control, hasMarkedText: true)
+        )
+        XCTAssertNil(
+            ClipboardPanel.keyAction(keyCode: 36, charactersIgnoringModifiers: "\r", modifierFlags: [], hasMarkedText: true)
+        )
+        XCTAssertNil(
+            ClipboardPanel.keyAction(keyCode: 53, charactersIgnoringModifiers: "\u{1B}", modifierFlags: [], hasMarkedText: true)
+        )
+    }
+
+    func testToggleSuppressionMatchesSameClickMouseUpRegardlessOfHoldDuration() throws {
+        let downEvent = try XCTUnwrap(
+            NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: 100.0,
+                windowNumber: 42,
+                context: nil,
+                eventNumber: 77,
+                clickCount: 1,
+                pressure: 1.0
+            )
+        )
+        let dismissingClick = try XCTUnwrap(ClipboardPanelManager.LocalDismissClick(mouseDownEvent: downEvent))
+
+        // Fast release of the same click -> suppressed.
+        let fastUpEvent = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 100.05,
+            windowNumber: 42,
+            context: nil,
+            eventNumber: 77,
+            clickCount: 1,
+            pressure: 0.0
+        )
         XCTAssertTrue(
             ClipboardPanelManager.shouldSuppressToggle(
-                now: dismissTime.addingTimeInterval(0.08),
-                lastLocalOutsideClickDismissDate: dismissTime,
-                guardInterval: 0.25
+                currentEvent: fastUpEvent,
+                dismissingClick: dismissingClick
             )
+        )
+
+        // Long press (2.5 seconds later) of the same click -> still suppressed.
+        let longPressUpEvent = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 102.5,
+            windowNumber: 42,
+            context: nil,
+            eventNumber: 77,
+            clickCount: 1,
+            pressure: 0.0
+        )
+        XCTAssertTrue(
+            ClipboardPanelManager.shouldSuppressToggle(
+                currentEvent: longPressUpEvent,
+                dismissingClick: dismissingClick
+            )
+        )
+
+        // Unrelated subsequent click (different eventNumber) -> not suppressed.
+        let nextClickUpEvent = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 100.10,
+            windowNumber: 42,
+            context: nil,
+            eventNumber: 78,
+            clickCount: 1,
+            pressure: 0.0
         )
         XCTAssertFalse(
             ClipboardPanelManager.shouldSuppressToggle(
-                now: dismissTime.addingTimeInterval(0.30),
-                lastLocalOutsideClickDismissDate: dismissTime,
-                guardInterval: 0.25
+                currentEvent: nextClickUpEvent,
+                dismissingClick: dismissingClick
             )
+        )
+
+        // Unrelated window -> not suppressed.
+        let otherWindowUpEvent = NSEvent.mouseEvent(
+            with: .leftMouseUp,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 100.05,
+            windowNumber: 99,
+            context: nil,
+            eventNumber: 77,
+            clickCount: 1,
+            pressure: 0.0
         )
         XCTAssertFalse(
             ClipboardPanelManager.shouldSuppressToggle(
-                now: dismissTime,
-                lastLocalOutsideClickDismissDate: nil,
-                guardInterval: 0.25
+                currentEvent: otherWindowUpEvent,
+                dismissingClick: dismissingClick
+            )
+        )
+
+        // Keyboard shortcut right after outside click -> not suppressed.
+        let keyEvent = NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: [.command, .shift],
+            timestamp: 100.05,
+            windowNumber: 42,
+            context: nil,
+            characters: "v",
+            charactersIgnoringModifiers: "v",
+            isARepeat: false,
+            keyCode: 9
+        )
+        XCTAssertFalse(
+            ClipboardPanelManager.shouldSuppressToggle(
+                currentEvent: keyEvent,
+                dismissingClick: dismissingClick
+            )
+        )
+
+        // No prior dismissing click -> not suppressed.
+        XCTAssertFalse(
+            ClipboardPanelManager.shouldSuppressToggle(
+                currentEvent: fastUpEvent,
+                dismissingClick: nil
             )
         )
     }
