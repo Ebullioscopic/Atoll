@@ -1065,7 +1065,22 @@ class MusicManager: ObservableObject {
         let shuffleChanged = state.isShuffled != self.isShuffled
         let repeatModeChanged = state.repeatMode != self.repeatMode
 
-        if timeChanged {
+        // A report sampled before a seek or a "back" was made describes where
+        // playback used to be; applying it would pull the progress bar and
+        // the lyrics back until the player's next report.
+        // Only a different track is exempt. New artwork alone is not: Apple
+        // Music republishes the position it read earlier when the catalog
+        // artwork arrives, and that position predates the seek just the same.
+        let trackChanged = titleChanged || artistChanged || albumChanged
+            || bundleChanged || contentIdentifierChanged || contentURLChanged
+        let predatesAnchor = !trackChanged && playbackAnchor.map { anchor in
+            Date() < anchor.holdUntil && state.lastUpdated < anchor.date
+        } ?? false
+        if !predatesAnchor {
+            playbackAnchor = nil
+        }
+
+        if timeChanged && !predatesAnchor {
             self.elapsedTime = state.currentTime
             // Update current lyric based on elapsed time
             self.updateCurrentLyric(for: state.currentTime)
@@ -1106,7 +1121,7 @@ class MusicManager: ObservableObject {
         // seconds apart during this work carried a byte-identical timestamp.
         // Nearly every one of those assignments was writing a value that had
         // not changed.
-        if state.lastUpdated != self.timestampDate {
+        if state.lastUpdated != self.timestampDate && !predatesAnchor {
             self.timestampDate = state.lastUpdated
         }
 
@@ -1685,6 +1700,10 @@ class MusicManager: ObservableObject {
 
     func previousTrack() {
         guard let controller = activeController else { return }
+        // Back always lands at the start: of this track when it restarts it,
+        // of the one before when it goes back. Show that now rather than when
+        // the player next reports in.
+        anchorPlayback(at: 0)
         Task {
             await MainActor.run {
                 beginManualTrackArtworkHandoff()
@@ -1694,10 +1713,32 @@ class MusicManager: ObservableObject {
     }
 
     func seek(to position: TimeInterval) {
+        anchorPlayback(at: position)
         Task {
             await activeController?.seek(to: position)
         }
     }
+
+    /// Moves the playback position to `position` straight away, ahead of the
+    /// player's own report, so the progress bar and the lyrics answer the
+    /// click immediately. The report that follows confirms or corrects it.
+    private func anchorPlayback(at position: TimeInterval) {
+        guard !isLiveStream else { return }
+        let clamped = songDuration > 0 ? min(max(0, position), songDuration) : max(0, position)
+        let now = Date()
+        elapsedTime = clamped
+        timestampDate = now
+        // Hold the anchor against reports sampled before it -- a read already
+        // in flight when the click came -- but only briefly, so a player whose
+        // reports never carry a newer sample time cannot freeze the position.
+        playbackAnchor = (now, now.addingTimeInterval(Self.playbackAnchorHold))
+        updateCurrentLyric(for: clamped)
+    }
+
+    /// The last position set ahead of the player's report, and until when
+    /// reports sampled before it are ignored.
+    private var playbackAnchor: (date: Date, holdUntil: Date)?
+    private static let playbackAnchorHold: TimeInterval = 1.5
 
     func seek(by offset: TimeInterval) {
         guard !isLiveStream else { return }
