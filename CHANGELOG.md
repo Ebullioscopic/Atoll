@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **HUDs:** With BetterDisplay running, dragging its brightness slider to the top no longer drops the screen to minimum brightness. (#950)
 - **HUDs:** With BetterDisplay's brightness upscaling on, the brightness HUD shows the true level, such as 160%, instead of stopping at 100%. The bar fills at 100% and stays full. (#722)
 - **HUDs:** The screen recording stop button no longer stops a recording from a click that lands the moment it appears under the pointer. (#955)
+- **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#954)
+- **Media:** Seeking or pressing back moves the progress bar and lyrics straight away, and a late report from the player no longer pulls them back to the old position. (#954)
+- **Media:** Refreshing the Apple Music track already showing keeps its catalog artwork instead of clearing it and looking it up again. (#954)
 - **Settings:** Opening Lock Screen › Widgets no longer crashes Atoll on macOS 15. (#951)
 
 ## [3.0.0] - 2026-11-28
