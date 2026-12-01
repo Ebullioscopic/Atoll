@@ -1634,6 +1634,10 @@ extension Defaults.Keys {
 
     /// Whether the sung line is swept or simply lit.
     static let lyricHighlightStyle = Key<LyricHighlightStyle>("lyricHighlightStyle", default: .sweep)
+    /// Also asks NetEase when LRCLIB only times lines, for lyrics timed word
+    /// by word. Off by default: it sends every track's title and artist to a
+    /// second service, so the user has to opt in.
+    static let preferWordTimedLyrics = Key<Bool>("preferWordTimedLyrics", default: false)
     /// Keeps the current line under the closed notch after the panel is gone.
     static let pinnedLyricContext = Key<PinnedLyricContext>("pinnedLyricContext", default: .current)
     static let pinLyricsWhenClosed = Key<Bool>("pinLyricsWhenClosed", default: false)
