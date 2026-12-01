@@ -95,6 +95,16 @@ final class LyricsDiskCacheTests: XCTestCase {
         XCTAssertEqual(size, 0)
     }
 
+    /// A refresh that finds nothing may be a failed request, which looks
+    /// the same, so it must not throw away lyrics already kept.
+    func testNothingFoundLeavesKeptLyricsInPlace() async {
+        await cache.store(lyrics("Kept"), for: key("Song"), prefersWordTiming: false)
+        await cache.store(LyricsResolution(), for: key("Song"), prefersWordTiming: false)
+
+        let read = await cache.lyrics(for: key("Song"), prefersWordTiming: false)
+        XCTAssertEqual(read?.lines.first?.text, "Kept line 000")
+    }
+
     func testWordTimingSettingKeepsSeparateEntries() async {
         await cache.store(lyrics("Words"), for: key("Song"), prefersWordTiming: true)
 

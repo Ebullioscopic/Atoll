@@ -2046,7 +2046,9 @@ class MusicManager: ObservableObject {
                 guard self.lyricsFetchID == fetchID, self.activeLyricsKey == key else { return }
                 // Empty is not a fact about the track. Caching it would stick a
                 // transport blip — including the old path where LRCLIB threw
-                // and NetEase was never asked — and hide a later hit.
+                // and NetEase was never asked — and hide a later hit. For the
+                // same reason it leaves lyrics kept on disk for the track in
+                // place, even after a forced refresh (`LyricsDiskCache.store`).
                 if lyrics.availability != .unavailable {
                     self.storeLyricsInCache(lyrics, for: key)
                     self.storeLyricsOnDisk(lyrics, for: key, prefersWordTiming: prefersWordTiming)

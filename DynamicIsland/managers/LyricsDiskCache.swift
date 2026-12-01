@@ -89,6 +89,13 @@ actor LyricsDiskCache {
     }
 
     /// Keeps `lyrics` for `key`, then makes room within the limit.
+    ///
+    /// A result with no lyrics is not stored and never evicts what is kept
+    /// for `key`, even after a forced refresh: a failed request ends up as
+    /// that same empty result (LRCLIB answers errors without throwing, and
+    /// `LyricsProviderFallback` turns thrown errors into it), so nothing
+    /// found cannot be told from a lookup that failed, and a blip must not
+    /// throw away good lyrics.
     func store(_ lyrics: LyricsResolution, for key: LyricsLookupKey, prefersWordTiming: Bool) {
         guard limitBytes > 0, lyrics.availability != .unavailable, lyrics.availability != .loading else { return }
         let stored = Stored(
