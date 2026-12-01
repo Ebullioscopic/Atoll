@@ -170,4 +170,44 @@ final class LyricsDiskCacheTests: XCTestCase {
         let c = await cache.lyrics(for: key("C"), prefersWordTiming: false)
         XCTAssertNotNil(c)
     }
+
+    // MARK: Change notification (Settings measures the space in use again)
+
+    private func changeExpectation(inverted: Bool = false) -> XCTestExpectation {
+        let changed = expectation(forNotification: LyricsDiskCache.didChangeNotification, object: cache)
+        changed.isInverted = inverted
+        return changed
+    }
+
+    func testStoringPostsAChange() async {
+        let changed = changeExpectation()
+        await cache.store(lyrics("A"), for: key("A"), prefersWordTiming: false)
+        await fulfillment(of: [changed], timeout: 1)
+    }
+
+    func testNothingFoundPostsNoChange() async {
+        let changed = changeExpectation(inverted: true)
+        await cache.store(LyricsResolution(), for: key("A"), prefersWordTiming: false)
+        await fulfillment(of: [changed], timeout: 0.2)
+    }
+
+    func testRemoveAllPostsAChange() async {
+        await cache.store(lyrics("A"), for: key("A"), prefersWordTiming: false)
+        let changed = changeExpectation()
+        await cache.removeAll()
+        await fulfillment(of: [changed], timeout: 1)
+    }
+
+    func testTrimPostsAChangeOnlyWhenItRemovesLyrics() async {
+        await cache.store(lyrics("A"), for: key("A"), prefersWordTiming: false)
+
+        let unchanged = changeExpectation(inverted: true)
+        await cache.trim()
+        await fulfillment(of: [unchanged], timeout: 0.2)
+
+        limit.bytes = 0
+        let changed = changeExpectation()
+        await cache.trim()
+        await fulfillment(of: [changed], timeout: 1)
+    }
 }

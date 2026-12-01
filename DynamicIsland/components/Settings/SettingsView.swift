@@ -3649,6 +3649,17 @@ struct Media: View {
                             try? await Task.sleep(for: .milliseconds(300))
                             lyricsCacheUsage = await LyricsDiskCache.shared.size()
                         }
+                        // Lyrics stored or trimmed while the pane is open change
+                        // the space in use, and whether there is anything to clear.
+                        .onReceive(
+                            NotificationCenter.default
+                                .publisher(for: LyricsDiskCache.didChangeNotification)
+                                .receive(on: RunLoop.main)
+                        ) { _ in
+                            Task {
+                                lyricsCacheUsage = await LyricsDiskCache.shared.size()
+                            }
+                        }
 
                         Text("Keeps the lyrics of tracks already played on this Mac, so they show at once the next time, after a relaunch too, without being looked up again. When the cache is full, the lyrics used longest ago make room. Set to Off to keep none.")
                             .font(.caption)

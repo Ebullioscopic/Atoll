@@ -24,6 +24,10 @@ import Foundation
 actor LyricsDiskCache {
     static let shared = LyricsDiskCache()
 
+    /// Posted, with the cache as the object, after lyrics are stored or
+    /// removed, so a view showing the space in use can measure it again.
+    static let didChangeNotification = Notification.Name("LyricsDiskCache.didChange")
+
     /// Bumped when what decides a track's lyrics changes, so lyrics chosen
     /// the old way are not served as if chosen the new way.
     private static let formatVersion = 1
@@ -100,12 +104,14 @@ actor LyricsDiskCache {
         } catch {
             return
         }
-        trim()
+        removeLeastRecentlyUsed()
+        postChange()
     }
 
     /// Removes everything kept.
     func removeAll() {
         try? fileManager.removeItem(at: directory)
+        postChange()
     }
 
     /// What the kept lyrics take up on disk, in bytes.
@@ -115,17 +121,32 @@ actor LyricsDiskCache {
 
     /// Brings the files within the limit, dropping the ones used longest ago.
     func trim() {
+        if removeLeastRecentlyUsed() {
+            postChange()
+        }
+    }
+
+    /// Whether any file was removed.
+    @discardableResult
+    private func removeLeastRecentlyUsed() -> Bool {
         let limit = limitBytes
         var files = entries()
         var total = files.reduce(0) { $0 + $1.size }
-        guard total > limit else { return }
+        guard total > limit else { return false }
         files.sort { $0.used < $1.used }
+        var removed = false
         for file in files {
             guard total > limit else { break }
             if (try? fileManager.removeItem(at: file.url)) != nil {
                 total -= file.size
+                removed = true
             }
         }
+        return removed
+    }
+
+    private func postChange() {
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     // MARK: Files
