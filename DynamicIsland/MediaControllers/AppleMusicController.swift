@@ -200,6 +200,10 @@ class AppleMusicController: MediaControllerProtocol {
     private var notificationTask: Task<Void, Never>?
     private var followUpRefreshTask: Task<Void, Never>?
     private var seekConfirmationTask: Task<Void, Never>?
+    /// The seek whose position is being held, until Music is seen playing
+    /// from it. `generation` tells a seek's late steps from a newer seek's.
+    private var seekHold: (target: Double, startedAt: Date, generation: Int)?
+    private var seekGeneration = 0
     private var playbackInfoRequestGeneration = 0
     private var artworkFetchTask: Task<Void, Never>?
     private var artworkRequestID: UUID?
@@ -298,11 +302,13 @@ class AppleMusicController: MediaControllerProtocol {
     }
     
     func nextTrack() async {
+        await releaseSeekHold()
         await executeAndRefresh("next track")
         scheduleFollowUpRefresh()
     }
     
     func previousTrack() async {
+        await releaseSeekHold()
         await executeAndRefresh("previous track")
         // Going back on the same track restarts it, and a restart posts no
         // change notification -- so if the read above came a beat too early
@@ -312,15 +318,63 @@ class AppleMusicController: MediaControllerProtocol {
     }
     
     func seek(to time: Double) async {
-        // Held from the start: until Music is seen to play from the target,
-        // the position does not run on ahead of it. Set before the command,
-        // so the read that follows it -- which copies this state -- keeps
-        // the hold rather than starting the clock.
-        await applyPosition(time, rate: 0, sampledAt: Date())
+        let generation = await beginSeekHold(at: time)
         await executeCommand("set player position to \(time)")
         let seekedAt = Date()
         await updatePlaybackInfo()
-        confirmSeek(to: time, at: seekedAt)
+        await confirmSeek(to: time, at: seekedAt, generation: generation)
+    }
+
+    /// Holds the position at a seek's target from the start: until Music is
+    /// seen to play from it, the position does not run on ahead of it, and
+    /// reads that still find the old position are not passed on
+    /// (`applyPlaybackInfo`). Any earlier seek's confirmation ends here.
+    @MainActor
+    private func beginSeekHold(at target: Double) -> Int {
+        seekConfirmationTask?.cancel()
+        seekConfirmationTask = nil
+        seekGeneration += 1
+        let now = Date()
+        seekHold = (target, now, seekGeneration)
+        var state = playbackState
+        state.currentTime = target
+        state.lastUpdated = now
+        state.playbackRate = 0
+        playbackState = state
+        return seekGeneration
+    }
+
+    /// Ends a seek's hold, wherever it stands, and lets the position run at
+    /// its normal rate again -- for a track command or a different track,
+    /// which the old target no longer describes.
+    @MainActor
+    private func releaseSeekHold() {
+        guard dropSeekHold() else { return }
+        var state = playbackState
+        state.playbackRate = 1
+        playbackState = state
+    }
+
+    /// Forgets the seek being held, if any, and says whether there was one.
+    @MainActor
+    private func dropSeekHold() -> Bool {
+        guard seekHold != nil else { return false }
+        seekConfirmationTask?.cancel()
+        seekConfirmationTask = nil
+        seekHold = nil
+        seekGeneration += 1
+        return true
+    }
+
+    /// Whether `position`, sampled at `sampledAt`, is somewhere Music can
+    /// have reached since the seek -- not where it was before it.
+    private static func position(
+        _ position: Double,
+        hasReached target: Double,
+        since seekedAt: Date,
+        sampledAt: Date
+    ) -> Bool {
+        abs(position - target) <= 1.5 + max(0, sampledAt.timeIntervalSince(seekedAt))
     }
 
     /// Holds the position at a seek's target until Music is really playing
@@ -334,54 +388,65 @@ class AppleMusicController: MediaControllerProtocol {
     /// So the position is read again every quarter second, the cheap way,
     /// and given out as standing still (a rate of 0) until it is seen to
     /// move; then it is given from that reading, at its normal rate.
-    private func confirmSeek(to target: Double, at seekedAt: Date) {
-        seekConfirmationTask?.cancel()
-        seekConfirmationTask = Task { [weak self] in
+    @MainActor
+    private func confirmSeek(to target: Double, at seekedAt: Date, generation: Int) {
+        // A newer seek, a track command or another track came first.
+        guard seekHold?.generation == generation else { return }
+        seekConfirmationTask = Task { @MainActor [weak self] in
             var baseline = (position: target, at: seekedAt)
             var lastPosition = target
             for _ in 0..<16 {
                 try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled, let self else { return }
+                guard let self, self.seekHold?.generation == generation else { return }
                 // Quit in the meantime: a script would launch it again. Let
                 // go of the hold, or the next launch would start out frozen.
                 guard self.isActive() else {
-                    await self.applyPosition(lastPosition, rate: 1, sampledAt: Date())
+                    self.endSeekHold(at: lastPosition, sampledAt: Date(), generation: generation)
                     return
                 }
                 let sampledAt = Date()
                 guard let reading = await self.playerPositionProvider() else { break }
-                guard !Task.isCancelled else { return }
+                guard self.seekHold?.generation == generation else { return }
                 // Not there yet: Music still answers with where it was.
                 // Passing that on pulled the bar back from the target for
                 // a moment; wait for a reading near it instead.
-                guard abs(reading.position - target) <= 1.5 + sampledAt.timeIntervalSince(seekedAt) else { continue }
+                guard Self.position(reading.position, hasReached: target, since: seekedAt, sampledAt: sampledAt)
+                else { continue }
                 lastPosition = reading.position
                 // Paused: nothing to wait for.
                 guard reading.isPlaying else {
-                    await self.applyPosition(reading.position, rate: 1, sampledAt: sampledAt)
+                    self.endSeekHold(at: reading.position, sampledAt: sampledAt, generation: generation)
                     return
                 }
                 let moved = reading.position - baseline.position
                 let waited = sampledAt.timeIntervalSince(baseline.at)
                 if moved > 0.1, moved > waited * 0.5 {
-                    await self.applyPosition(reading.position, rate: 1, sampledAt: sampledAt)
+                    self.endSeekHold(at: reading.position, sampledAt: sampledAt, generation: generation)
                     return
                 }
                 baseline = (reading.position, sampledAt)
-                await self.applyPosition(reading.position, rate: 0, sampledAt: sampledAt)
+                var state = self.playbackState
+                state.currentTime = reading.position
+                state.lastUpdated = sampledAt
+                state.playbackRate = 0
+                self.playbackState = state
             }
             // Never seen to move in four seconds: stop holding it.
-            guard !Task.isCancelled else { return }
-            await self?.applyPosition(lastPosition, rate: 1, sampledAt: Date())
+            self?.endSeekHold(at: lastPosition, sampledAt: Date(), generation: generation)
         }
     }
 
+    /// Gives the position out from `position` at its normal rate, if the
+    /// hold is still this seek's.
     @MainActor
-    private func applyPosition(_ position: Double, rate: Double, sampledAt: Date) {
+    private func endSeekHold(at position: Double, sampledAt: Date, generation: Int) {
+        guard seekHold?.generation == generation else { return }
+        seekHold = nil
+        seekConfirmationTask = nil
         var state = playbackState
         state.currentTime = position
         state.lastUpdated = sampledAt
-        state.playbackRate = rate
+        state.playbackRate = 1
         playbackState = state
     }
 
@@ -450,27 +515,39 @@ class AppleMusicController: MediaControllerProtocol {
     @MainActor
     private func applyPlaybackInfo(_ info: AppleMusicPlaybackInfo, generation: Int, sampledAt: Date) {
         guard generation == playbackInfoRequestGeneration else { return }
+        let isSameTrack = playbackState.title == info.title
+            && playbackState.artist == info.artist
+            && playbackState.album == info.album
         var updatedState = playbackState
+        // A seek's target means nothing on another track.
+        if !isSameTrack, dropSeekHold() {
+            updatedState.playbackRate = 1
+        }
 
         updatedState.isPlaying = info.isPlaying
         updatedState.title = info.title
         updatedState.artist = info.artist
         updatedState.album = info.album
-        updatedState.currentTime = info.currentTime
+        // While a seek is held, a read that still finds Music where it was
+        // keeps the target rather than pulling the bar back to the old
+        // position (the hold's own reads take over from here).
+        let stillBeforeSeek = seekHold.map {
+            !Self.position(info.currentTime, hasReached: $0.target, since: $0.startedAt, sampledAt: sampledAt)
+        } ?? false
+        if !stillBeforeSeek {
+            updatedState.currentTime = info.currentTime
+            updatedState.lastUpdated = sampledAt
+        }
         updatedState.duration = info.duration
         updatedState.isShuffled = info.isShuffled
         updatedState.repeatMode = info.repeatMode
         let artwork = acceptedEmbeddedArtwork(info.artwork, album: info.album)
         updatedState.artwork = artwork
-        updatedState.lastUpdated = sampledAt
 
         // A refresh of the track already showing -- the follow-up reads after
         // a notification or a track command -- keeps the catalog artwork it
         // already has, or lets the lookup in flight for it finish, instead of
         // clearing the poster and asking the catalog all over again.
-        let isSameTrack = playbackState.title == info.title
-            && playbackState.artist == info.artist
-            && playbackState.album == info.album
         if artwork == nil, isSameTrack, playbackState.artwork != nil || artworkFetchTask != nil {
             updatedState.artwork = playbackState.artwork
             playbackState = updatedState

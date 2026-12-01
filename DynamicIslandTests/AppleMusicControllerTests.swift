@@ -615,16 +615,58 @@ final class AppleMusicControllerTests: XCTestCase {
 
     private func seekHoldController(
         readings: [(position: Double, isPlaying: Bool)],
-        isRunning: @escaping () -> Bool = { true }
+        isRunning: @escaping () -> Bool = { true },
+        playbackInfoProvider: @escaping () async -> AppleMusicPlaybackInfo? = { nil }
     ) -> AppleMusicController {
         let provider = PlayerPositionProvider(readings)
         return AppleMusicController(
+            commandUpdateDelay: .zero,
             startsObservers: false,
             commandExecutor: { _ in },
-            playbackInfoProvider: { nil },
+            playbackInfoProvider: playbackInfoProvider,
+            catalogArtworkProvider: { _, _, _ in nil },
             playerPositionProvider: { await provider.next() },
             isRunning: isRunning
         )
+    }
+
+    private static func songInfo(_ title: String = "Song", at position: Double) -> AppleMusicPlaybackInfo {
+        AppleMusicPlaybackInfo(
+            isPlaying: true, title: title, artist: "Artist", album: "Album",
+            currentTime: position, duration: 300, isShuffled: false, repeatMode: .off, artwork: nil
+        )
+    }
+
+    /// Full reads in turn, then the last one for every read after; the
+    /// read numbered `gatedRead` (from 1) waits until it is released.
+    private actor ScriptedPlaybackInfoProvider {
+        private var infos: [AppleMusicPlaybackInfo]
+        private let gatedRead: Int?
+        private var reads = 0
+        private var gate: CheckedContinuation<Void, Never>?
+
+        init(_ infos: [AppleMusicPlaybackInfo], gatedRead: Int? = nil) {
+            self.infos = infos
+            self.gatedRead = gatedRead
+        }
+
+        func next() async -> AppleMusicPlaybackInfo? {
+            reads += 1
+            let info = infos.count > 1 ? infos.removeFirst() : infos.first
+            if reads == gatedRead {
+                await withCheckedContinuation { gate = $0 }
+            }
+            return info
+        }
+
+        func waitUntilGated() async {
+            while gate == nil { await Task.yield() }
+        }
+
+        func release() {
+            gate?.resume()
+            gate = nil
+        }
     }
 
     func testSeekHoldsPositionUntilMusicIsSeenPlayingFromTheTarget() async {
@@ -763,5 +805,118 @@ final class AppleMusicControllerTests: XCTestCase {
         state.lastUpdated = Date().addingTimeInterval(0.02)
         manager.updateFromPlaybackState(state)
         XCTAssertEqual(manager.elapsedTime, 90)
+    }
+
+    // MARK: Seek hold against other reads
+
+    func testFullReadThatStillFindsTheOldPositionDoesNotPullASeekBack() async {
+        // Before the seek, then the seek's own read: Music still at 60.
+        let infos = ScriptedPlaybackInfoProvider([Self.songInfo(at: 60), Self.songInfo(at: 60)])
+        let controller = seekHoldController(
+            readings: [(60, true), (10, true), (10.6, true)],
+            playbackInfoProvider: { await infos.next() }
+        )
+        let manager = MusicManager(startsControllerSetup: false)
+        defer { manager.destroy() }
+        let released = expectation(description: "hold released")
+        let forwarding = controller.playbackStatePublisher
+            .dropFirst()
+            .sink { state in
+                manager.updateFromPlaybackState(state)
+                if state.playbackRate == 1, state.currentTime == 10.6 { released.fulfill() }
+            }
+        await controller.updatePlaybackInfo()
+        XCTAssertEqual(manager.elapsedTime, 60)
+
+        var shown: [TimeInterval] = []
+        let watching = manager.$elapsedTime.dropFirst().sink { shown.append($0) }
+        manager.seek(to: 10)
+        await controller.seek(to: 10)
+
+        await fulfillment(of: [released], timeout: 3)
+        XCTAssertFalse(shown.contains(60), "The old position must not come back: \(shown)")
+        XCTAssertEqual(manager.elapsedTime, 10.6)
+        XCTAssertEqual(manager.playbackRate, 1)
+        withExtendedLifetime((forwarding, watching)) {}
+    }
+
+    func testEarlierSeekFinishingLateDoesNotReplaceANewerOne() async {
+        // Read 2 is seek A's, held back until seek B has been made.
+        let infos = ScriptedPlaybackInfoProvider(
+            [Self.songInfo(at: 60), Self.songInfo(at: 30), Self.songInfo(at: 90)],
+            gatedRead: 2
+        )
+        let controller = seekHoldController(
+            readings: [(90, true), (90.6, true)],
+            playbackInfoProvider: { await infos.next() }
+        )
+        await controller.updatePlaybackInfo()
+
+        let released = expectation(description: "seek B released")
+        var states: [PlaybackState] = []
+        let cancellable = controller.playbackStatePublisher
+            .dropFirst()
+            .sink { state in
+                states.append(state)
+                if state.playbackRate == 1 { released.fulfill() }
+            }
+
+        let seekA = Task { await controller.seek(to: 30) }
+        await infos.waitUntilGated()
+        await controller.seek(to: 90)
+        let afterB = states.count
+        await infos.release()
+        await seekA.value
+
+        await fulfillment(of: [released], timeout: 3)
+        XCTAssertFalse(states[afterB...].contains { $0.currentTime == 30 }, "Seek A's target must not return")
+        XCTAssertEqual(states.last?.currentTime, 90.6)
+        XCTAssertEqual(states.last?.playbackRate, 1)
+        withExtendedLifetime(cancellable) {}
+    }
+
+    func testTrackCommandEndsASeekHold() async {
+        let infos = ScriptedPlaybackInfoProvider([
+            Self.songInfo(at: 60), Self.songInfo(at: 60), Self.songInfo("Next Song", at: 0),
+        ])
+        let controller = seekHoldController(
+            readings: [(60, true)],
+            playbackInfoProvider: { await infos.next() }
+        )
+        var latest: PlaybackState?
+        let cancellable = controller.playbackStatePublisher.sink { latest = $0 }
+        await controller.updatePlaybackInfo()
+
+        await controller.seek(to: 120)
+        XCTAssertEqual(latest?.playbackRate, 0)
+
+        await controller.nextTrack()
+        XCTAssertEqual(latest?.title, "Next Song")
+        XCTAssertEqual(latest?.currentTime, 0)
+        XCTAssertEqual(latest?.playbackRate, 1, "The new track must not start frozen")
+        withExtendedLifetime(cancellable) {}
+    }
+
+    func testAnotherTrackReportedDuringASeekHoldEndsIt() async {
+        let infos = ScriptedPlaybackInfoProvider([
+            Self.songInfo(at: 60), Self.songInfo(at: 60), Self.songInfo("Next Song", at: 2),
+        ])
+        let controller = seekHoldController(
+            readings: [(60, true)],
+            playbackInfoProvider: { await infos.next() }
+        )
+        var latest: PlaybackState?
+        let cancellable = controller.playbackStatePublisher.sink { latest = $0 }
+        await controller.updatePlaybackInfo()
+
+        await controller.seek(to: 120)
+        XCTAssertEqual(latest?.playbackRate, 0)
+
+        // The track ends on its own, as a notification would read it.
+        await controller.updatePlaybackInfo()
+        XCTAssertEqual(latest?.title, "Next Song")
+        XCTAssertEqual(latest?.currentTime, 2)
+        XCTAssertEqual(latest?.playbackRate, 1)
+        withExtendedLifetime(cancellable) {}
     }
 }
