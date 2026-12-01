@@ -343,6 +343,42 @@ final class LyricsSearchResultsTests: XCTestCase {
         XCTAssertEqual(LyricsSearchResults.durationGap(near, duration: 153.9) ?? -1, 1.1, accuracy: 0.001)
         XCTAssertNil(LyricsSearchResults.durationGap(near, duration: 0))
     }
+
+    /// A row whose own length is unknown may be the same recording: it is not
+    /// put below one whose length matches, and the album decides, as before.
+    func testARowWithoutALengthIsNotPutBelowOneThatMatches() {
+        let sameAlbum = result(title: "Kill Bill", artist: "SZA", album: "SOS")
+        let matchingLength = result(title: "Kill Bill", artist: "SZA", album: "", duration: 154)
+
+        for rows in [[sameAlbum, matchingLength], [matchingLength, sameAlbum]] {
+            let match = LyricsSearchResults.bestMatch(
+                in: rows, artist: "SZA", title: "Kill Bill", album: "SOS", duration: 153.9
+            )
+            XCTAssertEqual(match?["albumName"] as? String, "SOS")
+            XCTAssertNil(match?["duration"])
+        }
+    }
+
+    /// A row of unknown length among the others does not turn length off for
+    /// the rest: the longer cut is still put below the matching one, whatever
+    /// order the rows arrive in.
+    func testALengthKnownToDifferStillLosesWhenAnotherRowHasNone() {
+        let unknown = result(title: "Kill Bill", artist: "SZA", album: "")
+        let video = result(title: "Kill Bill", artist: "SZA", album: "SOS", duration: 276)
+        let albumCut = result(title: "Kill Bill (Album)", artist: "SZA", album: "SOS", duration: 154)
+
+        let orders = [
+            [unknown, video, albumCut], [unknown, albumCut, video],
+            [video, unknown, albumCut], [video, albumCut, unknown],
+            [albumCut, unknown, video], [albumCut, video, unknown]
+        ]
+        for rows in orders {
+            let match = LyricsSearchResults.bestMatch(
+                in: rows, artist: "SZA", title: "Kill Bill", album: "SOS", duration: 153.9
+            )
+            XCTAssertEqual(match?["duration"] as? Double, 154)
+        }
+    }
 }
 
 final class InstrumentalRecordingMatchTests: XCTestCase {

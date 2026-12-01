@@ -114,14 +114,20 @@ enum LyricsSearchResults {
                 // The album could not: Kill Bill's 276-second video cut is
                 // filed under "SOS" too, outscored the 154-second album cut on
                 // it, and every line came a minute late.
+                //
+                // Only a length known to differ counts against a row. A row
+                // whose length is unknown, on either side, may well be the
+                // same recording, so it ranks with the matching ones and the
+                // score decides between them, as before. Each row's rank is
+                // its own (no pair is judged on what the two of them happen to
+                // know), which keeps the ordering consistent for `max`.
                 let lhsGap = durationGap(lhs, duration: duration), rhsGap = durationGap(rhs, duration: duration)
-                let lhsSame = lhsGap.map { $0 <= sameRecordingTolerance } ?? false
-                let rhsSame = rhsGap.map { $0 <= sameRecordingTolerance } ?? false
-                if lhsSame != rhsSame { return rhsSame }
+                let lhsOther = isOtherRecording(lhsGap), rhsOther = isOtherRecording(rhsGap)
+                if lhsOther != rhsOther { return lhsOther }
                 let lhsScore = score(for: lhs, artist: artist, title: title, album: album)
                 let rhsScore = score(for: rhs, artist: artist, title: title, album: album)
                 if lhsScore != rhsScore { return lhsScore < rhsScore }
-                // Alike in everything else: the closer length.
+                // Alike in everything else: the closer known length.
                 return (lhsGap ?? .infinity) > (rhsGap ?? .infinity)
             }
     }
@@ -136,6 +142,12 @@ enum LyricsSearchResults {
               let candidate = result["duration"] as? Double,
               candidate.isFinite, candidate > 0 else { return nil }
         return abs(candidate - duration)
+    }
+
+    /// Whether a known gap puts a result in another recording. An unknown gap
+    /// (`nil`) does not.
+    static func isOtherRecording(_ gap: TimeInterval?) -> Bool {
+        gap.map { $0 > sameRecordingTolerance } ?? false
     }
 
     /// An instrumental result ends provider fallback, so a substring title
