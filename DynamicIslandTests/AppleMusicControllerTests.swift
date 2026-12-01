@@ -597,4 +597,171 @@ final class AppleMusicControllerTests: XCTestCase {
         XCTAssertEqual(states.last?.artwork, catalogArtwork)
         withExtendedLifetime(cancellable) {}
     }
+
+    // MARK: Seek hold
+
+    private actor PlayerPositionProvider {
+        private var readings: [(position: Double, isPlaying: Bool)]
+
+        init(_ readings: [(position: Double, isPlaying: Bool)]) {
+            self.readings = readings
+        }
+
+        /// The readings in turn, then the last one for every read after.
+        func next() -> (position: Double, isPlaying: Bool)? {
+            readings.count > 1 ? readings.removeFirst() : readings.first
+        }
+    }
+
+    private func seekHoldController(
+        readings: [(position: Double, isPlaying: Bool)],
+        isRunning: @escaping () -> Bool = { true }
+    ) -> AppleMusicController {
+        let provider = PlayerPositionProvider(readings)
+        return AppleMusicController(
+            startsObservers: false,
+            commandExecutor: { _ in },
+            playbackInfoProvider: { nil },
+            playerPositionProvider: { await provider.next() },
+            isRunning: isRunning
+        )
+    }
+
+    func testSeekHoldsPositionUntilMusicIsSeenPlayingFromTheTarget() async {
+        let controller = seekHoldController(readings: [
+            (60, true),   // Still answering with where it was.
+            (30, true),   // At the target, still fetching the audio.
+            (30, true),
+            (30.6, true), // Playing from it.
+        ])
+        let released = expectation(description: "hold released")
+        var states: [PlaybackState] = []
+        let cancellable = controller.playbackStatePublisher
+            .dropFirst()
+            .sink { state in
+                states.append(state)
+                if state.playbackRate == 1 { released.fulfill() }
+            }
+
+        await controller.seek(to: 30)
+        XCTAssertEqual(states.last?.currentTime, 30)
+        XCTAssertEqual(states.last?.playbackRate, 0)
+
+        await fulfillment(of: [released], timeout: 3)
+        XCTAssertFalse(states.contains { $0.currentTime == 60 }, "The old position must not be passed on")
+        XCTAssertTrue(states.dropLast().allSatisfy { $0.playbackRate == 0 })
+        XCTAssertEqual(states.last?.currentTime, 30.6)
+        XCTAssertEqual(states.last?.playbackRate, 1)
+        withExtendedLifetime(cancellable) {}
+    }
+
+    func testSeekWhilePausedReleasesTheHoldOnTheFirstReading() async {
+        let controller = seekHoldController(readings: [(30, false)])
+        let released = expectation(description: "hold released")
+        let cancellable = controller.playbackStatePublisher
+            .dropFirst()
+            .sink { state in
+                guard state.playbackRate == 1 else { return }
+                XCTAssertEqual(state.currentTime, 30)
+                released.fulfill()
+            }
+
+        await controller.seek(to: 30)
+        await fulfillment(of: [released], timeout: 1)
+        withExtendedLifetime(cancellable) {}
+    }
+
+    func testSeekHoldIsReleasedWhenMusicQuits() async {
+        let controller = seekHoldController(readings: [(30, true)], isRunning: { false })
+        let released = expectation(description: "hold released")
+        let cancellable = controller.playbackStatePublisher
+            .dropFirst()
+            .sink { state in
+                if state.playbackRate == 1 { released.fulfill() }
+            }
+
+        await controller.seek(to: 30)
+        await fulfillment(of: [released], timeout: 1)
+        withExtendedLifetime(cancellable) {}
+    }
+
+    // MARK: Seek anchor
+
+    func testReportSampledBeforeASeekDoesNotPullPlaybackBack() {
+        let manager = MusicManager(startsControllerSetup: false)
+        defer { manager.destroy() }
+        var state = PlaybackState(bundleIdentifier: "test.player", title: "Song", artist: "Artist",
+                                  album: "Album", currentTime: 60, duration: 180, lastUpdated: Date())
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 60)
+
+        let clickedAt = Date()
+        manager.seek(to: 10)
+        XCTAssertEqual(manager.elapsedTime, 10)
+
+        // A read that started before the click lands afterwards.
+        state.currentTime = 61
+        state.lastUpdated = clickedAt.addingTimeInterval(-0.1)
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 10)
+
+        // The player's report of the new position goes through.
+        state.currentTime = 10.2
+        state.lastUpdated = Date().addingTimeInterval(0.01)
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 10.2)
+    }
+
+    func testDelayedArtworkDoesNotPullPlaybackBackAfterASeek() {
+        let manager = MusicManager(startsControllerSetup: false)
+        defer { manager.destroy() }
+        var state = PlaybackState(bundleIdentifier: "com.apple.Music", title: "Song", artist: "Artist",
+                                  album: "Album", currentTime: 60, duration: 180, lastUpdated: Date())
+        manager.updateFromPlaybackState(state)
+
+        manager.seek(to: 10)
+
+        // The catalog artwork lands, republishing the position read before
+        // the seek alongside it.
+        state.artwork = Data("catalog-artwork".utf8)
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 10)
+    }
+
+    func testLateReportStillFarFromTheSeekTargetIsIgnored() {
+        let manager = MusicManager(startsControllerSetup: false)
+        defer { manager.destroy() }
+        var state = PlaybackState(bundleIdentifier: "com.apple.Music", title: "Song", artist: "Artist",
+                                  album: "Album", currentTime: 60, duration: 180, lastUpdated: Date())
+        manager.updateFromPlaybackState(state)
+
+        manager.seek(to: 10)
+
+        // Sampled after the seek, but Music still answers with where it was.
+        state.currentTime = 60.5
+        state.lastUpdated = Date().addingTimeInterval(0.01)
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 10)
+    }
+
+    func testReportThatReachedTheSeekTargetEndsTheHold() {
+        let manager = MusicManager(startsControllerSetup: false)
+        defer { manager.destroy() }
+        var state = PlaybackState(bundleIdentifier: "com.apple.Music", title: "Song", artist: "Artist",
+                                  album: "Album", currentTime: 60, duration: 180, lastUpdated: Date())
+        manager.updateFromPlaybackState(state)
+
+        manager.seek(to: 10)
+
+        state.currentTime = 11
+        state.lastUpdated = Date().addingTimeInterval(0.01)
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 11)
+
+        // The hold is over: a later report anywhere is taken as it is.
+        state.currentTime = 90
+        state.lastUpdated = Date().addingTimeInterval(0.02)
+        manager.updateFromPlaybackState(state)
+        XCTAssertEqual(manager.elapsedTime, 90)
+    }
 }

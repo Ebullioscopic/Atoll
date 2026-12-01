@@ -199,6 +199,7 @@ class AppleMusicController: MediaControllerProtocol {
 
     private var notificationTask: Task<Void, Never>?
     private var followUpRefreshTask: Task<Void, Never>?
+    private var seekConfirmationTask: Task<Void, Never>?
     private var playbackInfoRequestGeneration = 0
     private var artworkFetchTask: Task<Void, Never>?
     private var artworkRequestID: UUID?
@@ -210,6 +211,8 @@ class AppleMusicController: MediaControllerProtocol {
     private let commandExecutor: (String) async -> Void
     private let playbackInfoProvider: () async -> AppleMusicPlaybackInfo?
     private let catalogArtworkProvider: ((String, String, String) async -> Data?)?
+    private let playerPositionProvider: () async -> (position: Double, isPlaying: Bool)?
+    private let isRunning: () -> Bool
 
     // MARK: - Initialization
     init(
@@ -217,12 +220,16 @@ class AppleMusicController: MediaControllerProtocol {
         startsObservers: Bool = true,
         commandExecutor: ((String) async -> Void)? = nil,
         playbackInfoProvider: (() async -> AppleMusicPlaybackInfo?)? = nil,
-        catalogArtworkProvider: ((String, String, String) async -> Data?)? = nil
+        catalogArtworkProvider: ((String, String, String) async -> Data?)? = nil,
+        playerPositionProvider: (() async -> (position: Double, isPlaying: Bool)?)? = nil,
+        isRunning: (() -> Bool)? = nil
     ) {
         self.commandUpdateDelay = commandUpdateDelay
         self.commandExecutor = commandExecutor ?? Self.executeAppleMusicCommand
         self.playbackInfoProvider = playbackInfoProvider ?? Self.fetchAppleMusicPlaybackInfo
         self.catalogArtworkProvider = catalogArtworkProvider
+        self.playerPositionProvider = playerPositionProvider ?? Self.readPlayerPosition
+        self.isRunning = isRunning ?? { RunningApplicationsCache.shared.isRunning("com.apple.Music") }
 
         guard startsObservers else { return }
 
@@ -272,6 +279,7 @@ class AppleMusicController: MediaControllerProtocol {
     
     deinit {
         followUpRefreshTask?.cancel()
+        seekConfirmationTask?.cancel()
         notificationTask?.cancel()
         artworkFetchTask?.cancel()
     }
@@ -304,8 +312,96 @@ class AppleMusicController: MediaControllerProtocol {
     }
     
     func seek(to time: Double) async {
+        // Held from the start: until Music is seen to play from the target,
+        // the position does not run on ahead of it. Set before the command,
+        // so the read that follows it -- which copies this state -- keeps
+        // the hold rather than starting the clock.
+        await applyPosition(time, rate: 0, sampledAt: Date())
         await executeCommand("set player position to \(time)")
+        let seekedAt = Date()
         await updatePlaybackInfo()
+        confirmSeek(to: time, at: seekedAt)
+    }
+
+    /// Holds the position at a seek's target until Music is really playing
+    /// from it.
+    ///
+    /// Music answers a seek at once -- playing, at the new position -- while
+    /// it may still be fetching the audio there, a second or more for a
+    /// streamed track. Taken at its word, the position ran on from the
+    /// target in the meantime, and when the sound came the lyrics were that
+    /// far ahead of it, with no notification afterwards to set them right.
+    /// So the position is read again every quarter second, the cheap way,
+    /// and given out as standing still (a rate of 0) until it is seen to
+    /// move; then it is given from that reading, at its normal rate.
+    private func confirmSeek(to target: Double, at seekedAt: Date) {
+        seekConfirmationTask?.cancel()
+        seekConfirmationTask = Task { [weak self] in
+            var baseline = (position: target, at: seekedAt)
+            var lastPosition = target
+            for _ in 0..<16 {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self else { return }
+                // Quit in the meantime: a script would launch it again. Let
+                // go of the hold, or the next launch would start out frozen.
+                guard self.isActive() else {
+                    await self.applyPosition(lastPosition, rate: 1, sampledAt: Date())
+                    return
+                }
+                let sampledAt = Date()
+                guard let reading = await self.playerPositionProvider() else { break }
+                guard !Task.isCancelled else { return }
+                // Not there yet: Music still answers with where it was.
+                // Passing that on pulled the bar back from the target for
+                // a moment; wait for a reading near it instead.
+                guard abs(reading.position - target) <= 1.5 + sampledAt.timeIntervalSince(seekedAt) else { continue }
+                lastPosition = reading.position
+                // Paused: nothing to wait for.
+                guard reading.isPlaying else {
+                    await self.applyPosition(reading.position, rate: 1, sampledAt: sampledAt)
+                    return
+                }
+                let moved = reading.position - baseline.position
+                let waited = sampledAt.timeIntervalSince(baseline.at)
+                if moved > 0.1, moved > waited * 0.5 {
+                    await self.applyPosition(reading.position, rate: 1, sampledAt: sampledAt)
+                    return
+                }
+                baseline = (reading.position, sampledAt)
+                await self.applyPosition(reading.position, rate: 0, sampledAt: sampledAt)
+            }
+            // Never seen to move in four seconds: stop holding it.
+            guard !Task.isCancelled else { return }
+            await self?.applyPosition(lastPosition, rate: 1, sampledAt: Date())
+        }
+    }
+
+    @MainActor
+    private func applyPosition(_ position: Double, rate: Double, sampledAt: Date) {
+        var state = playbackState
+        state.currentTime = position
+        state.lastUpdated = sampledAt
+        state.playbackRate = rate
+        playbackState = state
+    }
+
+    /// Where Music is in the track and whether it says it is playing --
+    /// without the track's details and artwork the full read fetches.
+    private static func readPlayerPosition() async -> (position: Double, isPlaying: Bool)? {
+        let script = """
+        tell application "Music"
+            try
+                return {player position, player state is playing}
+            on error
+                return {}
+            end try
+        end tell
+        """
+        guard let descriptor = try? await AppleScriptHelper.execute(script),
+              descriptor.numberOfItems >= 2,
+              let position = descriptor.atIndex(1)?.doubleValue
+        else { return nil }
+        return (position, descriptor.atIndex(2)?.booleanValue ?? false)
     }
     
     func toggleShuffle() async {
@@ -329,7 +425,7 @@ class AppleMusicController: MediaControllerProtocol {
     }
     
     func isActive() -> Bool {
-        RunningApplicationsCache.shared.isRunning("com.apple.Music")
+        isRunning()
     }
     
     func updatePlaybackInfo() async {
