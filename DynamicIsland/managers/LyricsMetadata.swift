@@ -105,11 +105,37 @@ enum LyricsSearchResults {
                         || isReliableInstrumentalMatch($0, title: title, duration: duration))
             }
             .max { lhs, rhs in
-                let lhsRank = (carriesSyncedLyrics(lhs), score(for: lhs, artist: artist, title: title, album: album))
-                let rhsRank = (carriesSyncedLyrics(rhs), score(for: rhs, artist: artist, title: title, album: album))
-                if lhsRank.0 != rhsRank.0 { return rhsRank.0 }
-                return lhsRank.1 < rhsRank.1
+                let lhsSynced = carriesSyncedLyrics(lhs), rhsSynced = carriesSyncedLyrics(rhs)
+                if lhsSynced != rhsSynced { return rhsSynced }
+                // Then the recording's length. The same song comes in more
+                // than one cut -- a video with a minute of intro, a radio
+                // edit, an acoustic take -- each with the same words on
+                // different timings, and the length is what tells them apart.
+                // The album could not: Kill Bill's 276-second video cut is
+                // filed under "SOS" too, outscored the 154-second album cut on
+                // it, and every line came a minute late.
+                let lhsGap = durationGap(lhs, duration: duration), rhsGap = durationGap(rhs, duration: duration)
+                let lhsSame = lhsGap.map { $0 <= sameRecordingTolerance } ?? false
+                let rhsSame = rhsGap.map { $0 <= sameRecordingTolerance } ?? false
+                if lhsSame != rhsSame { return rhsSame }
+                let lhsScore = score(for: lhs, artist: artist, title: title, album: album)
+                let rhsScore = score(for: rhs, artist: artist, title: title, album: album)
+                if lhsScore != rhsScore { return lhsScore < rhsScore }
+                // Alike in everything else: the closer length.
+                return (lhsGap ?? .infinity) > (rhsGap ?? .infinity)
             }
+    }
+
+    /// Lengths further apart than this are different recordings; within it,
+    /// the same one, rounded differently.
+    static let sameRecordingTolerance: TimeInterval = 3
+
+    /// How far a result's length is from the track's, when both are known.
+    static func durationGap(_ result: [String: Any], duration: TimeInterval) -> TimeInterval? {
+        guard duration.isFinite, duration > 0,
+              let candidate = result["duration"] as? Double,
+              candidate.isFinite, candidate > 0 else { return nil }
+        return abs(candidate - duration)
     }
 
     /// An instrumental result ends provider fallback, so a substring title

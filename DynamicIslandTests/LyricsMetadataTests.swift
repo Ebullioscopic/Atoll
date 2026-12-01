@@ -84,14 +84,17 @@ final class LyricsSearchResultsTests: XCTestCase {
         title: String,
         artist: String,
         album: String = "",
-        synced: String = "[00:01.00] la"
+        synced: String = "[00:01.00] la",
+        duration: Double? = nil
     ) -> [String: Any] {
-        [
+        var row: [String: Any] = [
             "trackName": title,
             "artistName": artist,
             "albumName": album,
             "syncedLyrics": synced
         ]
+        if let duration { row["duration"] = duration }
+        return row
     }
 
     // MARK: - Accented fields
@@ -294,6 +297,51 @@ final class LyricsSearchResultsTests: XCTestCase {
         XCTAssertNil(
             LyricsSearchResults.bestMatch(in: [], artist: "Crystal Castles", title: "Crimewave", album: "")
         )
+    }
+
+    // MARK: - Recording length
+
+    /// The same song in another cut has the same words on other timings. A
+    /// 276-second video cut of Kill Bill is filed under "SOS" too, and
+    /// outscored the 154-second album cut on the album: every line came a
+    /// minute late.
+    func testTheRecordingOfTheSameLengthBeatsALongerCutOnTheSameAlbum() {
+        let video = result(title: "Kill Bill", artist: "SZA", album: "SOS", duration: 276)
+        let album = result(title: "Kill Bill", artist: "SZA", album: "", duration: 154)
+
+        let match = LyricsSearchResults.bestMatch(
+            in: [video, album], artist: "SZA", title: "Kill Bill", album: "SOS", duration: 153.9
+        )
+
+        XCTAssertEqual(match?["duration"] as? Double, 154)
+    }
+
+    /// A length nobody knows decides nothing: the album still does.
+    func testAnUnknownLengthLeavesTheAlbumToDecide() {
+        let other = result(title: "Kill Bill", artist: "SZA", album: "", duration: 154)
+        let sameAlbum = result(title: "Kill Bill", artist: "SZA", album: "SOS", duration: 276)
+
+        let match = LyricsSearchResults.bestMatch(
+            in: [other, sameAlbum], artist: "SZA", title: "Kill Bill", album: "SOS"
+        )
+
+        XCTAssertEqual(match?["albumName"] as? String, "SOS")
+    }
+
+    /// Rounding differs between services, so lengths a second or two apart
+    /// are the same recording; among rows alike in everything else, the
+    /// closer length wins.
+    func testTheCloserLengthBreaksATie() {
+        let near = result(title: "Kill Bill", artist: "SZA", album: "SOS", duration: 155)
+        let nearer = result(title: "Kill Bill", artist: "SZA", album: "SOS", duration: 154)
+
+        let match = LyricsSearchResults.bestMatch(
+            in: [near, nearer], artist: "SZA", title: "Kill Bill", album: "SOS", duration: 153.9
+        )
+
+        XCTAssertEqual(match?["duration"] as? Double, 154)
+        XCTAssertEqual(LyricsSearchResults.durationGap(near, duration: 153.9) ?? -1, 1.1, accuracy: 0.001)
+        XCTAssertNil(LyricsSearchResults.durationGap(near, duration: 0))
     }
 }
 
