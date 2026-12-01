@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Lyrics:** With the Apple Music media source, timed lyrics saved on the track itself are used first, and plain ones when no online source has lyrics. (#958)
 - **Lyrics:** The Sweep highlight follows each word's real timing when the lyrics have it (NetEase fallback or enhanced LRC tags) instead of estimating it from word length. (#959)
-- **Lyrics:** A "Word-by-word timing" setting also asks NetEase Cloud Music for word-timed lyrics when LRCLIB only times each line. Off by default; while it is on, every track's title and artist are sent to NetEase. (#954)
+- **Lyrics:** A "Word-by-word timing" setting also asks NetEase Cloud Music for word-timed lyrics when LRCLIB only times each line. Off by default; while it is on, every track's title and artist are sent to NetEase. (#962)
 - **Clipboard:** The clipboard panel can be used from the keyboard: type to search, `↑`/`↓` (or `⌃N`/`⌃P`) to choose an item, `Return` to copy it and `Esc` to close. (#960)
 - **Clipboard:** New "Open at pointer" option opens the clipboard panel next to the mouse pointer on that display and closes it when you click elsewhere. (#960)
 
