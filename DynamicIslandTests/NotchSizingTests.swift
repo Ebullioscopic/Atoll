@@ -54,4 +54,32 @@ final class NotchSizingTests: XCTestCase {
             base
         )
     }
+
+    private func timerTabHeight(active: Bool = false, presets: Bool, count: Int = 3, ruler: Bool = false) -> CGFloat {
+        TimerTabLayout.tabHeight(
+            baseHeight: base.height,
+            closedNotchHeight: 32,
+            isTimerActive: active,
+            showsPresets: presets,
+            presetCount: count,
+            usesRuler: ruler
+        )
+    }
+
+    func testTimerTabWithoutPresetsKeepsTheStandardHeight() {
+        XCTAssertEqual(timerTabHeight(presets: false), base.height)
+    }
+
+    func testTimerTabGrowsOnlyAsFarAsItsPresetsNeed() {
+        // Header 32 + chrome 36 + three 48pt rows; it used to ask for 250.
+        XCTAssertEqual(timerTabHeight(presets: true, count: 3), 212)
+        // One preset still leaves room for the stacked composer beside it.
+        XCTAssertEqual(timerTabHeight(presets: true, count: 1), 32 + 36 + TimerTabLayout.stackedComposerHeight)
+        XCTAssertEqual(timerTabHeight(presets: false, ruler: true), 32 + 36 + TimerTabLayout.stackedComposerHeight)
+    }
+
+    func testTimerTabCapsThePresetListAndDropsItWhileATimerRuns() {
+        XCTAssertEqual(timerTabHeight(presets: true, count: 12), 32 + 36 + 3.5 * 48)
+        XCTAssertEqual(timerTabHeight(active: true, presets: true, count: 12), base.height)
+    }
 }

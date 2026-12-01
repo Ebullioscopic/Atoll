@@ -124,7 +124,7 @@ class TimerManager: ObservableObject {
     }
     
     private var timerInstance: Timer?
-    /// Wall-clock moment a running manual countdown reaches zero; nil while paused.
+    /// Wall-clock moment a running countdown (manual or Clock) reaches zero; nil while paused.
     private var countdownEndDate: Date?
     private var cancellables = Set<AnyCancellable>()
     private var soundPlayer: AVAudioPlayer?
@@ -333,8 +333,12 @@ class TimerManager: ObservableObject {
     /// Derives the remaining time from the wall clock rather than counting ticks,
     /// so a countdown keeps running while the Mac sleeps (#271).
     private func advanceCountdown(now: Date = Date()) {
-        guard activeSource == .manual, isTimerActive, !isPaused,
-              let countdownEndDate else { return }
+        guard isTimerActive, !isPaused, let countdownEndDate else { return }
+        if activeSource == .external {
+            advanceExternalCountdown(until: countdownEndDate, now: now)
+            return
+        }
+        guard activeSource == .manual else { return }
         let remaining = TimerCountdown.remainingSeconds(until: countdownEndDate, now: now)
         if remaining <= 0 && !isOvertime {
             // Enter overtime once; later ticks advance the alert phase.
@@ -346,6 +350,36 @@ class TimerManager: ObservableObject {
         remainingTime = remaining
         elapsedTime = totalDuration - max(0, remaining)
         lastUpdated = now
+    }
+
+    /// Clock only reports changes, so a mirrored timer counts down here between them.
+    /// Clock plays its own alert, so reaching zero just shows the finished state.
+    private func advanceExternalCountdown(until endDate: Date, now: Date) {
+        let remaining = max(0, TimerCountdown.remainingSeconds(until: endDate, now: now))
+        remainingTime = remaining
+        elapsedTime = max(0, totalDuration - remaining)
+        lastUpdated = now
+        if remaining <= 0 {
+            completeExternalTimer()
+        }
+    }
+
+    /// Anchors the mirrored timer's local countdown to the latest reported state.
+    private func syncExternalCountdown() {
+        guard activeSource == .external, isTimerActive, !isPaused, remainingTime > 0 else {
+            stopCountdownTimer()
+            return
+        }
+        countdownEndDate = lastUpdated.addingTimeInterval(remainingTime)
+        if timerInstance == nil {
+            scheduleCountdown()
+        }
+    }
+
+    private func stopCountdownTimer() {
+        countdownEndDate = nil
+        timerInstance?.invalidate()
+        timerInstance = nil
     }
 
     /// Adopts a Clock timer after clearing any Atoll-managed alert session.
@@ -373,6 +407,7 @@ class TimerManager: ObservableObject {
         isOvertime = remaining < 0
         activePresetId = nil
         lastUpdated = Date()
+        syncExternalCountdown()
     }
 
     func updateExternalTimer(remaining: TimeInterval, totalDuration: TimeInterval?, isPaused paused: Bool, name: String? = nil) {
@@ -404,11 +439,13 @@ class TimerManager: ObservableObject {
         isPaused = paused
         isFinished = remaining <= 0 && !isOvertime
         lastUpdated = Date()
+        syncExternalCountdown()
     }
 
     func completeExternalTimer() {
         guard activeSource == .external else { return }
 
+        stopCountdownTimer()
         lifecycle.completeSession()
         remainingTime = 0
         elapsedTime = totalDuration
@@ -421,6 +458,7 @@ class TimerManager: ObservableObject {
     func endExternalTimer(triggerSmoothClose: Bool) {
         guard activeSource == .external else { return }
 
+        stopCountdownTimer()
         if triggerSmoothClose && isTimerActive {
             scheduleSmoothClose()
         } else {

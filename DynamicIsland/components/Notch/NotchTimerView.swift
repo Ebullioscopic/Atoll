@@ -102,7 +102,7 @@ struct NotchTimerView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(maxHeight: composerContentHeight, alignment: .top)
+        .frame(maxHeight: columnsContentHeight, alignment: .top)
         .padding(.bottom, 2)
     }
 
@@ -117,8 +117,7 @@ struct NotchTimerView: View {
                     .background(Color.white.opacity(0.05))
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             } else {
-                let computedHeight = CGFloat(timerPresets.count) * 60 + 4
-                let listHeight = min(max(0, presetContentHeight - 16), computedHeight)
+                let listHeight = TimerTabLayout.presetListHeight(count: timerPresets.count)
                 ZStack {
                     List {
                         ForEach(timerPresets) { preset in
@@ -159,7 +158,7 @@ struct NotchTimerView: View {
             }
         }
         .frame(width: 210, alignment: .leading)
-        .frame(maxHeight: presetContentHeight, alignment: .top)
+        .frame(maxHeight: columnsContentHeight, alignment: .top)
         .padding(.bottom, 2)
     }
 
@@ -421,15 +420,6 @@ struct NotchTimerView: View {
         !timerManager.isTimerActive && showTimerPresetsInNotchTab
     }
 
-    private var resolvedNotchHeight: CGFloat {
-        let height = vm.notchSize.height
-        return height > 0 ? height : openNotchSize.height
-    }
-
-    private var headerHeight: CGFloat {
-        max(24, vm.effectiveClosedNotchHeight)
-    }
-
     @State private var presetScrollSuppressionToken = UUID()
     @State private var isSuppressingPresetScroll = false
 
@@ -445,30 +435,18 @@ struct NotchTimerView: View {
         vm.setScrollGestureSuppression(hovering, token: presetScrollSuppressionToken)
     }
 
-    /// Height the composer on the left was laid out against: the standard open
-    /// notch, not the timer tab's larger request.
-    ///
-    /// The tab asks for 250pt, but that surplus was added for the preset list
-    /// ("Extra space for timer presets"). The composer is top-aligned above a
-    /// `Spacer`, so handing it the taller value puts the difference straight
-    /// into the gap under the card rather than into anything it draws.
-    private var composerContentHeight: CGFloat {
-        let tunedHeight = min(resolvedNotchHeight, openNotchSize.height)
-        return max(130, tunedHeight - headerHeight - 36)
-    }
-
-    /// Height the preset list may draw into: the tab's full height, which is
-    /// what the surplus exists for. The list caps itself at its own content
-    /// height, so it takes only as much of this as its presets need.
-    private var presetContentHeight: CGFloat {
-        max(130, resolvedNotchHeight - headerHeight - 36)
-    }
-
-    /// Height the two columns are laid out inside, which has to fit the taller
-    /// of them -- the preset list when it is on screen, the composer when the
-    /// running timer has replaced it.
+    /// Height the two columns are laid out inside, worked out with the tab's
+    /// own height so the notch fits them exactly: the standard height, or the
+    /// stacked composer and the preset list when they need more.
     private var columnsContentHeight: CGFloat {
-        shouldShowPresetColumn ? presetContentHeight : composerContentHeight
+        TimerTabLayout.columnsHeight(
+            baseHeight: openNotchSize.height,
+            closedNotchHeight: vm.effectiveClosedNotchHeight,
+            isTimerActive: timerManager.isTimerActive,
+            showsPresets: showTimerPresetsInNotchTab,
+            presetCount: timerPresets.count,
+            usesRuler: timerInputStyle == .ruler
+        )
     }
 
     private func lockAccentColorIfNeeded() {

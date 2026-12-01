@@ -436,6 +436,48 @@ final class AppleMusicControllerTests: XCTestCase {
         await deferredArtwork.complete(with: nil)
     }
 
+    func testRefreshOfTheSameTrackKeepsCatalogArtwork() async throws {
+        let catalogArtwork = Data("catalog-artwork".utf8)
+        let lookups = EventRecorder()
+        let controller = AppleMusicController(
+            startsObservers: false,
+            playbackInfoProvider: {
+                AppleMusicPlaybackInfo(
+                    isPlaying: true,
+                    title: "Streamed Song",
+                    artist: "Streamed Artist",
+                    album: "Streamed Album",
+                    currentTime: 10,
+                    duration: 180,
+                    isShuffled: false,
+                    repeatMode: .off,
+                    artwork: nil
+                )
+            },
+            catalogArtworkProvider: { _, _, _ in
+                await lookups.record("lookup")
+                return catalogArtwork
+            }
+        )
+        var latestArtwork: Data?
+        let cancellable = controller.playbackStatePublisher.sink { latestArtwork = $0.artwork }
+
+        await controller.updatePlaybackInfo()
+        for _ in 0..<50 where latestArtwork == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(latestArtwork, catalogArtwork)
+
+        // The follow-up reads after a notification refresh the same track.
+        await controller.updatePlaybackInfo()
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(latestArtwork, catalogArtwork)
+        let events = await lookups.snapshot()
+        XCTAssertEqual(events, ["lookup"])
+        withExtendedLifetime(cancellable) {}
+    }
+
     func testPublishesNewTrackBeforeCatalogArtworkFinishes() async {
         let oldArtwork = Data("old-artwork".utf8)
         let newArtwork = Data("new-artwork".utf8)
