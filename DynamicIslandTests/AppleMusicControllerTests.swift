@@ -705,6 +705,7 @@ final class AppleMusicControllerTests: XCTestCase {
             .sink { state in
                 guard state.playbackRate == 1 else { return }
                 XCTAssertEqual(state.currentTime, 30)
+                XCTAssertFalse(state.isPlaying)
                 released.fulfill()
             }
 
@@ -917,6 +918,59 @@ final class AppleMusicControllerTests: XCTestCase {
         XCTAssertEqual(latest?.title, "Next Song")
         XCTAssertEqual(latest?.currentTime, 2)
         XCTAssertEqual(latest?.playbackRate, 1)
+        withExtendedLifetime(cancellable) {}
+    }
+
+    func testPausedReadingAwayFromTheTargetEndsTheHoldPausedAtTheTarget() async {
+        let infos = ScriptedPlaybackInfoProvider([Self.songInfo(at: 60)])
+        let controller = seekHoldController(
+            readings: [(60, false)],
+            playbackInfoProvider: { await infos.next() }
+        )
+        await controller.updatePlaybackInfo()
+        let released = expectation(description: "hold released")
+        var final: PlaybackState?
+        let cancellable = controller.playbackStatePublisher
+            .dropFirst()
+            .sink { state in
+                guard state.playbackRate == 1 else { return }
+                final = state
+                released.fulfill()
+            }
+
+        await controller.seek(to: 30)
+        await fulfillment(of: [released], timeout: 1)
+        XCTAssertEqual(final?.currentTime, 30)
+        XCTAssertEqual(final?.isPlaying, false, "Paused in Music must not run on in the notch")
+        withExtendedLifetime(cancellable) {}
+    }
+
+    func testSlowFullReadDoesNotKeepTheHoldPastItsDeadline() async {
+        // The seek's full read does not come back; Music never gets there.
+        let infos = ScriptedPlaybackInfoProvider([Self.songInfo(at: 60)], gatedRead: 1)
+        let controller = seekHoldController(
+            readings: [(60, true)],
+            playbackInfoProvider: { await infos.next() }
+        )
+        let released = expectation(description: "hold released")
+        var releasedState: PlaybackState?
+        let cancellable = controller.playbackStatePublisher
+            .dropFirst()
+            .sink { state in
+                guard state.playbackRate == 1, releasedState == nil else { return }
+                releasedState = state
+                released.fulfill()
+            }
+
+        let startedAt = Date()
+        let seek = Task { await controller.seek(to: 30) }
+        await infos.waitUntilGated()
+        await fulfillment(of: [released], timeout: 5.5)
+        XCTAssertLessThan(Date().timeIntervalSince(startedAt), 4.8)
+        XCTAssertEqual(releasedState?.currentTime, 30)
+
+        await infos.release()
+        await seek.value
         withExtendedLifetime(cancellable) {}
     }
 }
