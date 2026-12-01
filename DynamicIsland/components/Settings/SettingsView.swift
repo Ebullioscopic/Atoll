@@ -3605,7 +3605,7 @@ struct Media: View {
                             Text("Word-by-word timing")
                         }
 
-                        Text("When LRCLIB only times each line, also asks NetEase Cloud Music for lyrics timed word by word, so the Sweep highlight follows the singing word by word. While this is on, the title and artist of every track you play are sent to NetEase.")
+                        Text("When LRCLIB only times each line, also asks NetEase Cloud Music for lyrics timed word by word, so the Sweep highlight follows the singing. While this is on, the title and artist of those tracks are sent to NetEase. NetEase is always asked when LRCLIB has no lyrics.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

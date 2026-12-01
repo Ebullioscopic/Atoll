@@ -89915,7 +89915,7 @@
         }
       }
     },
-    "When LRCLIB only times each line, also asks NetEase Cloud Music for lyrics timed word by word, so the Sweep highlight follows the singing word by word. While this is on, the title and artist of every track you play are sent to NetEase." : {},
+    "When LRCLIB only times each line, also asks NetEase Cloud Music for lyrics timed word by word, so the Sweep highlight follows the singing. While this is on, the title and artist of those tracks are sent to NetEase. NetEase is always asked when LRCLIB has no lyrics." : {},
     "When bold-as-bright is off, bold text uses a heavier font weight instead of bright ANSI colors." : {
       "localizations" : {
         "fr" : {
