@@ -175,9 +175,10 @@ class MicrophoneMonitor: ObservableObject {
             repeating: kAudioObjectUnknown,
             count: Int(size) / MemoryLayout<AudioObjectID>.size
         )
-        guard !devices.isEmpty,
-              AudioObjectGetPropertyData(process, &address, 0, nil, &size, &devices) == noErr else {
-            return false
+        guard !devices.isEmpty else { return false }
+        guard AudioObjectGetPropertyData(process, &address, 0, nil, &size, &devices) == noErr else {
+            // A failed read says nothing about the devices; trust the flag.
+            return true
         }
         return devices.contains { $0 != kAudioObjectUnknown && hasInputStreams($0) }
     }
