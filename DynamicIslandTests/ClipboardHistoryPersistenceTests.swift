@@ -356,4 +356,27 @@ final class ClipboardHistoryPersistenceTests: XCTestCase {
         XCTAssertFalse(ClipboardManager.isExcludedFromHistory([.string, .rtf]))
         XCTAssertFalse(ClipboardManager.isExcludedFromHistory([]))
     }
+
+    /// Turning persistence off right after a history mutation must cancel any
+    /// debounced background save so erased history never reappears in UserDefaults.
+    func testDisablingPersistencePreventsQueuedBackgroundSaveFromLanding() {
+        let manager = ClipboardManager.shared
+        let existingHistory = manager.clipboardHistory
+        defer { manager.clipboardHistory = existingHistory }
+
+        Defaults[.persistClipboardHistory] = true
+        let item = ClipboardItem(stringData: "Transient secret", type: .text)
+        manager.clipboardHistory = [item]
+        // Trigger a history mutation that schedules the 0.75s debounced background save.
+        manager.deleteItem(ClipboardItem(stringData: "Other", type: .text))
+
+        // Flip persistence off before the debounce fires and wait past the debounce window.
+        Defaults[.persistClipboardHistory] = false
+        RunLoop.current.run(until: Date().addingTimeInterval(0.95))
+
+        XCTAssertNil(
+            UserDefaults.standard.data(forKey: historyKey),
+            "a debounced background save must not land after persistence is turned off"
+        )
+    }
 }

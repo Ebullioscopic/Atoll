@@ -353,6 +353,7 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         XCTAssertEqual(decoded.type, .text)
         XCTAssertNil(decoded.sourceAppBundleID)
         XCTAssertNil(decoded.sourceAppName)
+        XCTAssertNil(decoded.contentHash)
         XCTAssertGreaterThan(decoded.listDisplayText.count, 50)
     }
 
@@ -401,6 +402,16 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         XCTAssertFalse(ClipboardManager.ignoredSourceBundleIDs.contains("com.apple.Safari"))
     }
 
+    func testListDisplayTextEdgeCasesForWhitespaceAndLongURL() {
+        let whitespaceOnly = ClipboardItem(stringData: "   \n\t  ", type: .text)
+        XCTAssertEqual(whitespaceOnly.listDisplayText, whitespaceOnly.preview)
+
+        let longURL = "https://example.com/" + String(repeating: "a", count: 500)
+        let urlItem = ClipboardItem(stringData: longURL, type: .url)
+        XCTAssertEqual(urlItem.listDisplayText.count, ClipboardItem.listDisplayCharacterLimit)
+        XCTAssertTrue(urlItem.listDisplayText.hasPrefix("https://example.com/"))
+    }
+
     @MainActor
     func testConfirmSelectionReturnsFalseWhenEmptyAndTrueWhenSelected() {
         let model = ClipboardPanelNavigationModel(previewOpenDelay: 0, previewDismissGraceDelay: 0)
@@ -410,6 +421,64 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         let item = ClipboardItem(stringData: "Confirm me", type: .text)
         model.updateVisibleItems([item])
         XCTAssertTrue(model.confirmSelection())
+    }
+
+    // MARK: - Performance Optimizations Regression Tests
+
+    func testImageContentHashDeduplicatesWithoutDiskRead() {
+        let pngA = makeTestPNG(width: 32, height: 32, color: .systemBlue)
+        let pngB = makeTestPNG(width: 32, height: 32, color: .systemRed)
+
+        let item1 = ClipboardItem(imageData: pngA)
+        let item2 = ClipboardItem(imageData: pngA)
+        let item3 = ClipboardItem(imageData: pngB)
+        defer {
+            for item in [item1, item2, item3] {
+                if let fileName = item.imageFileName {
+                    try? FileManager.default.removeItem(
+                        at: ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
+                    )
+                }
+            }
+        }
+
+        XCTAssertNotNil(item1.contentHash)
+        XCTAssertEqual(item1.contentHash, item2.contentHash)
+        XCTAssertNotEqual(item1.contentHash, item3.contentHash)
+        XCTAssertTrue(ClipboardManager.shared.isSameContent(item1, item2))
+        XCTAssertFalse(ClipboardManager.shared.isSameContent(item1, item3))
+    }
+
+    func testEncodeAsPNGConvertsTIFFPayloadToCompactPNG() throws {
+        let image = NSImage(size: NSSize(width: 64, height: 64))
+        image.lockFocus()
+        NSColor.systemTeal.drawSwatch(in: NSRect(x: 0, y: 0, width: 64, height: 64))
+        image.unlockFocus()
+        let tiff = try XCTUnwrap(image.tiffRepresentation)
+
+        let png = try XCTUnwrap(ClipboardManager.encodeAsPNG(tiff))
+        XCTAssertEqual(Array(png.prefix(4)), [0x89, 0x50, 0x4E, 0x47], "output must start with PNG magic header")
+        XCTAssertLessThan(png.count, tiff.count)
+    }
+
+    private func makeTestPNG(width: Int, height: Int, color: NSColor) -> Data {
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        color.drawSwatch(in: NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])!
     }
 }
 #endif
