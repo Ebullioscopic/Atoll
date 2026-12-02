@@ -147,8 +147,49 @@ class MicrophoneMonitor: ObservableObject {
             return defaultInputDevice != 0 && Self.isDeviceRunningSomewhere(defaultInputDevice)
         }
         return processes.contains { process in
-            Self.isRunningInput(process) && AudioProcessQuery.pid(for: process) != ownPID
+            Self.isRunningInput(process)
+                && AudioProcessQuery.pid(for: process) != ownPID
+                && Self.capturesFromInputDevice(process)
         }
+    }
+    
+    /// Whether any device the process reads from actually has input streams.
+    ///
+    /// `IsRunningInput` alone is not enough: a process that only reads back
+    /// what an output device is playing (corespeechd's echo reference, audio
+    /// capture daemons such as Rogue Amoeba's arkaudiod) reports it too, with
+    /// the speakers — or nothing — as its input devices, and would keep the
+    /// indicator lit for as long as audio plays.
+    private static func capturesFromInputDevice(_ process: AudioObjectID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyDevices,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(process, &address, 0, nil, &size) == noErr else {
+            // Cannot tell which devices it uses; trust the flag.
+            return true
+        }
+        var devices = [AudioObjectID](
+            repeating: kAudioObjectUnknown,
+            count: Int(size) / MemoryLayout<AudioObjectID>.size
+        )
+        guard !devices.isEmpty,
+              AudioObjectGetPropertyData(process, &address, 0, nil, &size, &devices) == noErr else {
+            return false
+        }
+        return devices.contains { $0 != kAudioObjectUnknown && hasInputStreams($0) }
+    }
+    
+    private static func hasInputStreams(_ device: AudioObjectID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        return AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr && size > 0
     }
     
     // MARK: - Listeners

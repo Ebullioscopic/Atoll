@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Notch:** Reopening the notch soon after it closes no longer grows it from the middle of the screen with the 1 Month calendar, and closing no longer cuts the calendar off flat. (#956)
 - **Timer:** The Timer tab is only as tall as its presets need, without the empty band under them.
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
+- **Privacy:** The microphone indicator no longer stays on when nothing is recording, which happened while Siri's background service or an audio routing tool was reading back the sound being played. (#973)
 
 ## [3.0.1] - 2026-11-30
 
