@@ -357,9 +357,9 @@ final class ClipboardHistoryPersistenceTests: XCTestCase {
         XCTAssertFalse(ClipboardManager.isExcludedFromHistory([]))
     }
 
-    /// Turning persistence off right after a history mutation must cancel any
-    /// debounced background save so erased history never reappears in UserDefaults.
-    func testDisablingPersistencePreventsQueuedBackgroundSaveFromLanding() {
+    /// Turning persistence off before the debounce timer fires must cancel the
+    /// timer so erased history never lands in UserDefaults.
+    func testDisablingPersistenceCancelsPendingDebounceTimer() {
         let manager = ClipboardManager.shared
         let existingHistory = manager.clipboardHistory
         defer { manager.clipboardHistory = existingHistory }
@@ -377,6 +377,47 @@ final class ClipboardHistoryPersistenceTests: XCTestCase {
         XCTAssertNil(
             UserDefaults.standard.data(forKey: historyKey),
             "a debounced background save must not land after persistence is turned off"
+        )
+    }
+
+    /// Even after the debounce timer has already submitted an async write to
+    /// `persistenceQueue`, turning persistence off bumps the generation counter so
+    /// the queued write is skipped once the worker resumes.
+    func testDisablingPersistenceSkipsAlreadyQueuedBackgroundWrite() {
+        let manager = ClipboardManager.shared
+        let existingHistory = manager.clipboardHistory
+        defer { manager.clipboardHistory = existingHistory }
+
+        Defaults[.persistClipboardHistory] = true
+        let item = ClipboardItem(stringData: "Already queued secret", type: .text)
+        manager.clipboardHistory = [item]
+        manager.deleteItem(ClipboardItem(stringData: "Other", type: .text))
+
+        let queueBlocked = DispatchSemaphore(value: 0)
+        let releaseQueue = DispatchSemaphore(value: 0)
+
+        // Block the serial worker queue so the async save submitted next stays queued.
+        ClipboardManager.enqueueOnPersistenceQueueForTesting {
+            queueBlocked.signal()
+            _ = releaseQueue.wait(timeout: .now() + 2.0)
+        }
+        XCTAssertEqual(queueBlocked.wait(timeout: .now() + 2.0), .success)
+
+        // Submit the debounced write asynchronously while the worker is paused.
+        manager.flushPendingHistorySave(synchronous: false)
+
+        // Release the worker shortly after `Defaults[.persistClipboardHistory] = false`
+        // enters `removeStoredHistory()`, which bumps the generation counter immediately
+        // and then drains `persistenceQueue`.
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.05) {
+            releaseQueue.signal()
+        }
+        Defaults[.persistClipboardHistory] = false
+        ClipboardManager.drainPersistenceQueueForTesting()
+
+        XCTAssertNil(
+            UserDefaults.standard.data(forKey: historyKey),
+            "an already-queued background write must be discarded when persistence is turned off"
         )
     }
 }

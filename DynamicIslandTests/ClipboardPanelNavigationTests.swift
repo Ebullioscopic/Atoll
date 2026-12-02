@@ -24,6 +24,49 @@ import XCTest
 @testable import Atoll
 
 final class ClipboardPanelNavigationTests: XCTestCase {
+    private let historyKey = "ClipboardHistory"
+    private let pinnedKey = "ClipboardPinnedItems"
+    private var originalPersistClipboardHistory = true
+    private var originalHistory: Data?
+    private var originalPinned: Data?
+    private var temporaryDirectory: URL!
+
+    override func setUp() {
+        super.setUp()
+        originalPersistClipboardHistory = Defaults[.persistClipboardHistory]
+        originalHistory = UserDefaults.standard.data(forKey: historyKey)
+        originalPinned = UserDefaults.standard.data(forKey: pinnedKey)
+
+        temporaryDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AtollClipboardNavTests-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(
+            at: temporaryDirectory,
+            withIntermediateDirectories: true
+        )
+        ClipboardManager.directoryOverride = temporaryDirectory
+    }
+
+    override func tearDown() {
+        Defaults[.persistClipboardHistory] = originalPersistClipboardHistory
+        restoreUserDefaultsData(originalHistory, forKey: historyKey)
+        restoreUserDefaultsData(originalPinned, forKey: pinnedKey)
+
+        ClipboardManager.directoryOverride = nil
+        if let temporaryDirectory {
+            try? FileManager.default.removeItem(at: temporaryDirectory)
+        }
+        temporaryDirectory = nil
+        super.tearDown()
+    }
+
+    private func restoreUserDefaultsData(_ data: Data?, forKey key: String) {
+        if let data {
+            UserDefaults.standard.set(data, forKey: key)
+        } else {
+            UserDefaults.standard.removeObject(forKey: key)
+        }
+    }
+
     func testArrowKeysMapToMoveUpAndMoveDownIncludingFunctionFlags() {
         // macOS attaches .numericPad and .function flags to arrow key events.
         let arrowFlags: NSEvent.ModifierFlags = [.numericPad, .function]
@@ -429,6 +472,20 @@ final class ClipboardPanelNavigationTests: XCTestCase {
 
         let whitespaceOnly = ClipboardItem(stringData: "   \n\t  ", type: .text)
         XCTAssertEqual(whitespaceOnly.fullPreviewText, "   \n\t  ")
+
+        // Trimming leading whitespace below the cap must not report truncation.
+        let paddedShort = String(repeating: " ", count: ClipboardItem.fullPreviewCharacterLimit + 10) + "hello"
+        let paddedContent = ClipboardItem.fullPreviewRepresentation(for: paddedShort)
+        XCTAssertEqual(paddedContent.text, "hello")
+        XCTAssertFalse(paddedContent.isTruncated)
+        XCTAssertEqual(paddedContent.totalCharacterCount, 5)
+
+        // A single line longer than maxLength truncates cleanly to the budget.
+        let longLine = String(repeating: "a", count: 500)
+        let truncated = ClipboardItem.fullPreviewRepresentation(for: longLine, maxLength: 100)
+        XCTAssertEqual(truncated.text.count, 100)
+        XCTAssertTrue(truncated.isTruncated)
+        XCTAssertEqual(truncated.totalCharacterCount, 500)
     }
 
     func testPreviewTextStatsSummaryHandlesSingleMultiLineAndEmptyStrings() {
@@ -439,17 +496,56 @@ final class ClipboardPanelNavigationTests: XCTestCase {
             ClipboardPreviewPanel.textStatsSummary(for: "Line one\nLine two\nLine three"),
             "28 chars · 6 words · 3 lines"
         )
+        // Extended grapheme clusters count as one character each.
+        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "🇺🇸"), "1 chars · 1 words")
+        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "e\u{0301}"), "1 chars · 1 words")
+        // Standalone CR and CRLF each count as one line break.
+        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "first\rsecond"), "12 chars · 2 words · 2 lines")
+        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "first\r\nsecond"), "12 chars · 2 words · 2 lines")
     }
 
-    func testDragItemProviderSupportsPersistedInMemoryAndMultiFileItems() {
-        let originalPersist = Defaults[.persistClipboardHistory]
-        defer { Defaults[.persistClipboardHistory] = originalPersist }
+    func testPreviewColorParsingSupportsHexAndRGB() {
+        XCTAssertNotNil(ClipboardPreviewPanel.parsedColor(from: "#FF0000"))
+        XCTAssertNotNil(ClipboardPreviewPanel.parsedColor(from: "#0f8"))
+        XCTAssertNotNil(ClipboardPreviewPanel.parsedColor(from: "#0A84FFCC"))
+        XCTAssertNotNil(ClipboardPreviewPanel.parsedColor(from: "rgb(10, 20, 30)"))
+        XCTAssertNotNil(ClipboardPreviewPanel.parsedColor(from: "rgba(10, 20, 30, 0.5)"))
+        XCTAssertNil(ClipboardPreviewPanel.parsedColor(from: "Not a color"))
+        XCTAssertNil(ClipboardPreviewPanel.parsedColor(from: "#GGGGGG"))
+    }
 
-        // Session-only in-memory image should still produce a PNG drag provider.
-        Defaults[.persistClipboardHistory] = false
-        let memImage = ClipboardItem(imageData: makeTestPNG(width: 24, height: 24, color: .systemGreen))
+    func testPreviewFrameNarrowsToAvoidCoveringMainPanelOnCompactDisplay() {
+        let visible = NSRect(x: 0, y: 0, width: 1024, height: 768)
+        let centeredMain = NSRect(x: 322, y: 150, width: 380, height: 480)
+        let preview = ClipboardPreviewPanel.frame(
+            beside: centeredMain,
+            previewSize: NSSize(width: 360, height: 480),
+            within: visible,
+            gap: 8
+        )
+        XCTAssertTrue(visible.contains(preview), "preview must stay inside visible frame")
+        XCTAssertFalse(preview.intersects(centeredMain), "preview must not overlap the main panel when narrowed width fits")
+        XCTAssertGreaterThanOrEqual(preview.width, ClipboardPreviewPanel.minimumPreviewWidth)
+    }
+
+    func testDragItemProviderSupportsPersistedInMemoryAndMultiFileItems() throws {
+        let png = makeTestPNG(width: 24, height: 24, color: .systemGreen)
+
+        // Session-only in-memory image (no disk file) should produce a PNG drag provider
+        // without toggling global persistence settings.
+        var memImage = ClipboardItem(imageData: png)
+        memImage.imageFileName = nil
+        ClipboardItem.storeInMemoryImage(png, for: memImage.id)
         let memProvider = memImage.dragItemProvider()
         XCTAssertTrue(memProvider.hasItemConformingToTypeIdentifier(UTType.png.identifier))
+
+        // Persisted on-disk image (in the isolated temporary directory) should also produce a PNG drag provider.
+        var persistedImage = ClipboardItem(imageData: png)
+        let persistedFileName = "test_drag_\(persistedImage.id.uuidString).png"
+        try png.write(to: ClipboardManager.clipboardDataDirectory.appendingPathComponent(persistedFileName))
+        persistedImage.imageFileName = persistedFileName
+        let persistedProvider = persistedImage.dragItemProvider()
+        XCTAssertTrue(persistedProvider.hasItemConformingToTypeIdentifier(UTType.png.identifier))
 
         // Multi-file entries remain marked non-draggable.
         let multiFile = ClipboardItem(fileURLs: ["file:///tmp/a.txt", "file:///tmp/b.txt"])
@@ -459,14 +555,49 @@ final class ClipboardPanelNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testConfirmSelectionReturnsFalseWhenEmptyAndTrueWhenSelected() {
-        let model = ClipboardPanelNavigationModel(previewOpenDelay: 0, previewDismissGraceDelay: 0)
+    func testConfirmSelectionReturnsFalseWhenEmptyAndInvokesCopyCallbackWithoutTouchingPasteboard() {
+        var copiedItems: [ClipboardItem] = []
+        var shouldSucceed = true
+        let model = ClipboardPanelNavigationModel(
+            previewOpenDelay: 0,
+            previewDismissGraceDelay: 0,
+            copyItem: { item in
+                copiedItems.append(item)
+                return shouldSucceed
+            }
+        )
         model.updateVisibleItems([])
         XCTAssertFalse(model.confirmSelection())
+        XCTAssertTrue(copiedItems.isEmpty)
 
         let item = ClipboardItem(stringData: "Confirm me", type: .text)
         model.updateVisibleItems([item])
         XCTAssertTrue(model.confirmSelection())
+        XCTAssertEqual(copiedItems.map(\.id), [item.id])
+
+        // If the copy fails, confirmSelection returns false so the panel stays open.
+        shouldSucceed = false
+        XCTAssertFalse(model.confirmSelection())
+    }
+
+    @MainActor
+    func testHoverToKeyboardTriggerSwitchReplacesPendingDwellWork() {
+        let model = ClipboardPanelNavigationModel(previewOpenDelay: 0.05, previewDismissGraceDelay: 0.05)
+        let onlyItem = ClipboardItem(stringData: "Only item", type: .text)
+        model.updateVisibleItems([onlyItem])
+
+        model.setHoveredItem(onlyItem.id)
+        model.move(.down) // Switches trigger to .keyboard for the same item ID.
+        model.setHoveredItem(nil) // Pointer leaves before dwell fires.
+
+        let expectation = XCTestExpectation(description: "Keyboard dwell opens preview even after hover ends")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            if model.previewedItemId == onlyItem.id {
+                expectation.fulfill()
+            }
+        }
+        wait(for: [expectation], timeout: 0.5)
+        XCTAssertEqual(model.previewedItemId, onlyItem.id)
     }
 
     // MARK: - Performance Optimizations Regression Tests
@@ -508,10 +639,10 @@ final class ClipboardPanelNavigationTests: XCTestCase {
     }
 
     func testClipboardImageCacheDownsamplesCachesAndPrunes() async {
+        let cache = ClipboardImageCache()
         let png = makeTestPNG(width: 1200, height: 800, color: .systemIndigo)
         let item = ClipboardItem(imageData: png)
         defer {
-            ClipboardImageCache.shared.prune(keeping: [])
             if let fileName = item.imageFileName {
                 try? FileManager.default.removeItem(
                     at: ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
@@ -519,22 +650,22 @@ final class ClipboardPanelNavigationTests: XCTestCase {
             }
         }
 
-        let thumb = await ClipboardImageCache.shared.loadThumbnail(for: item)
+        let thumb = await cache.loadThumbnail(for: item)
         XCTAssertNotNil(thumb)
         XCTAssertLessThanOrEqual(max(thumb?.size.width ?? 0, thumb?.size.height ?? 0), CGFloat(ClipboardImageCache.thumbnailMaxPixelSize))
 
         // Warm synchronous lookup must hit cache immediately.
         XCTAssertNotNil(
-            ClipboardImageCache.shared.cachedImage(
+            cache.cachedImage(
                 for: item.id,
                 maxPixelSize: ClipboardImageCache.thumbnailMaxPixelSize
             )
         )
 
-        // Pruning drops the cached thumbnail.
-        ClipboardImageCache.shared.prune(keeping: [])
+        // Pruning drops the cached thumbnail in the isolated cache without touching shared cache entries.
+        cache.prune(keeping: [])
         XCTAssertNil(
-            ClipboardImageCache.shared.cachedImage(
+            cache.cachedImage(
                 for: item.id,
                 maxPixelSize: ClipboardImageCache.thumbnailMaxPixelSize
             )

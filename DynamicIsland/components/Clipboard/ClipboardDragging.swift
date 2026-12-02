@@ -114,14 +114,17 @@ extension ClipboardItem {
             let tempURL = dragDir.appendingPathComponent(suggestedName)
             try? FileManager.default.removeItem(at: tempURL)
 
+            var copyError: Error?
             if let sourceURL, FileManager.default.fileExists(atPath: sourceURL.path) {
                 do {
                     try FileManager.default.copyItem(at: sourceURL, to: tempURL)
+                    // Refresh mtime to materialization time so another drag doesn't immediately
+                    // prune this file if the history image itself is older than 60 seconds.
+                    try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: tempURL.path)
                     completion(tempURL, false, nil)
                     return nil
                 } catch {
-                    completion(sourceURL, true, nil)
-                    return nil
+                    copyError = error
                 }
             }
 
@@ -136,7 +139,7 @@ extension ClipboardItem {
                 }
             }
 
-            completion(nil, false, CocoaError(.fileNoSuchFile))
+            completion(nil, false, copyError ?? CocoaError(.fileNoSuchFile))
             return nil
         }
 

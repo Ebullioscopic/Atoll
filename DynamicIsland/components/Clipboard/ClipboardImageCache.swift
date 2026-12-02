@@ -50,9 +50,11 @@ final class ClipboardImageCache: @unchecked Sendable {
 
     private let metadataLock = NSLock()
     private var metadataByItemID: [UUID: CachedMetadata] = [:]
-    private var trackedKeysByItemID: [UUID: [NSString]] = [:]
+    private var trackedKeysByItemID: [UUID: Set<NSString>] = [:]
+    private var pruneEpoch: UInt64 = 0
+    private var lastKeptIDs: Set<UUID>?
 
-    private init() {}
+    init() {}
 
     /// Instant synchronous lookup for an already-decoded image (safe to call from SwiftUI `body`/init).
     func cachedImage(for itemID: UUID, maxPixelSize: Int) -> NSImage? {
@@ -68,8 +70,14 @@ final class ClipboardImageCache: @unchecked Sendable {
         }
         let itemID = item.id
         let fileURL = item.imageFileName.map { ClipboardManager.clipboardDataDirectory.appendingPathComponent($0) }
+        let startEpoch = currentPruneEpoch()
         return await Task.detached(priority: .userInitiated) {
-            self.decodeAndCache(itemID: itemID, fileURL: fileURL, maxPixelSize: maxPixels).image
+            self.decodeAndCache(
+                itemID: itemID,
+                fileURL: fileURL,
+                maxPixelSize: maxPixels,
+                startEpoch: startEpoch
+            ).image
         }.value
     }
 
@@ -85,27 +93,38 @@ final class ClipboardImageCache: @unchecked Sendable {
         }
         let itemID = item.id
         let fileURL = item.imageFileName.map { ClipboardManager.clipboardDataDirectory.appendingPathComponent($0) }
+        let startEpoch = currentPruneEpoch()
         return await Task.detached(priority: .userInitiated) {
-            self.decodeAndCache(itemID: itemID, fileURL: fileURL, maxPixelSize: maxPixels)
+            self.decodeAndCache(
+                itemID: itemID,
+                fileURL: fileURL,
+                maxPixelSize: maxPixels,
+                startEpoch: startEpoch
+            )
         }.value
     }
 
     /// Evicts cached images and metadata for items no longer present in history or favorites.
     func prune(keeping validIDs: Set<UUID>) {
         metadataLock.lock()
+        pruneEpoch &+= 1
+        lastKeptIDs = validIDs
         let staleIDs = trackedKeysByItemID.keys.filter { !validIDs.contains($0) }
-        var keysToRemove: [NSString] = []
         for id in staleIDs {
             if let keys = trackedKeysByItemID.removeValue(forKey: id) {
-                keysToRemove.append(contentsOf: keys)
+                for key in keys {
+                    imageCache.removeObject(forKey: key)
+                }
             }
             metadataByItemID.removeValue(forKey: id)
         }
         metadataLock.unlock()
+    }
 
-        for key in keysToRemove {
-            imageCache.removeObject(forKey: key)
-        }
+    private func currentPruneEpoch() -> UInt64 {
+        metadataLock.lock()
+        defer { metadataLock.unlock() }
+        return pruneEpoch
     }
 
     private func cacheKey(for itemID: UUID, maxPixelSize: Int) -> NSString {
@@ -118,7 +137,12 @@ final class ClipboardImageCache: @unchecked Sendable {
         return metadataByItemID[itemID]
     }
 
-    private func decodeAndCache(itemID: UUID, fileURL: URL?, maxPixelSize: Int) -> PreviewResult {
+    private func decodeAndCache(
+        itemID: UUID,
+        fileURL: URL?,
+        maxPixelSize: Int,
+        startEpoch: UInt64
+    ) -> PreviewResult {
         let source: CGImageSource?
         let byteCount: Int?
 
@@ -166,13 +190,16 @@ final class ClipboardImageCache: @unchecked Sendable {
         }
 
         let key = cacheKey(for: itemID, maxPixelSize: maxPixelSize)
-        if let image {
-            imageCache.setObject(image, forKey: key, cost: cost)
-        }
 
         metadataLock.lock()
-        metadataByItemID[itemID] = CachedMetadata(pixelSize: pixelSize, byteCount: byteCount)
-        trackedKeysByItemID[itemID, default: []].append(key)
+        let excludedByPrune = (pruneEpoch != startEpoch) && (lastKeptIDs.map { !$0.contains(itemID) } ?? false)
+        if !excludedByPrune {
+            if let image {
+                imageCache.setObject(image, forKey: key, cost: cost)
+            }
+            metadataByItemID[itemID] = CachedMetadata(pixelSize: pixelSize, byteCount: byteCount)
+            trackedKeysByItemID[itemID, default: []].insert(key)
+        }
         metadataLock.unlock()
 
         return PreviewResult(image: image, pixelSize: pixelSize, byteCount: byteCount)

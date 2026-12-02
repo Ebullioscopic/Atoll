@@ -61,16 +61,20 @@ final class ClipboardPanelNavigationModel: ObservableObject {
     private var pendingOpenWork: DispatchWorkItem?
     private var pendingDismissWork: DispatchWorkItem?
     private var pendingOpenItemId: UUID?
+    private var pendingOpenTrigger: PreviewTrigger?
+    private let copyItem: (ClipboardItem) -> Bool
 
     let previewOpenDelay: TimeInterval
     let previewDismissGraceDelay: TimeInterval
 
     init(
         previewOpenDelay: TimeInterval = ClipboardPanelMetrics.previewOpenDelay,
-        previewDismissGraceDelay: TimeInterval = ClipboardPanelMetrics.previewDismissGraceDelay
+        previewDismissGraceDelay: TimeInterval = ClipboardPanelMetrics.previewDismissGraceDelay,
+        copyItem: @escaping (ClipboardItem) -> Bool = { ClipboardManager.shared.copyToClipboard($0) }
     ) {
         self.previewOpenDelay = previewOpenDelay
         self.previewDismissGraceDelay = previewDismissGraceDelay
+        self.copyItem = copyItem
     }
 
     var previewedItem: ClipboardItem? {
@@ -162,8 +166,7 @@ final class ClipboardPanelNavigationModel: ObservableObject {
               let item = visibleItems.first(where: { $0.id == selectedItemId }) else {
             return false
         }
-        ClipboardManager.shared.copyToClipboard(item)
-        return true
+        return copyItem(item)
     }
 
     private func requestPreview(for id: UUID, trigger: PreviewTrigger) {
@@ -177,23 +180,28 @@ final class ClipboardPanelNavigationModel: ObservableObject {
             return
         }
 
-        if pendingOpenItemId == id {
+        if pendingOpenItemId == id && pendingOpenTrigger == trigger {
             return
         }
 
         cancelPendingOpen()
         pendingOpenItemId = id
+        pendingOpenTrigger = trigger
 
         if previewOpenDelay <= 0 {
             pendingOpenItemId = nil
+            pendingOpenTrigger = nil
             previewedItemId = id
             return
         }
 
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.pendingOpenItemId == id else { return }
+            guard let self,
+                  self.pendingOpenItemId == id,
+                  self.pendingOpenTrigger == trigger else { return }
             self.pendingOpenWork = nil
             self.pendingOpenItemId = nil
+            self.pendingOpenTrigger = nil
             guard self.visibleItems.contains(where: { $0.id == id }) else { return }
             switch trigger {
             case .hover:
@@ -239,6 +247,7 @@ final class ClipboardPanelNavigationModel: ObservableObject {
         pendingOpenWork?.cancel()
         pendingOpenWork = nil
         pendingOpenItemId = nil
+        pendingOpenTrigger = nil
     }
 
     private func cancelPendingDismiss() {
@@ -269,6 +278,7 @@ class ClipboardPanel: NSPanel {
     private let navigation = ClipboardPanelNavigationModel()
     private var previewPanel: ClipboardPreviewPanel?
     private var previewCancellable: AnyCancellable?
+    private var windowObservers: [NSObjectProtocol] = []
     var onClosePanel: (() -> Void)?
     
     init() {
@@ -282,6 +292,11 @@ class ClipboardPanel: NSPanel {
         setupWindow()
         setupContentView()
         observePreviewState()
+        observeWindowMovement()
+    }
+
+    deinit {
+        removeWindowObservers()
     }
 
     override func close() {
@@ -289,6 +304,7 @@ class ClipboardPanel: NSPanel {
         onClosePanel = nil
         previewCancellable?.cancel()
         previewCancellable = nil
+        removeWindowObservers()
         navigation.cancelPreview()
         teardownPreviewPanel()
         ScreenCaptureVisibilityManager.shared.unregister(self)
@@ -418,6 +434,46 @@ class ClipboardPanel: NSPanel {
             }
     }
 
+    private func observeWindowMovement() {
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            NSWindow.didMoveNotification,
+            NSWindow.didChangeScreenNotification
+        ]
+        windowObservers = names.map { name in
+            center.addObserver(forName: name, object: self, queue: .main) { [weak self] _ in
+                self?.repositionPreviewPanelIfVisible()
+            }
+        }
+    }
+
+    private func removeWindowObservers() {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+    }
+
+    private func repositionPreviewPanelIfVisible() {
+        guard isVisible, let panel = previewPanel, panel.isVisible else { return }
+        positionPreviewPanel(panel)
+    }
+
+    private func positionPreviewPanel(_ panel: ClipboardPreviewPanel) {
+        let visibleFrame = screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSScreen.screens.first?.visibleFrame
+        guard let visibleFrame else { return }
+        let previewFrame = ClipboardPreviewPanel.frame(
+            beside: frame,
+            previewSize: ClipboardPanelMetrics.previewSize,
+            within: visibleFrame
+        )
+        if panel.frame != previewFrame {
+            panel.setFrame(previewFrame, display: true)
+        }
+    }
+
     private func syncPreviewPanel(for itemId: UUID?) {
         guard isVisible,
               let itemId,
@@ -428,18 +484,7 @@ class ClipboardPanel: NSPanel {
 
         let panel = ensurePreviewPanel()
         panel.update(item: item)
-
-        let visibleFrame = screen?.visibleFrame
-            ?? NSScreen.main?.visibleFrame
-            ?? NSScreen.screens.first?.visibleFrame
-        if let visibleFrame {
-            let previewFrame = ClipboardPreviewPanel.frame(
-                beside: frame,
-                previewSize: ClipboardPanelMetrics.previewSize,
-                within: visibleFrame
-            )
-            panel.setFrame(previewFrame, display: true)
-        }
+        positionPreviewPanel(panel)
 
         if panel.parent !== self {
             addChildWindow(panel, ordered: .above)
@@ -1037,8 +1082,9 @@ struct ClipboardPanelItemRow: View {
         }
         .onTapGesture {
             onSelect()
-            ClipboardManager.shared.copyToClipboard(item)
-            onCopyAndClose()
+            if ClipboardManager.shared.copyToClipboard(item) {
+                onCopyAndClose()
+            }
         }
         .task(id: item.id) {
             guard item.type == .image else {
@@ -1062,8 +1108,9 @@ struct ClipboardPanelItemRow: View {
             .accessibilityHint(Text("Copies the item"))
             .accessibilityAction {
                 onSelect()
-                ClipboardManager.shared.copyToClipboard(item)
-                onCopyAndClose()
+                if ClipboardManager.shared.copyToClipboard(item) {
+                    onCopyAndClose()
+                }
             }
 
             Spacer(minLength: 6)
@@ -1091,8 +1138,9 @@ struct ClipboardPanelItemRow: View {
             .accessibilityHint(Text("Copies the item"))
             .accessibilityAction {
                 onSelect()
-                ClipboardManager.shared.copyToClipboard(item)
-                onCopyAndClose()
+                if ClipboardManager.shared.copyToClipboard(item) {
+                    onCopyAndClose()
+                }
             }
 
             if isHighlighted || isPinned {
@@ -1143,7 +1191,7 @@ struct ClipboardPanelItemRow: View {
                     help: "Delete"
                 ) {
                     if isPinned {
-                        ClipboardManager.shared.unpinItem(item)
+                        ClipboardManager.shared.deletePinnedItem(item)
                     } else {
                         ClipboardManager.shared.deleteItem(item)
                     }
