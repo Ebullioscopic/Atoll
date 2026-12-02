@@ -372,6 +372,35 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         XCTAssertEqual(decoded.sourceAppName, "Safari")
     }
 
+    func testEnclosingAppInfoResolvesNestedHelperBundleToTopLevelApp() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("AtollEnclosingAppTest-\(UUID().uuidString)")
+        let outerApp = root.appendingPathComponent("SampleHost.app")
+        let outerContents = outerApp.appendingPathComponent("Contents")
+        let nestedHelper = outerContents
+            .appendingPathComponent("Frameworks")
+            .appendingPathComponent("SampleHost Helper (Renderer).app")
+        try FileManager.default.createDirectory(at: nestedHelper, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": "com.example.samplehost",
+            "CFBundleDisplayName": "Sample Host"
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try plistData.write(to: outerContents.appendingPathComponent("Info.plist"))
+
+        let resolved = ClipboardManager.enclosingAppInfo(for: nestedHelper)
+        XCTAssertEqual(resolved?.bundleID, "com.example.samplehost")
+        XCTAssertEqual(resolved?.name, "Sample Host")
+    }
+
+    func testIgnoredSourceBundleIDsIncludeSystemScreenshotProcesses() {
+        XCTAssertTrue(ClipboardManager.ignoredSourceBundleIDs.contains("com.apple.screencaptureui"))
+        XCTAssertTrue(ClipboardManager.ignoredSourceBundleIDs.contains("com.apple.dock"))
+        XCTAssertFalse(ClipboardManager.ignoredSourceBundleIDs.contains("com.apple.Safari"))
+    }
+
     @MainActor
     func testConfirmSelectionReturnsFalseWhenEmptyAndTrueWhenSelected() {
         let model = ClipboardPanelNavigationModel(previewOpenDelay: 0, previewDismissGraceDelay: 0)

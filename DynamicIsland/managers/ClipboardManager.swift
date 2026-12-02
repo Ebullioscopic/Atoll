@@ -352,6 +352,8 @@ class ClipboardManager: ObservableObject {
     private var lastChangeCount: Int = 0
     private var persistenceCancellable: AnyCancellable?
     private var activityGateCancellable: AnyCancellable?
+    private var workspaceActivateObserver: NSObjectProtocol?
+    private var lastExternalRegularApp: (bundleID: String, name: String?)?
 
     /// 1 s (with tolerance) is ample for clipboard capture and wakes the app
     /// half as often as the previous 0.5 s poll.
@@ -398,6 +400,20 @@ class ClipboardManager: ObservableObject {
     
     private init() {
         lastChangeCount = NSPasteboard.general.changeCount
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           let info = Self.externalRegularAppInfo(from: frontmost) {
+            lastExternalRegularApp = info
+        }
+        workspaceActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let info = Self.externalRegularAppInfo(from: app) else { return }
+            self.lastExternalRegularApp = info
+        }
         loadHistoryFromDefaults()
         cleanupOldFiles()
         observeHistoryPersistence()
@@ -511,6 +527,9 @@ class ClipboardManager: ObservableObject {
     }
     
     deinit {
+        if let workspaceActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivateObserver)
+        }
         stopMonitoring()
     }
     
@@ -756,6 +775,13 @@ class ClipboardManager: ObservableObject {
         !excludedPasteboardTypes.isDisjoint(with: types)
     }
 
+    /// Immediately captures any pending pasteboard change (e.g., before Atoll activates
+    /// to show the clipboard panel) so `frontmostApplication` still reflects the source app.
+    func checkClipboardNow() {
+        guard isMonitoring else { return }
+        checkClipboard()
+    }
+
     // MARK: - Private Methods
     
     private func checkClipboard() {
@@ -776,6 +802,91 @@ class ClipboardManager: ObservableObject {
         }
     }
     
+    /// Transient macOS UI/capture processes that should not steal source-app attribution
+    /// from the app the user was actually copying or screenshotting.
+    static let ignoredSourceBundleIDs: Set<String> = [
+        "com.apple.screencaptureui",
+        "com.apple.screenshot.launcher",
+        "com.apple.systemuiserver",
+        "com.apple.controlcenter",
+        "com.apple.notificationcenterui",
+        "com.apple.dock",
+        "com.apple.loginwindow",
+    ]
+
+    /// Walks up from an embedded helper `.app` (e.g. Electron's `*.app/Contents/Frameworks/* Helper.app`)
+    /// to the enclosing top-level `.app` bundle so its real bundle ID and app icon are resolved.
+    static func enclosingAppInfo(for bundleURL: URL) -> (bundleID: String, name: String?)? {
+        var topAppURL: URL?
+        var current = bundleURL.standardizedFileURL
+        while current.path != "/" {
+            if current.pathExtension == "app" {
+                topAppURL = current
+            }
+            let parent = current.deletingLastPathComponent()
+            if parent == current { break }
+            current = parent
+        }
+        guard let appURL = topAppURL,
+              let bundle = Bundle(url: appURL),
+              let bundleID = bundle.bundleIdentifier,
+              !bundleID.isEmpty else {
+            return nil
+        }
+        let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? appURL.deletingPathExtension().lastPathComponent
+        return (bundleID, name)
+    }
+
+    private static func resolvedAppInfo(for app: NSRunningApplication) -> (bundleID: String, name: String?)? {
+        if let bundleURL = app.bundleURL, let enclosing = enclosingAppInfo(for: bundleURL) {
+            return (enclosing.bundleID, enclosing.name ?? app.localizedName)
+        }
+        guard let bundleID = app.bundleIdentifier, !bundleID.isEmpty else { return nil }
+        return (bundleID, app.localizedName)
+    }
+
+    private static func externalRegularAppInfo(from app: NSRunningApplication) -> (bundleID: String, name: String?)? {
+        guard app.activationPolicy == .regular,
+              let info = resolvedAppInfo(for: app),
+              info.bundleID != Bundle.main.bundleIdentifier,
+              !ignoredSourceBundleIDs.contains(info.bundleID) else {
+            return nil
+        }
+        return info
+    }
+
+    /// Finds the topmost onscreen normal-layer (layer 0) regular app window without requiring
+    /// Screen Recording permission. Reliably identifies full-screen apps (including Electron apps)
+    /// when `frontmostApplication` transiently reports `screencaptureui`, Atoll, a helper, or `nil`.
+    private static func frontmostOnscreenRegularApp() -> (bundleID: String, name: String?)? {
+        guard let windowList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return nil
+        }
+
+        for window in windowList {
+            let layer = window[kCGWindowLayer as String] as? Int ?? -1
+            let alpha = window[kCGWindowAlpha as String] as? Double ?? 1.0
+            guard layer == 0,
+                  alpha > 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let width = bounds["Width"] as? Double,
+                  let height = bounds["Height"] as? Double,
+                  width >= 50, height >= 50,
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  let app = NSRunningApplication(processIdentifier: pid),
+                  let info = externalRegularAppInfo(from: app) else {
+                continue
+            }
+            return info
+        }
+        return nil
+    }
+
     private static func applicationName(forBundleID bundleID: String) -> String? {
         guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
             return nil
@@ -789,12 +900,52 @@ class ClipboardManager: ObservableObject {
         return appURL.deletingPathExtension().lastPathComponent
     }
 
-    private func currentSourceApp(from pasteboard: NSPasteboard) -> (bundleID: String?, name: String?) {
+    private func currentSourceApp(
+        from pasteboard: NSPasteboard,
+        availableTypes: Set<NSPasteboard.PasteboardType> = []
+    ) -> (bundleID: String?, name: String?) {
         if let sourceBundleID = pasteboard.string(forType: NSPasteboard.PasteboardType("org.nspasteboard.source")),
-           !sourceBundleID.isEmpty {
-            let running = NSRunningApplication.runningApplications(withBundleIdentifier: sourceBundleID).first
-            let name = running?.localizedName ?? Self.applicationName(forBundleID: sourceBundleID)
+           !sourceBundleID.isEmpty,
+           !Self.ignoredSourceBundleIDs.contains(sourceBundleID) {
+            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: sourceBundleID).first,
+               let resolved = Self.resolvedAppInfo(for: running) {
+                return (resolved.bundleID, resolved.name)
+            }
+            let name = Self.applicationName(forBundleID: sourceBundleID)
             return (sourceBundleID, name)
+        }
+
+        let types = availableTypes.isEmpty ? Set(pasteboard.types ?? []) : availableTypes
+        let isImageCapture = types.contains(.png)
+            || types.contains(.tiff)
+            || types.contains(NSPasteboard.PasteboardType("public.jpeg"))
+
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           let info = Self.resolvedAppInfo(for: frontmost),
+           !Self.ignoredSourceBundleIDs.contains(info.bundleID) {
+            let isOwnApp = info.bundleID == Bundle.main.bundleIdentifier
+            if isOwnApp {
+                if isImageCapture || ClipboardPanelManager.shared.isPanelVisible {
+                    if let onscreen = Self.frontmostOnscreenRegularApp() {
+                        return (onscreen.bundleID, onscreen.name)
+                    }
+                    if let last = lastExternalRegularApp {
+                        return (last.bundleID, last.name)
+                    }
+                }
+                return (info.bundleID, info.name)
+            }
+
+            if frontmost.activationPolicy == .regular {
+                return (info.bundleID, info.name)
+            }
+        }
+
+        if let onscreen = Self.frontmostOnscreenRegularApp() {
+            return (onscreen.bundleID, onscreen.name)
+        }
+        if let last = lastExternalRegularApp {
+            return (last.bundleID, last.name)
         }
         if let frontmost = NSWorkspace.shared.frontmostApplication {
             return (frontmost.bundleIdentifier, frontmost.localizedName)
