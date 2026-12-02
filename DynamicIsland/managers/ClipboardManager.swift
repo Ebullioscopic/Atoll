@@ -263,11 +263,11 @@ struct ClipboardItem: Identifiable, Codable {
         return computed
     }
 
-    /// Bounded full text for the side preview panel so very large copies never stall layout.
+    /// Bounded, whitespace-trimmed text for the side preview panel so leading blank lines
+    /// and huge pastes never leave blank voids or stall layout. Pasting still uses raw `stringData`.
     var fullPreviewText: String {
         let raw = stringData ?? preview
-        guard raw.count > Self.fullPreviewCharacterLimit else { return raw }
-        return String(raw.prefix(Self.fullPreviewCharacterLimit))
+        return Self.normalizeForFullPreview(raw, maxLength: Self.fullPreviewCharacterLimit)
     }
 
     var isFullPreviewTruncated: Bool {
@@ -276,6 +276,58 @@ struct ClipboardItem: Identifiable, Codable {
 
     var fullCharacterCount: Int {
         (stringData ?? preview).count
+    }
+
+    /// Trims leading/trailing whitespace and newlines, trims trailing spaces on each line,
+    /// and collapses runs of multiple blank lines into a single blank line while preserving
+    /// leading indentation on non-blank lines.
+    static func normalizeForFullPreview(_ text: String, maxLength: Int = fullPreviewCharacterLimit) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return text.count > maxLength ? String(text.prefix(maxLength)) : text
+        }
+
+        var result = ""
+        result.reserveCapacity(min(trimmed.count, maxLength))
+        var consecutiveBlankLines = 0
+        var isFirstLine = true
+
+        trimmed.enumerateLines { line, stop in
+            let isBlank = line.trimmingCharacters(in: .whitespaces).isEmpty
+            if isBlank {
+                consecutiveBlankLines += 1
+                if consecutiveBlankLines > 1 { return }
+            } else {
+                consecutiveBlankLines = 0
+            }
+
+            if !isFirstLine {
+                result.append("\n")
+            }
+            isFirstLine = false
+
+            if !isBlank {
+                var end = line.endIndex
+                while end > line.startIndex {
+                    let prev = line.index(before: end)
+                    if line[prev].isWhitespace {
+                        end = prev
+                    } else {
+                        break
+                    }
+                }
+                result.append(contentsOf: line[..<end])
+            }
+
+            if result.count >= maxLength {
+                stop = true
+            }
+        }
+
+        if result.count > maxLength {
+            return String(result.prefix(maxLength))
+        }
+        return result
     }
 
     func matchesSearch(_ query: String) -> Bool {

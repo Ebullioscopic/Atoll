@@ -414,6 +414,23 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         XCTAssertTrue(urlItem.listDisplayText.hasPrefix("https://example.com/"))
     }
 
+    func testFullPreviewTextTrimsOuterWhitespaceAndCollapsesBlankLines() {
+        let webCopy = "\n\n\n   \n  AI Mode   \n\n\n\n\n   \nGoogle offered in: हिन्दी   \n\n\n"
+        let item = ClipboardItem(stringData: webCopy, type: .text)
+        XCTAssertEqual(item.fullPreviewText, "AI Mode\n\nGoogle offered in: हिन्दी")
+        // Original stringData must remain untouched for lossless pasting.
+        XCTAssertEqual(item.stringData, webCopy)
+
+        let indentedCode = "\n\nfunc greet() {\n    let msg = \"hi\"   \n\n\n\n    print(msg)\n}\n\n"
+        XCTAssertEqual(
+            ClipboardItem.normalizeForFullPreview(indentedCode),
+            "func greet() {\n    let msg = \"hi\"\n\n    print(msg)\n}"
+        )
+
+        let whitespaceOnly = ClipboardItem(stringData: "   \n\t  ", type: .text)
+        XCTAssertEqual(whitespaceOnly.fullPreviewText, "   \n\t  ")
+    }
+
     func testPreviewTextStatsSummaryHandlesSingleMultiLineAndEmptyStrings() {
         XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: ""), "0 chars · 0 words")
         XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "   \t  "), "6 chars · 0 words")
