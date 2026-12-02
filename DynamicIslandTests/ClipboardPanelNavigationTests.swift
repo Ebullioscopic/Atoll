@@ -412,6 +412,16 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         XCTAssertTrue(urlItem.listDisplayText.hasPrefix("https://example.com/"))
     }
 
+    func testPreviewTextStatsSummaryHandlesSingleMultiLineAndEmptyStrings() {
+        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: ""), "0 chars · 0 words")
+        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "   \t  "), "6 chars · 0 words")
+        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "Hello Swift world"), "17 chars · 3 words")
+        XCTAssertEqual(
+            ClipboardPreviewPanel.textStatsSummary(for: "Line one\nLine two\nLine three"),
+            "28 chars · 6 words · 3 lines"
+        )
+    }
+
     @MainActor
     func testConfirmSelectionReturnsFalseWhenEmptyAndTrueWhenSelected() {
         let model = ClipboardPanelNavigationModel(previewOpenDelay: 0, previewDismissGraceDelay: 0)
@@ -459,6 +469,40 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         let png = try XCTUnwrap(ClipboardManager.encodeAsPNG(tiff))
         XCTAssertEqual(Array(png.prefix(4)), [0x89, 0x50, 0x4E, 0x47], "output must start with PNG magic header")
         XCTAssertLessThan(png.count, tiff.count)
+    }
+
+    func testClipboardImageCacheDownsamplesCachesAndPrunes() async {
+        let png = makeTestPNG(width: 1200, height: 800, color: .systemIndigo)
+        let item = ClipboardItem(imageData: png)
+        defer {
+            ClipboardImageCache.shared.prune(keeping: [])
+            if let fileName = item.imageFileName {
+                try? FileManager.default.removeItem(
+                    at: ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
+                )
+            }
+        }
+
+        let thumb = await ClipboardImageCache.shared.loadThumbnail(for: item)
+        XCTAssertNotNil(thumb)
+        XCTAssertLessThanOrEqual(max(thumb?.size.width ?? 0, thumb?.size.height ?? 0), CGFloat(ClipboardImageCache.thumbnailMaxPixelSize))
+
+        // Warm synchronous lookup must hit cache immediately.
+        XCTAssertNotNil(
+            ClipboardImageCache.shared.cachedImage(
+                for: item.id,
+                maxPixelSize: ClipboardImageCache.thumbnailMaxPixelSize
+            )
+        )
+
+        // Pruning drops the cached thumbnail.
+        ClipboardImageCache.shared.prune(keeping: [])
+        XCTAssertNil(
+            ClipboardImageCache.shared.cachedImage(
+                for: item.id,
+                maxPixelSize: ClipboardImageCache.thumbnailMaxPixelSize
+            )
+        )
     }
 
     private func makeTestPNG(width: Int, height: Int, color: NSColor) -> Data {

@@ -228,9 +228,11 @@ struct ClipboardGridCard: View {
         }
         .animation(.easeInOut(duration: 0.12), value: isHovered)
         .task(id: item.id) {
-            cachedImage = item.type == .image
-                ? item.getImageData().flatMap(NSImage.init(data:))
-                : nil
+            guard item.type == .image else {
+                cachedImage = nil
+                return
+            }
+            cachedImage = await ClipboardImageCache.shared.loadThumbnail(for: item)
         }
     }
 

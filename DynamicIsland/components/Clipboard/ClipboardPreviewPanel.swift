@@ -17,7 +17,6 @@
  */
 
 import AppKit
-import ImageIO
 import SwiftUI
 
 /// High-contrast adaptive background shared by `ClipboardPanelView` and `ClipboardPreviewView`.
@@ -162,6 +161,31 @@ final class ClipboardPreviewPanel: NSPanel {
         return NSRect(origin: clampedOrigin, size: previewSize)
     }
 
+    /// Single-pass zero-allocation character/word/line counter for preview metadata.
+    nonisolated static func textStatsSummary(for text: String) -> String {
+        var chars = 0
+        var words = 0
+        var lines = 1
+        var inWord = false
+
+        for scalar in text.unicodeScalars {
+            chars += 1
+            if scalar == "\n" {
+                lines += 1
+            }
+            if scalar.properties.isWhitespace {
+                inWord = false
+            } else if !inWord {
+                inWord = true
+                words += 1
+            }
+        }
+
+        return lines > 1
+            ? "\(chars.formatted()) chars · \(words.formatted()) words · \(lines.formatted()) lines"
+            : "\(chars.formatted()) chars · \(words.formatted()) words"
+    }
+
     private func setupWindow() {
         backgroundColor = .clear
         isOpaque = false
@@ -209,6 +233,8 @@ private struct ClipboardPreviewView: View {
     @State private var cachedImage: NSImage?
     @State private var imagePixelSize: CGSize?
     @State private var imageByteCount: Int?
+    @State private var textStatsSummary: String?
+    @State private var resolvedSourceAppName: String?
 
     var body: some View {
         Group {
@@ -290,7 +316,7 @@ private struct ClipboardPreviewView: View {
                 .padding(.vertical, 11)
         }
         .task(id: item.id) {
-            loadImageMetadata(for: item)
+            await loadPreviewAssets(for: item)
         }
     }
 
@@ -401,7 +427,7 @@ private struct ClipboardPreviewView: View {
     @ViewBuilder
     private func metadataFooter(for item: ClipboardItem) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            if let appName = resolvedAppName(for: item) {
+            if let appName = resolvedSourceAppName {
                 HStack(spacing: 6) {
                     Text("Application:")
                         .foregroundStyle(.secondary)
@@ -427,14 +453,9 @@ private struct ClipboardPreviewView: View {
                 let count = item.fileURLs?.count ?? 0
                 metadataRow(label: "Items:", value: count == 1 ? "1 file" : "\(count) files")
             case .text, .rtf, .url, .unknown:
-                let raw = item.stringData ?? item.preview
-                let chars = raw.count
-                let words = raw.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
-                let lines = max(1, raw.components(separatedBy: .newlines).count)
-                let summary = lines > 1
-                    ? "\(chars.formatted()) chars · \(words.formatted()) words · \(lines.formatted()) lines"
-                    : "\(chars.formatted()) chars · \(words.formatted()) words"
-                metadataRow(label: "Length:", value: summary)
+                if let summary = textStatsSummary {
+                    metadataRow(label: "Length:", value: summary)
+                }
             }
 
             metadataRow(
@@ -456,36 +477,53 @@ private struct ClipboardPreviewView: View {
         }
     }
 
-    private func resolvedAppName(for item: ClipboardItem) -> String? {
+    private func loadPreviewAssets(for item: ClipboardItem) async {
+        // Resolve source application name once per item instead of hitting LaunchServices inside body.
         if let name = item.sourceAppName, !name.isEmpty {
-            return name
+            resolvedSourceAppName = name
+        } else if let bundleID = item.sourceAppBundleID,
+                  let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            resolvedSourceAppName = url.deletingPathExtension().lastPathComponent
+        } else {
+            resolvedSourceAppName = nil
         }
-        if let bundleID = item.sourceAppBundleID,
-           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            return url.deletingPathExtension().lastPathComponent
-        }
-        return nil
-    }
 
-    private func loadImageMetadata(for item: ClipboardItem) {
-        guard item.type == .image, let data = item.getImageData() else {
+        switch item.type {
+        case .image:
+            textStatsSummary = nil
+            // Prime immediately from cache when warm to avoid flicker.
+            if let hit = ClipboardImageCache.shared.cachedImage(
+                for: item.id,
+                maxPixelSize: ClipboardImageCache.previewMaxPixelSize
+            ) {
+                cachedImage = hit
+            }
+            let result = await ClipboardImageCache.shared.loadPreview(for: item)
+            guard !Task.isCancelled else { return }
+            cachedImage = result.image
+            imagePixelSize = result.pixelSize
+            imageByteCount = result.byteCount
+
+        case .text, .rtf, .url, .unknown:
             cachedImage = nil
             imagePixelSize = nil
             imageByteCount = nil
-            return
-        }
-        imageByteCount = data.count
-        cachedImage = NSImage(data: data)
+            let raw = item.stringData ?? item.preview
+            if raw.utf8.count > 16_384 {
+                let stats = await Task.detached(priority: .userInitiated) {
+                    ClipboardPreviewPanel.textStatsSummary(for: raw)
+                }.value
+                guard !Task.isCancelled else { return }
+                textStatsSummary = stats
+            } else {
+                textStatsSummary = ClipboardPreviewPanel.textStatsSummary(for: raw)
+            }
 
-        if let source = CGImageSourceCreateWithData(data as CFData, nil),
-           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-           let width = props[kCGImagePropertyPixelWidth] as? CGFloat,
-           let height = props[kCGImagePropertyPixelHeight] as? CGFloat {
-            imagePixelSize = CGSize(width: width, height: height)
-        } else if let rep = cachedImage?.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
-            imagePixelSize = CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
-        } else {
-            imagePixelSize = cachedImage?.size
+        case .file:
+            cachedImage = nil
+            imagePixelSize = nil
+            imageByteCount = nil
+            textStatsSummary = nil
         }
     }
 }

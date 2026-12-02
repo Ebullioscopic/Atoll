@@ -726,6 +726,7 @@ class ClipboardManager: ObservableObject {
         savePinnedItemsToDefaults()
         let keepIDs = Set(clipboardHistory.map { $0.id })
         ClipboardItem.pruneInMemoryImages(keeping: keepIDs)
+        ClipboardImageCache.shared.prune(keeping: keepIDs)
     }
 
     func pinItem(_ item: ClipboardItem) {
@@ -1342,6 +1343,7 @@ class ClipboardManager: ObservableObject {
         // image bytes and decoded thumbnails for items that are no longer around.
         let keepIDs = Set(clipboardHistory.map { $0.id }).union(pinnedItems.map { $0.id })
         ClipboardItem.pruneInMemoryImages(keeping: keepIDs)
+        ClipboardImageCache.shared.prune(keeping: keepIDs)
 
         guard Defaults[.persistClipboardHistory] else {
             // Keep the session's history in memory, but leave nothing behind.

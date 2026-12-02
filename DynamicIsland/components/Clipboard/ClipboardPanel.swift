@@ -994,6 +994,13 @@ struct ClipboardPanelItemRow: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var cachedThumbnail: NSImage?
 
+    private var resolvedThumbnail: NSImage? {
+        cachedThumbnail ?? ClipboardImageCache.shared.cachedImage(
+            for: item.id,
+            maxPixelSize: ClipboardImageCache.thumbnailMaxPixelSize
+        )
+    }
+
     private var isHighlighted: Bool {
         isHovered || isSelected
     }
@@ -1034,9 +1041,11 @@ struct ClipboardPanelItemRow: View {
             onCopyAndClose()
         }
         .task(id: item.id) {
-            cachedThumbnail = item.type == .image
-                ? item.getImageData().flatMap(NSImage.init(data:))
-                : nil
+            guard item.type == .image else {
+                cachedThumbnail = nil
+                return
+            }
+            cachedThumbnail = await ClipboardImageCache.shared.loadThumbnail(for: item)
         }
     }
 
@@ -1094,7 +1103,7 @@ struct ClipboardPanelItemRow: View {
 
     private var imageThumbnail: some View {
         Group {
-            if let thumbnail = cachedThumbnail {
+            if let thumbnail = resolvedThumbnail {
                 Image(nsImage: thumbnail)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
