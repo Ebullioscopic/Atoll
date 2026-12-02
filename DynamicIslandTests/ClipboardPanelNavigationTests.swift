@@ -237,5 +237,134 @@ final class ClipboardPanelNavigationTests: XCTestCase {
             )
         )
     }
+
+    // MARK: - Preview Dwell & Hover Bridge
+
+    @MainActor
+    func testPreviewDwellOpensAfterDelayAndSwitchesImmediatelyOnceVisible() {
+        let model = ClipboardPanelNavigationModel(previewOpenDelay: 0.05, previewDismissGraceDelay: 0.05)
+        let first = ClipboardItem(stringData: "First item", type: .text)
+        let second = ClipboardItem(stringData: "Second item", type: .text)
+        model.updateVisibleItems([first, second])
+
+        model.setHoveredItem(first.id)
+        XCTAssertNil(model.previewedItemId, "preview should wait for the dwell delay before opening")
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(model.previewedItemId, first.id)
+
+        // Once open, moving hover to another row should update immediately without re-waiting.
+        model.setHoveredItem(second.id)
+        XCTAssertEqual(model.previewedItemId, second.id)
+    }
+
+    @MainActor
+    func testPreviewHoverBridgeKeepsPreviewOpenWhileHoveringPreviewPanel() {
+        let model = ClipboardPanelNavigationModel(previewOpenDelay: 0, previewDismissGraceDelay: 0.05)
+        let item = ClipboardItem(stringData: "Inspect me", type: .text)
+        model.updateVisibleItems([item])
+
+        model.setHoveredItem(item.id)
+        XCTAssertEqual(model.previewedItemId, item.id)
+
+        // Pointer leaves row to cross the gap into the preview panel.
+        model.setHoveredItem(nil)
+        model.setPreviewPanelHovered(true)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertEqual(model.previewedItemId, item.id, "hovering the preview panel must keep it open")
+
+        // Pointer leaves preview panel while not hovering any row -> dismisses after grace period.
+        model.setPreviewPanelHovered(false)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+        XCTAssertNil(model.previewedItemId)
+    }
+
+    @MainActor
+    func testPreviewKeyboardNavigationTriggersPreviewAndAdvancesOnRemoval() {
+        let model = ClipboardPanelNavigationModel(previewOpenDelay: 0, previewDismissGraceDelay: 0)
+        let first = ClipboardItem(stringData: "One", type: .text)
+        let second = ClipboardItem(stringData: "Two", type: .text)
+        let third = ClipboardItem(stringData: "Three", type: .text)
+        model.updateVisibleItems([first, second, third])
+
+        model.move(.down)
+        XCTAssertEqual(model.selectedItemId, second.id)
+        XCTAssertEqual(model.previewedItemId, second.id)
+
+        // Removing the keyboard-previewed item advances to the next selected item.
+        model.updateVisibleItems([first, third])
+        XCTAssertEqual(model.selectedItemId, first.id)
+        XCTAssertEqual(model.previewedItemId, first.id)
+
+        // Emptying the list closes the preview cleanly.
+        model.updateVisibleItems([])
+        XCTAssertNil(model.previewedItemId)
+    }
+
+    // MARK: - Text Wrapping, Search & Codable Compatibility
+
+    func testListDisplayTextDoesNotTruncateAtFiftyCharsAndNormalizesIndentation() {
+        let text = "      ·      Multiple Inheritance:\nAirline ticketing (Passenger, LoyaltyMember, CrewProfile) demonstrating virtual base classes in C++20."
+        let item = ClipboardItem(stringData: text, type: .text)
+
+        XCTAssertEqual(item.preview.count, 50)
+        XCTAssertGreaterThan(item.listDisplayText.count, 50)
+        XCTAssertTrue(item.listDisplayText.hasPrefix("· Multiple Inheritance: Airline ticketing"))
+        XCTAssertFalse(item.listDisplayText.contains("\n"))
+        XCTAssertTrue(item.listDisplayText.hasSuffix("in C++20."))
+    }
+
+    func testListDisplayTextBoundsMassiveStrings() {
+        let huge = String(repeating: "abcdef ", count: 5_000)
+        let item = ClipboardItem(stringData: huge, type: .text)
+
+        XCTAssertLessThanOrEqual(item.listDisplayText.count, ClipboardItem.listDisplayCharacterLimit)
+        XCTAssertTrue(item.isFullPreviewTruncated)
+        XCTAssertEqual(item.fullPreviewText.count, ClipboardItem.fullPreviewCharacterLimit)
+    }
+
+    func testMatchesSearchFindsTextPastFiftyCharsAndSourceAppName() {
+        let longText = String(repeating: "a", count: 80) + " needleInHaystack"
+        let item = ClipboardItem(
+            stringData: longText,
+            type: .text,
+            sourceAppBundleID: "com.apple.Safari",
+            sourceAppName: "Safari"
+        )
+
+        XCTAssertTrue(item.matchesSearch("needleinhaystack"))
+        XCTAssertTrue(item.matchesSearch("safari"))
+        XCTAssertFalse(item.matchesSearch("nonexistent-token"))
+    }
+
+    func testLegacyClipboardItemDecodesWithoutSourceAppFields() throws {
+        // Legacy persisted JSON written before sourceAppBundleID / sourceAppName existed.
+        let legacyJSON = """
+        {
+            "type": "text",
+            "timestamp": 725846400,
+            "preview": "Legacy entry",
+            "isPinned": false,
+            "stringData": "Legacy entry with full string data preserved past fifty characters for wrapping."
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(ClipboardItem.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.type, .text)
+        XCTAssertNil(decoded.sourceAppBundleID)
+        XCTAssertNil(decoded.sourceAppName)
+        XCTAssertGreaterThan(decoded.listDisplayText.count, 50)
+    }
+
+    @MainActor
+    func testConfirmSelectionReturnsFalseWhenEmptyAndTrueWhenSelected() {
+        let model = ClipboardPanelNavigationModel(previewOpenDelay: 0, previewDismissGraceDelay: 0)
+        model.updateVisibleItems([])
+        XCTAssertFalse(model.confirmSelection())
+
+        let item = ClipboardItem(stringData: "Confirm me", type: .text)
+        model.updateVisibleItems([item])
+        XCTAssertTrue(model.confirmSelection())
+    }
 }
 #endif

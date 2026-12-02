@@ -63,24 +63,39 @@ struct ClipboardItem: Identifiable, Codable {
     var imageFileName: String? // Store filename instead of data
     let fileURLs: [String]?
     let rtfData: Data? // RTF is typically small, so we can keep this
-    
-    init(stringData: String, type: ClipboardItemType) {
+    let sourceAppBundleID: String?
+    let sourceAppName: String?
+
+    init(
+        stringData: String,
+        type: ClipboardItemType,
+        sourceAppBundleID: String? = nil,
+        sourceAppName: String? = nil
+    ) {
         self.stringData = stringData
         self.imageFileName = nil
         self.fileURLs = nil
         self.rtfData = nil
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
         self.type = type
         self.timestamp = Date()
         self.preview = ClipboardItem.generatePreview(stringData: stringData, type: type)
     }
-    
-    init(imageData: Data) {
+
+    init(
+        imageData: Data,
+        sourceAppBundleID: String? = nil,
+        sourceAppName: String? = nil
+    ) {
         self.stringData = nil
         self.fileURLs = nil
         self.rtfData = nil
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
         self.type = .image
         self.timestamp = Date()
-        
+
         let sizeDescription = ByteCountFormatter.string(fromByteCount: Int64(imageData.count), countStyle: .file)
 
         guard Defaults[.persistClipboardHistory] else {
@@ -95,7 +110,7 @@ struct ClipboardItem: Identifiable, Codable {
         // Save image data to temporary file instead of storing in UserDefaults
         let fileName = "clipboard_image_\(UUID().uuidString).png"
         let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-        
+
         do {
             try imageData.write(to: fileURL)
             self.imageFileName = fileName
@@ -106,28 +121,41 @@ struct ClipboardItem: Identifiable, Codable {
             self.preview = "Image (failed to save)"
         }
     }
-    
-    init(fileURLs: [String]) {
+
+    init(
+        fileURLs: [String],
+        sourceAppBundleID: String? = nil,
+        sourceAppName: String? = nil
+    ) {
         self.stringData = nil
         self.imageFileName = nil
         self.fileURLs = fileURLs
         self.rtfData = nil
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
         self.type = .file
         self.timestamp = Date()
-        
+
         if fileURLs.count == 1, let url = URL(string: fileURLs.first!) {
             self.preview = url.lastPathComponent
         } else {
             self.preview = "\(fileURLs.count) files"
         }
     }
-    
-    init(rtfData: Data, plainText: String) {
+
+    init(
+        rtfData: Data,
+        plainText: String,
+        sourceAppBundleID: String? = nil,
+        sourceAppName: String? = nil
+    ) {
         // RTF data is typically small, so we can keep it in UserDefaults
         self.stringData = plainText
         self.imageFileName = nil
         self.fileURLs = nil
         self.rtfData = rtfData.count > 100000 ? nil : rtfData // Skip very large RTF files
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
         self.type = .rtf
         self.timestamp = Date()
         self.preview = String(plainText.prefix(50))
@@ -149,6 +177,76 @@ struct ClipboardItem: Identifiable, Codable {
                type == other.type
     }
     
+    static let listDisplayCharacterLimit = 360
+    static let fullPreviewCharacterLimit = 20_000
+
+    /// Clean, bounded display text for list rows so multi-line text wraps
+    /// naturally without being cut off arbitrarily at 50 characters.
+    var listDisplayText: String {
+        switch type {
+        case .text, .rtf, .unknown:
+            let raw = stringData ?? preview
+            let normalized = Self.normalizeForListDisplay(raw, maxLength: Self.listDisplayCharacterLimit)
+            return normalized.isEmpty ? preview : normalized
+        case .url:
+            let raw = (stringData ?? preview).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { return preview }
+            return raw.count > Self.listDisplayCharacterLimit
+                ? String(raw.prefix(Self.listDisplayCharacterLimit))
+                : raw
+        case .image, .file:
+            return preview
+        }
+    }
+
+    /// Bounded full text for the side preview panel so very large copies never stall layout.
+    var fullPreviewText: String {
+        let raw = stringData ?? preview
+        guard raw.count > Self.fullPreviewCharacterLimit else { return raw }
+        return String(raw.prefix(Self.fullPreviewCharacterLimit))
+    }
+
+    var isFullPreviewTruncated: Bool {
+        (stringData ?? preview).count > Self.fullPreviewCharacterLimit
+    }
+
+    var fullCharacterCount: Int {
+        (stringData ?? preview).count
+    }
+
+    func matchesSearch(_ query: String) -> Bool {
+        guard !query.isEmpty else { return true }
+        if preview.localizedCaseInsensitiveContains(query) { return true }
+        if let stringData, stringData.localizedCaseInsensitiveContains(query) { return true }
+        if type.displayName.localizedCaseInsensitiveContains(query) { return true }
+        if let sourceAppName, sourceAppName.localizedCaseInsensitiveContains(query) { return true }
+        if let fileURLs, fileURLs.contains(where: { $0.localizedCaseInsensitiveContains(query) }) { return true }
+        return false
+    }
+
+    /// Trims leading/trailing whitespace and collapses internal whitespace/newlines into
+    /// single spaces for crisp single-line list rows, scanning only a bounded prefix of huge strings.
+    static func normalizeForListDisplay(_ text: String, maxLength: Int = listDisplayCharacterLimit) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        // Take a slightly larger window before normalizing so collapsing runs of
+        // whitespace still yields up to `maxLength` useful characters.
+        let sample = trimmed.count > maxLength * 2
+            ? String(trimmed.prefix(maxLength * 2))
+            : trimmed
+
+        let collapsed = sample
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        if collapsed.count > maxLength {
+            return String(collapsed.prefix(maxLength))
+        }
+        return collapsed
+    }
+
     static func generatePreview(stringData: String, type: ClipboardItemType) -> String {
         switch type {
         case .text:
@@ -490,6 +588,7 @@ class ClipboardManager: ObservableObject {
                 pasteboard.setString(stringData, forType: .string)
             }
         }
+        lastChangeCount = pasteboard.changeCount
     }
     
     func deleteItem(_ item: ClipboardItem) {
@@ -644,15 +743,41 @@ class ClipboardManager: ObservableObject {
         }
     }
     
+    private static func applicationName(forBundleID bundleID: String) -> String? {
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return nil
+        }
+        if let bundle = Bundle(url: appURL),
+           let displayName = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String),
+           !displayName.isEmpty {
+            return displayName
+        }
+        return appURL.deletingPathExtension().lastPathComponent
+    }
+
+    private func currentSourceApp(from pasteboard: NSPasteboard) -> (bundleID: String?, name: String?) {
+        if let sourceBundleID = pasteboard.string(forType: NSPasteboard.PasteboardType("org.nspasteboard.source")),
+           !sourceBundleID.isEmpty {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: sourceBundleID).first
+            let name = running?.localizedName ?? Self.applicationName(forBundleID: sourceBundleID)
+            return (sourceBundleID, name)
+        }
+        if let frontmost = NSWorkspace.shared.frontmostApplication {
+            return (frontmost.bundleIdentifier, frontmost.localizedName)
+        }
+        return (nil, nil)
+    }
+
     private func getCurrentClipboardItem() -> ClipboardItem? {
         let pasteboard = NSPasteboard.general
+        let sourceApp = currentSourceApp(from: pasteboard)
         
         // Step 1: Check what types are available
         let hasFileURLs = pasteboard.canReadObject(forClasses: [NSURL.self], options: nil)
         let hasImageData = pasteboard.data(forType: .png) != nil || 
                           pasteboard.data(forType: .tiff) != nil || 
                           pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")) != nil
-        let hasString = pasteboard.string(forType: .string) != nil
         
         // Step 2: Smart detection based on context
         
@@ -678,13 +803,21 @@ class ClipboardManager: ObservableObject {
                     // If we have image files from Finder, load the actual image data
                     if !imageFiles.isEmpty, let firstImageURL = imageFiles.first {
                         if let imageData = try? Data(contentsOf: firstImageURL) {
-                            return ClipboardItem(imageData: imageData)
+                            return ClipboardItem(
+                                imageData: imageData,
+                                sourceAppBundleID: sourceApp.bundleID,
+                                sourceAppName: sourceApp.name
+                            )
                         }
                     }
                     
                     // Otherwise, treat as file(s)
                     let urlStrings = realFileURLs.map { $0.absoluteString }
-                    return ClipboardItem(fileURLs: urlStrings)
+                    return ClipboardItem(
+                        fileURLs: urlStrings,
+                        sourceAppBundleID: sourceApp.bundleID,
+                        sourceAppName: sourceApp.name
+                    )
                 }
             }
         }
@@ -692,11 +825,23 @@ class ClipboardManager: ObservableObject {
         // Priority 2: If there's ONLY image data without file URLs (screenshots, direct image paste)
         if hasImageData && !hasFileURLs {
             if let imageData = pasteboard.data(forType: .png) {
-                return ClipboardItem(imageData: imageData)
+                return ClipboardItem(
+                    imageData: imageData,
+                    sourceAppBundleID: sourceApp.bundleID,
+                    sourceAppName: sourceApp.name
+                )
             } else if let imageData = pasteboard.data(forType: .tiff) {
-                return ClipboardItem(imageData: imageData)
+                return ClipboardItem(
+                    imageData: imageData,
+                    sourceAppBundleID: sourceApp.bundleID,
+                    sourceAppName: sourceApp.name
+                )
             } else if let imageData = pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")) {
-                return ClipboardItem(imageData: imageData)
+                return ClipboardItem(
+                    imageData: imageData,
+                    sourceAppBundleID: sourceApp.bundleID,
+                    sourceAppName: sourceApp.name
+                )
             }
         }
         
@@ -710,7 +855,12 @@ class ClipboardManager: ObservableObject {
         if let string = pasteboard.string(forType: .string), !string.isEmpty,
            richText == nil,
            string.hasPrefix("http://") || string.hasPrefix("https://") {
-            return ClipboardItem(stringData: string, type: .url)
+            return ClipboardItem(
+                stringData: string,
+                type: .url,
+                sourceAppBundleID: sourceApp.bundleID,
+                sourceAppName: sourceApp.name
+            )
         }
 
         // Priority 4: Rich text. Must come before plain text: any rich copy also exposes a
@@ -721,12 +871,22 @@ class ClipboardManager: ObservableObject {
         // web pages) put `public.html` on the pasteboard but no `public.rtf`, so without this
         // step the common "copy from a web page" case would still drop as plain text.
         if let richText {
-            return ClipboardItem(rtfData: richText.rtf, plainText: richText.plain)
+            return ClipboardItem(
+                rtfData: richText.rtf,
+                plainText: richText.plain,
+                sourceAppBundleID: sourceApp.bundleID,
+                sourceAppName: sourceApp.name
+            )
         }
 
         // Priority 5: Plain text
         if let string = pasteboard.string(forType: .string), !string.isEmpty {
-            return ClipboardItem(stringData: string, type: .text)
+            return ClipboardItem(
+                stringData: string,
+                type: .text,
+                sourceAppBundleID: sourceApp.bundleID,
+                sourceAppName: sourceApp.name
+            )
         }
 
         // Priority 6: If we have image data WITH file URLs (document thumbnails),
@@ -738,7 +898,12 @@ class ClipboardManager: ObservableObject {
 
         // Priority 7: URL strings
         if let url = pasteboard.string(forType: .URL) {
-            return ClipboardItem(stringData: url, type: .url)
+            return ClipboardItem(
+                stringData: url,
+                type: .url,
+                sourceAppBundleID: sourceApp.bundleID,
+                sourceAppName: sourceApp.name
+            )
         }
         
         return nil

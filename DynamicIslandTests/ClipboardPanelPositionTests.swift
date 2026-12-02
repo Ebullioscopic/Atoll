@@ -178,5 +178,90 @@ final class ClipboardPanelPositionTests: XCTestCase {
 
         XCTAssertEqual(resolved, display.visibleFrame)
     }
+
+    // MARK: - Side Preview Panel Positioning
+
+    func testPreviewPanelPlacesOnLeftByDefaultAlignedToTop() {
+        let previewSize = ClipboardPanelMetrics.previewSize
+        let gap = ClipboardPanelMetrics.previewGap
+        let mainFrame = NSRect(x: 900, y: 300, width: panelSize.width, height: panelSize.height)
+
+        let previewFrame = ClipboardPreviewPanel.frame(
+            beside: mainFrame,
+            previewSize: previewSize,
+            within: screen,
+            gap: gap
+        )
+
+        XCTAssertEqual(
+            previewFrame,
+            NSRect(
+                x: mainFrame.minX - gap - previewSize.width,
+                y: mainFrame.maxY - previewSize.height,
+                width: previewSize.width,
+                height: previewSize.height
+            )
+        )
+        XCTAssertFalse(previewFrame.intersects(mainFrame))
+    }
+
+    func testPreviewPanelFlipsRightWhenLeftSpaceIsInsufficient() {
+        let previewSize = ClipboardPanelMetrics.previewSize
+        let gap = ClipboardPanelMetrics.previewGap
+        // Main panel near the left edge: not enough room for previewSize.width + gap on the left.
+        let mainFrame = NSRect(x: 120, y: 300, width: panelSize.width, height: panelSize.height)
+
+        let previewFrame = ClipboardPreviewPanel.frame(
+            beside: mainFrame,
+            previewSize: previewSize,
+            within: screen,
+            gap: gap
+        )
+
+        XCTAssertEqual(
+            previewFrame,
+            NSRect(
+                x: mainFrame.maxX + gap,
+                y: mainFrame.maxY - previewSize.height,
+                width: previewSize.width,
+                height: previewSize.height
+            )
+        )
+        XCTAssertFalse(previewFrame.intersects(mainFrame))
+    }
+
+    func testPreviewPanelFavorsWiderSideAndClampsOnNarrowScreen() {
+        let narrowScreen = NSRect(x: 0, y: 0, width: 640, height: 800)
+        let previewSize = ClipboardPanelMetrics.previewSize
+        // More room on the right (210pt) than on the left (50pt), though neither fits 360pt cleanly.
+        let mainFrame = NSRect(x: 50, y: 200, width: panelSize.width, height: panelSize.height)
+
+        let previewFrame = ClipboardPreviewPanel.frame(
+            beside: mainFrame,
+            previewSize: previewSize,
+            within: narrowScreen,
+            gap: ClipboardPanelMetrics.previewGap
+        )
+
+        XCTAssertEqual(previewFrame.minX, narrowScreen.maxX - previewSize.width)
+        XCTAssertGreaterThanOrEqual(previewFrame.minX, narrowScreen.minX)
+        XCTAssertLessThanOrEqual(previewFrame.maxX, narrowScreen.maxX)
+    }
+
+    func testPreviewPanelClampsVerticallyWithinVisibleFrame() {
+        let shortScreen = NSRect(x: 0, y: 25, width: 1440, height: 600)
+        let previewSize = ClipboardPanelMetrics.previewSize
+        let mainFrame = NSRect(x: 700, y: 180, width: panelSize.width, height: panelSize.height)
+
+        let previewFrame = ClipboardPreviewPanel.frame(
+            beside: mainFrame,
+            previewSize: previewSize,
+            within: shortScreen,
+            gap: ClipboardPanelMetrics.previewGap
+        )
+
+        XCTAssertLessThanOrEqual(previewFrame.maxY, shortScreen.maxY)
+        XCTAssertGreaterThanOrEqual(previewFrame.minY, shortScreen.minY)
+    }
 }
 #endif

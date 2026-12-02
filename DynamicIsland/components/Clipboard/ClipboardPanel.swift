@@ -17,6 +17,7 @@
  */
 
 import AppKit
+import Combine
 import SwiftUI
 
 private func applyClipboardCornerMask(_ view: NSView, radius: CGFloat) {
@@ -41,39 +42,208 @@ enum ClipboardPanelNavigationDirection {
     case up
 }
 
-/// Manages keyboard selection and copy confirmation triggers for `ClipboardPanelView`.
+/// Manages keyboard selection, hover/keyboard preview dwell, and copy confirmation
+/// triggers for `ClipboardPanelView` and its attached `ClipboardPreviewPanel`.
 @MainActor
 final class ClipboardPanelNavigationModel: ObservableObject {
+    enum PreviewTrigger: Equatable {
+        case hover
+        case keyboard
+    }
+
     @Published var selectedItemId: UUID?
-    @Published private(set) var copyRequest: (id: UUID, token: Int)?
+    @Published private(set) var previewedItemId: UUID?
 
     private var visibleItems: [ClipboardItem] = []
-    private var nextCopyToken = 0
+    private var previewTrigger: PreviewTrigger?
+    private var hoveredItemId: UUID?
+    private var isPreviewPanelHovered = false
+    private var pendingOpenWork: DispatchWorkItem?
+    private var pendingDismissWork: DispatchWorkItem?
+    private var pendingOpenItemId: UUID?
+
+    let previewOpenDelay: TimeInterval
+    let previewDismissGraceDelay: TimeInterval
+
+    init(
+        previewOpenDelay: TimeInterval = ClipboardPanelMetrics.previewOpenDelay,
+        previewDismissGraceDelay: TimeInterval = ClipboardPanelMetrics.previewDismissGraceDelay
+    ) {
+        self.previewOpenDelay = previewOpenDelay
+        self.previewDismissGraceDelay = previewDismissGraceDelay
+    }
+
+    var previewedItem: ClipboardItem? {
+        guard let previewedItemId else { return nil }
+        return visibleItems.first(where: { $0.id == previewedItemId })
+    }
+
+    func item(withId id: UUID) -> ClipboardItem? {
+        visibleItems.first(where: { $0.id == id })
+    }
 
     func updateVisibleItems(_ items: [ClipboardItem]) {
         visibleItems = items
-        if let selectedItemId, items.contains(where: { $0.id == selectedItemId }) {
-            return
+        let validIDs = Set(items.map(\.id))
+
+        if let selectedItemId, !validIDs.contains(selectedItemId) {
+            self.selectedItemId = items.first?.id
+        } else if selectedItemId == nil {
+            self.selectedItemId = items.first?.id
         }
-        selectedItemId = items.first?.id
+
+        if let hoveredItemId, !validIDs.contains(hoveredItemId) {
+            self.hoveredItemId = nil
+        }
+
+        if let pendingOpenItemId, !validIDs.contains(pendingOpenItemId) {
+            cancelPendingOpen()
+        }
+
+        if let previewedItemId, !validIDs.contains(previewedItemId) {
+            if previewTrigger == .keyboard, let nextSelected = self.selectedItemId {
+                self.previewedItemId = nextSelected
+            } else {
+                hidePreviewImmediately()
+            }
+        }
     }
 
     func move(_ direction: ClipboardPanelNavigationDirection) {
-        selectedItemId = Self.nextSelectedID(
+        let nextID = Self.nextSelectedID(
             current: selectedItemId,
             in: visibleItems.map(\.id),
             direction: direction
         )
-    }
-
-    func confirmSelection() {
-        guard let selectedItemId,
-              let item = visibleItems.first(where: { $0.id == selectedItemId }) else {
+        selectedItemId = nextID
+        guard let nextID else {
+            hidePreviewImmediately()
             return
         }
+        requestPreview(for: nextID, trigger: .keyboard)
+    }
+
+    func setHoveredItem(_ id: UUID?) {
+        if let id {
+            hoveredItemId = id
+            requestPreview(for: id, trigger: .hover)
+        } else {
+            hoveredItemId = nil
+            if previewTrigger == .hover {
+                cancelPendingOpen()
+                if previewedItemId != nil, !isPreviewPanelHovered {
+                    schedulePreviewDismiss()
+                }
+            }
+        }
+    }
+
+    func setPreviewPanelHovered(_ hovering: Bool) {
+        isPreviewPanelHovered = hovering
+        if hovering {
+            cancelPendingDismiss()
+        } else if previewTrigger == .hover, hoveredItemId == nil, previewedItemId != nil {
+            schedulePreviewDismiss()
+        }
+    }
+
+    func cancelPreview() {
+        cancelPendingOpen()
+        cancelPendingDismiss()
+        hoveredItemId = nil
+        isPreviewPanelHovered = false
+        previewTrigger = nil
+        previewedItemId = nil
+    }
+
+    @discardableResult
+    func confirmSelection() -> Bool {
+        guard let selectedItemId,
+              let item = visibleItems.first(where: { $0.id == selectedItemId }) else {
+            return false
+        }
         ClipboardManager.shared.copyToClipboard(item)
-        nextCopyToken += 1
-        copyRequest = (id: item.id, token: nextCopyToken)
+        return true
+    }
+
+    private func requestPreview(for id: UUID, trigger: PreviewTrigger) {
+        previewTrigger = trigger
+        cancelPendingDismiss()
+
+        // Once the preview pane is already visible, switch immediately with no dwell lag.
+        if previewedItemId != nil {
+            cancelPendingOpen()
+            previewedItemId = id
+            return
+        }
+
+        if pendingOpenItemId == id {
+            return
+        }
+
+        cancelPendingOpen()
+        pendingOpenItemId = id
+
+        if previewOpenDelay <= 0 {
+            pendingOpenItemId = nil
+            previewedItemId = id
+            return
+        }
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.pendingOpenItemId == id else { return }
+            self.pendingOpenWork = nil
+            self.pendingOpenItemId = nil
+            guard self.visibleItems.contains(where: { $0.id == id }) else { return }
+            switch trigger {
+            case .hover:
+                guard self.hoveredItemId == id else { return }
+            case .keyboard:
+                guard self.selectedItemId == id else { return }
+            }
+            self.previewedItemId = id
+        }
+        pendingOpenWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + previewOpenDelay, execute: work)
+    }
+
+    private func schedulePreviewDismiss() {
+        cancelPendingDismiss()
+
+        if previewDismissGraceDelay <= 0 {
+            hidePreviewImmediately()
+            return
+        }
+
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pendingDismissWork = nil
+            guard self.previewTrigger == .hover,
+                  self.hoveredItemId == nil,
+                  !self.isPreviewPanelHovered else { return }
+            self.previewedItemId = nil
+            self.previewTrigger = nil
+        }
+        pendingDismissWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + previewDismissGraceDelay, execute: work)
+    }
+
+    private func hidePreviewImmediately() {
+        cancelPendingOpen()
+        cancelPendingDismiss()
+        previewedItemId = nil
+        previewTrigger = nil
+    }
+
+    private func cancelPendingOpen() {
+        pendingOpenWork?.cancel()
+        pendingOpenWork = nil
+        pendingOpenItemId = nil
+    }
+
+    private func cancelPendingDismiss() {
+        pendingDismissWork?.cancel()
+        pendingDismissWork = nil
     }
 
     /// Computes the next selected item ID when navigating with wrap-around.
@@ -97,6 +267,8 @@ final class ClipboardPanelNavigationModel: ObservableObject {
 
 class ClipboardPanel: NSPanel {
     private let navigation = ClipboardPanelNavigationModel()
+    private var previewPanel: ClipboardPreviewPanel?
+    private var previewCancellable: AnyCancellable?
     var onClosePanel: (() -> Void)?
     
     init() {
@@ -109,11 +281,16 @@ class ClipboardPanel: NSPanel {
         
         setupWindow()
         setupContentView()
+        observePreviewState()
     }
 
     override func close() {
         let handler = onClosePanel
         onClosePanel = nil
+        previewCancellable?.cancel()
+        previewCancellable = nil
+        navigation.cancelPreview()
+        teardownPreviewPanel()
         ScreenCaptureVisibilityManager.shared.unregister(self)
         super.close()
         handler?()
@@ -182,7 +359,9 @@ class ClipboardPanel: NSPanel {
             case .moveUp:
                 navigation.move(.up)
             case .confirmSelection:
-                navigation.confirmSelection()
+                if navigation.confirmSelection() {
+                    close()
+                }
             case .close:
                 close()
             }
@@ -217,8 +396,8 @@ class ClipboardPanel: NSPanel {
     }
     
     private func setupContentView() {
-        let contentView = ClipboardPanelView(navigation: navigation) {
-            self.close()
+        let contentView = ClipboardPanelView(navigation: navigation) { [weak self] in
+            self?.close()
         }
         
         let hostingView = NSHostingView(rootView: contentView)
@@ -229,6 +408,74 @@ class ClipboardPanel: NSPanel {
         let preferredSize = ClipboardPanelMetrics.panelSize
         hostingView.setFrameSize(preferredSize)
         setContentSize(preferredSize)
+    }
+
+    private func observePreviewState() {
+        previewCancellable = navigation.$previewedItemId
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] itemId in
+                self?.syncPreviewPanel(for: itemId)
+            }
+    }
+
+    private func syncPreviewPanel(for itemId: UUID?) {
+        guard isVisible,
+              let itemId,
+              let item = navigation.item(withId: itemId) else {
+            hidePreviewPanel()
+            return
+        }
+
+        let panel = ensurePreviewPanel()
+        panel.update(item: item)
+
+        let visibleFrame = screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+            ?? NSScreen.screens.first?.visibleFrame
+        if let visibleFrame {
+            let previewFrame = ClipboardPreviewPanel.frame(
+                beside: frame,
+                previewSize: ClipboardPanelMetrics.previewSize,
+                within: visibleFrame
+            )
+            panel.setFrame(previewFrame, display: true)
+        }
+
+        if panel.parent !== self {
+            addChildWindow(panel, ordered: .above)
+        }
+        panel.orderFront(nil)
+    }
+
+    private func ensurePreviewPanel() -> ClipboardPreviewPanel {
+        if let existing = previewPanel {
+            return existing
+        }
+        let panel = ClipboardPreviewPanel(
+            onHoverChange: { [weak self] hovering in
+                self?.navigation.setPreviewPanelHovered(hovering)
+            }
+        )
+        previewPanel = panel
+        return panel
+    }
+
+    private func hidePreviewPanel() {
+        guard let panel = previewPanel else { return }
+        if panel.parent === self {
+            removeChildWindow(panel)
+        }
+        panel.update(item: nil)
+        panel.orderOut(nil)
+    }
+
+    private func teardownPreviewPanel() {
+        guard let panel = previewPanel else { return }
+        previewPanel = nil
+        if panel.parent === self {
+            removeChildWindow(panel)
+        }
+        panel.close()
     }
     
     func positionNearNotch() {
@@ -394,25 +641,40 @@ class ClipboardPanel: NSPanel {
 
 enum ClipboardPanelMetrics {
     static let panelSize = CGSize(width: 380, height: 480)
+    static let previewSize = CGSize(width: 360, height: 480)
+    static let previewGap: CGFloat = 8
+    static let previewOpenDelay: TimeInterval = 0.4
+    static let previewDismissGraceDelay: TimeInterval = 0.25
     static let cornerRadius: CGFloat = 18
-    static let rowCornerRadius: CGFloat = 12
+    static let rowCornerRadius: CGFloat = 10
     static let contentInset: CGFloat = 12
     /// Horizontal gap between the mouse pointer and the panel edge so the
     /// cursor glyph and the panel never overlap.
     static let pointerHorizontalOffset: CGFloat = 14
 }
 
-/// Muted per-type tints. Saturated primaries on every row read as noise; these
-/// sit far enough apart to scan by colour without shouting.
-private extension ClipboardItemType {
-    var tint: Color {
-        switch self {
-        case .text: return Color(red: 0.55, green: 0.58, blue: 0.64)
-        case .url: return Color(red: 0.35, green: 0.56, blue: 0.92)
-        case .file: return Color(red: 0.92, green: 0.66, blue: 0.30)
-        case .image: return Color(red: 0.66, green: 0.48, blue: 0.90)
-        case .rtf: return Color(red: 0.36, green: 0.72, blue: 0.62)
-        case .unknown: return Color(red: 0.55, green: 0.58, blue: 0.64)
+/// High-contrast adaptive tints tuned separately for Dark and Light appearances so
+/// type labels and fallback badges remain readable over bright or dark backdrops.
+extension ClipboardItemType {
+    func adaptiveTint(for colorScheme: ColorScheme) -> Color {
+        if colorScheme == .dark {
+            switch self {
+            case .text: return Color(red: 0.72, green: 0.76, blue: 0.83)
+            case .url: return Color(red: 0.45, green: 0.68, blue: 1.00)
+            case .file: return Color(red: 0.98, green: 0.73, blue: 0.34)
+            case .image: return Color(red: 0.78, green: 0.58, blue: 0.98)
+            case .rtf: return Color(red: 0.40, green: 0.84, blue: 0.72)
+            case .unknown: return Color(red: 0.72, green: 0.76, blue: 0.83)
+            }
+        } else {
+            switch self {
+            case .text: return Color(red: 0.36, green: 0.40, blue: 0.47)
+            case .url: return Color(red: 0.12, green: 0.40, blue: 0.84)
+            case .file: return Color(red: 0.74, green: 0.44, blue: 0.08)
+            case .image: return Color(red: 0.50, green: 0.26, blue: 0.78)
+            case .rtf: return Color(red: 0.09, green: 0.54, blue: 0.44)
+            case .unknown: return Color(red: 0.36, green: 0.40, blue: 0.47)
+            }
         }
     }
 }
@@ -421,6 +683,7 @@ struct ClipboardPanelView: View {
     @ObservedObject var navigation: ClipboardPanelNavigationModel
     let onClose: () -> Void
     @ObservedObject var clipboardManager = ClipboardManager.shared
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selectedTab: ClipboardTab = .history
     @State private var searchText = ""
     @State private var hoveredItemId: UUID?
@@ -428,23 +691,15 @@ struct ClipboardPanelView: View {
 
     var filteredItems: [ClipboardItem] {
         let allItems = selectedTab == .history ? clipboardManager.regularHistory : clipboardManager.pinnedItems
-
-        if searchText.isEmpty {
-            return allItems
-        } else {
-            return allItems.filter { item in
-                item.preview.localizedCaseInsensitiveContains(searchText) ||
-                item.type.displayName.localizedCaseInsensitiveContains(searchText)
-            }
-        }
+        guard !searchText.isEmpty else { return allItems }
+        return allItems.filter { $0.matchesSearch(searchText) }
     }
 
     var body: some View {
         VStack(spacing: 10) {
             ClipboardPanelHeader(
                 selectedTab: $selectedTab,
-                searchText: $searchText,
-                onClose: onClose
+                searchText: $searchText
             )
 
             if filteredItems.isEmpty {
@@ -462,13 +717,19 @@ struct ClipboardPanelView: View {
                                     isHovered: hoveredItemId == item.id,
                                     isSelected: navigation.selectedItemId == item.id,
                                     isPinned: clipboardManager.pinnedItems.contains(where: { $0.id == item.id }),
-                                    copyToken: navigation.copyRequest?.id == item.id ? navigation.copyRequest?.token : nil,
-                                    onHover: { hoverId in
-                                        hoveredItemId = hoverId
+                                    onHoverChange: { hovering in
+                                        if hovering {
+                                            hoveredItemId = item.id
+                                            navigation.setHoveredItem(item.id)
+                                        } else if hoveredItemId == item.id {
+                                            hoveredItemId = nil
+                                            navigation.setHoveredItem(nil)
+                                        }
                                     },
                                     onSelect: {
                                         navigation.selectedItemId = item.id
-                                    }
+                                    },
+                                    onCopyAndClose: onClose
                                 )
                                 .id(item.id)
                             }
@@ -493,25 +754,10 @@ struct ClipboardPanelView: View {
             navigation.updateVisibleItems(filteredItems)
         }
         .frame(width: ClipboardPanelMetrics.panelSize.width, height: ClipboardPanelMetrics.panelSize.height)
-        .background {
-            VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
-                .overlay {
-                    // Lifts the material away from flat grey and gives the panel
-                    // a light source, the way macOS window chrome reads.
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.07), Color.clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
-        }
+        .background { ClipboardPanelSurfaceBackground() }
         .clipShape(RoundedRectangle(cornerRadius: ClipboardPanelMetrics.cornerRadius, style: .continuous))
-        .overlay {
-            // Hairline keeps the edge legible against light wallpapers.
-            RoundedRectangle(cornerRadius: ClipboardPanelMetrics.cornerRadius, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.4), radius: 26, x: 0, y: 12)
+        .overlay { ClipboardPanelBorderOverlay(cornerRadius: ClipboardPanelMetrics.cornerRadius) }
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.22), radius: 24, x: 0, y: 12)
         .animation(.easeOut(duration: 0.18), value: filteredItems.count)
     }
 }
@@ -519,8 +765,8 @@ struct ClipboardPanelView: View {
 struct ClipboardPanelHeader: View {
     @Binding var selectedTab: ClipboardTab
     @Binding var searchText: String
-    let onClose: () -> Void
     @ObservedObject var clipboardManager = ClipboardManager.shared
+    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var isSearchFieldFocused: Bool
     @State private var isSearchHovered = false
     @State private var isClearHovered = false
@@ -529,63 +775,68 @@ struct ClipboardPanelHeader: View {
         selectedTab == .history ? !clipboardManager.regularHistory.isEmpty : !clipboardManager.pinnedItems.isEmpty
     }
 
+    private var searchFill: Color {
+        if colorScheme == .dark {
+            Color.white.opacity(isSearchFieldFocused ? 0.12 : (isSearchHovered ? 0.10 : 0.08))
+        } else {
+            Color.black.opacity(isSearchFieldFocused ? 0.07 : (isSearchHovered ? 0.06 : 0.05))
+        }
+    }
+
     var body: some View {
         VStack(spacing: 10) {
-            // Search carries the window's identity, so there is no separate
-            // title bar competing for the 480pt of height.
-            HStack(spacing: 6) {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.secondary)
+            // Full-width search bar (panel dismisses on Esc or outside click).
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
 
-                    TextField("Search clipboard", text: $searchText)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 12.5))
-                        .focused($isSearchFieldFocused)
-                        // Type to search: the field takes the keyboard as soon
-                        // as the panel opens; arrows and Return still reach
-                        // the list through `ClipboardPanel.sendEvent`.
-                        .onAppear {
-                            DispatchQueue.main.async { isSearchFieldFocused = true }
-                        }
-                        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
-                            if note.object is ClipboardPanel {
-                                isSearchFieldFocused = true
-                            }
-                        }
-
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .transition(.opacity.combined(with: .scale(scale: 0.7)))
+                TextField("Search clipboard", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .focused($isSearchFieldFocused)
+                    // Type to search: the field takes the keyboard as soon
+                    // as the panel opens; arrows and Return still reach
+                    // the list through `ClipboardPanel.sendEvent`.
+                    .onAppear {
+                        DispatchQueue.main.async { isSearchFieldFocused = true }
                     }
-                }
-                .padding(.horizontal, 9)
-                .frame(height: 28)
-                .background {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.primary.opacity(isSearchFieldFocused ? 0.12 : (isSearchHovered ? 0.09 : 0.07)))
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(isSearchFieldFocused ? 0.65 : 0), lineWidth: 1.5)
-                }
-                .onHover { isSearchHovered = $0 }
-                .animation(.easeOut(duration: 0.16), value: isSearchFieldFocused)
-                .animation(.easeOut(duration: 0.16), value: searchText.isEmpty)
+                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                        if note.object is ClipboardPanel {
+                            isSearchFieldFocused = true
+                        }
+                    }
 
-                // Match the 26pt column width of the clear button below so both
-                // header trailing controls share the same vertical centerline.
-                NativeStyleCloseButton(action: onClose)
-                    .frame(width: 26, height: 28)
+                if !searchText.isEmpty {
+                    Button {
+                        searchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.opacity.combined(with: .scale(scale: 0.7)))
+                }
             }
+            .padding(.horizontal, 10)
+            .frame(height: 30)
+            .background {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(searchFill)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        isSearchFieldFocused
+                            ? Color.accentColor.opacity(0.75)
+                            : (colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)),
+                        lineWidth: isSearchFieldFocused ? 1.5 : 1
+                    )
+            }
+            .onHover { isSearchHovered = $0 }
+            .animation(.easeOut(duration: 0.16), value: isSearchFieldFocused)
+            .animation(.easeOut(duration: 0.16), value: searchText.isEmpty)
 
             HStack(spacing: 8) {
                 ClipboardSegmentedTabs(selectedTab: $selectedTab)
@@ -736,114 +987,135 @@ struct ClipboardPanelItemRow: View {
     let isHovered: Bool
     let isSelected: Bool
     let isPinned: Bool
-    let copyToken: Int?
-    let onHover: (UUID?) -> Void
+    let onHoverChange: (Bool) -> Void
     let onSelect: () -> Void
+    let onCopyAndClose: () -> Void
     @ObservedObject var clipboardManager = ClipboardManager.shared
-    @State private var justCopied = false
-    @State private var copyResetWorkItem: DispatchWorkItem?
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var cachedThumbnail: NSImage?
 
     private var isHighlighted: Bool {
         isHovered || isSelected
     }
 
-    private var thumbnail: NSImage? {
-        guard item.type == .image, let data = item.getImageData() else { return nil }
-        return NSImage(data: data)
+    private var rowFill: Color {
+        if isSelected {
+            return Color.accentColor
+        }
+        if isHovered {
+            return colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.065)
+        }
+        return Color.clear
     }
 
     var body: some View {
+        Group {
+            if item.type == .image {
+                imageRowBody
+            } else {
+                textRowBody
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, item.type == .image ? 7 : 6)
+        .background {
+            RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowCornerRadius, style: .continuous)
+                .fill(rowFill)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowCornerRadius, style: .continuous))
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.14)) {
+                onHoverChange(hovering)
+            }
+        }
+        .onTapGesture {
+            onSelect()
+            clipboardManager.copyToClipboard(item)
+            onCopyAndClose()
+        }
+        .task(id: item.id) {
+            cachedThumbnail = item.type == .image
+                ? item.getImageData().flatMap(NSImage.init(data:))
+                : nil
+        }
+    }
+
+    private var imageRowBody: some View {
         HStack(alignment: .center, spacing: 10) {
-            leadingBadge
+            HStack(alignment: .center, spacing: 10) {
+                ClipboardSourceAppIcon(item: item, size: 20, selected: isSelected)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.preview)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                imageThumbnail
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text(item.preview))
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityHint(Text("Copies the item"))
+            .accessibilityAction {
+                onSelect()
+                ClipboardManager.shared.copyToClipboard(item)
+                onCopyAndClose()
+            }
 
-                HStack(spacing: 5) {
-                    Text(item.type.displayName)
-                        .foregroundStyle(item.type.tint.opacity(0.95))
-                    Text("·")
-                        .foregroundStyle(.tertiary)
-                    Text(timeAgoString(from: item.timestamp))
-                        .foregroundStyle(.secondary)
-                }
-                .font(.system(size: 10.5, weight: .medium))
+            Spacer(minLength: 6)
+
+            if isHighlighted || isPinned {
+                actions
+            }
+        }
+    }
+
+    private var textRowBody: some View {
+        HStack(alignment: .center, spacing: 9) {
+            HStack(alignment: .center, spacing: 9) {
+                ClipboardSourceAppIcon(item: item, size: 20, selected: isSelected)
+
+                Text(item.listDisplayText)
+                    .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
+                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .accessibilityHint(Text("Copies the item"))
             .accessibilityAction {
                 onSelect()
-                copy()
+                ClipboardManager.shared.copyToClipboard(item)
+                onCopyAndClose()
             }
 
-            Spacer(minLength: 4)
-
-            actions
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
-        .background {
-            RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowCornerRadius, style: .continuous)
-                .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(isHovered ? 0.08 : 0.03))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowCornerRadius, style: .continuous)
-                .strokeBorder(isSelected ? Color.accentColor.opacity(0.55) : Color.primary.opacity(isHovered ? 0.08 : 0), lineWidth: 1)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: ClipboardPanelMetrics.rowCornerRadius, style: .continuous))
-        .onHover { hovering in
-            withAnimation(.easeOut(duration: 0.16)) {
-                onHover(hovering ? item.id : nil)
-            }
-        }
-        .onTapGesture {
-            onSelect()
-            copy()
-        }
-        .onChange(of: copyToken) { _, newToken in
-            if newToken != nil {
-                flashCopyConfirmation()
+            if isHighlighted || isPinned {
+                actions
             }
         }
     }
 
-    @ViewBuilder
-    private var leadingBadge: some View {
-        ZStack {
-            if let thumbnail {
-                // An actual preview beats a generic photo glyph for images.
+    private var imageThumbnail: some View {
+        Group {
+            if let thumbnail = cachedThumbnail {
                 Image(nsImage: thumbnail)
                     .resizable()
-                    .aspectRatio(contentMode: .fill)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: 230, maxHeight: 58, alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else {
-                item.type.tint.opacity(0.18)
-                Image(systemName: justCopied ? "checkmark" : item.type.icon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(justCopied ? Color.green : item.type.tint)
-                    .contentTransition(.symbolEffect(.replace))
+                Image(systemName: "photo")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(isSelected ? Color.white : item.type.adaptiveTint(for: colorScheme))
+                    .frame(width: 48, height: 40, alignment: .leading)
             }
-        }
-        .frame(width: 34, height: 34)
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
         }
     }
 
     private var actions: some View {
-        // Reserved width: the buttons fade in rather than appearing and
-        // shoving the text sideways on every hover.
         HStack(spacing: 2) {
-            ClipboardRowActionButton(
+            ClipboardPanelActionButton(
                 icon: isPinned ? "pin.fill" : "pin",
-                tint: isPinned ? Color.accentColor : nil,
+                tint: isPinned ? (isSelected ? Color.white : Color.accentColor) : nil,
+                isOnAccent: isSelected,
+                size: 20,
                 help: isPinned ? "Unpin" : "Pin"
             ) {
                 if isPinned {
@@ -852,77 +1124,32 @@ struct ClipboardPanelItemRow: View {
                     clipboardManager.pinItem(item)
                 }
             }
-            // A pinned row keeps its marker visible so the state is readable
-            // without hovering every row to find it.
-            .opacity(isHighlighted || isPinned ? 1 : 0)
 
-            ClipboardRowActionButton(
-                icon: justCopied ? "checkmark" : "doc.on.doc",
-                tint: justCopied ? Color.green : nil,
-                help: "Copy"
-            ) {
-                onSelect()
-                copy()
-            }
-            .opacity(isHighlighted ? 1 : 0)
-
-            ClipboardRowActionButton(icon: "trash", tint: nil, hoverTint: .red, help: "Delete") {
-                if isPinned {
-                    clipboardManager.unpinItem(item)
-                } else {
-                    clipboardManager.deleteItem(item)
+            if isHighlighted {
+                ClipboardPanelActionButton(
+                    icon: "trash",
+                    hoverTint: isSelected ? Color(red: 1.0, green: 0.80, blue: 0.80) : .red,
+                    isOnAccent: isSelected,
+                    size: 20,
+                    help: "Delete"
+                ) {
+                    if isPinned {
+                        clipboardManager.unpinItem(item)
+                    } else {
+                        clipboardManager.deleteItem(item)
+                    }
                 }
             }
-            .opacity(isHighlighted ? 1 : 0)
-        }
-        .frame(width: 78, alignment: .trailing)
-    }
-
-    private func copy() {
-        clipboardManager.copyToClipboard(item)
-        flashCopyConfirmation()
-    }
-
-    private func flashCopyConfirmation() {
-        withAnimation(.easeOut(duration: 0.18)) {
-            justCopied = true
-        }
-
-        // Copying the same row again restarts the confirmation: without
-        // cancelling, the first timer clears the checkmark 1.5s after the
-        // *first* press, cutting the second one short.
-        copyResetWorkItem?.cancel()
-        let reset = DispatchWorkItem {
-            withAnimation(.easeOut(duration: 0.18)) {
-                justCopied = false
-            }
-        }
-        copyResetWorkItem = reset
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: reset)
-    }
-
-    private func timeAgoString(from date: Date) -> String {
-        let interval = Date().timeIntervalSince(date)
-
-        if interval < 60 {
-            return String(localized: "Just now")
-        } else if interval < 3600 {
-            let minutes = Int(interval / 60)
-            return String(localized: "\(minutes)m ago")
-        } else if interval < 86400 {
-            let hours = Int(interval / 3600)
-            return String(localized: "\(hours)h ago")
-        } else {
-            let days = Int(interval / 86400)
-            return String(localized: "\(days)d ago")
         }
     }
 }
 
-private struct ClipboardRowActionButton: View {
+struct ClipboardPanelActionButton: View {
     let icon: String
     var tint: Color? = nil
     var hoverTint: Color? = nil
+    var isOnAccent: Bool = false
+    var size: CGFloat = 24
     let help: String
     let action: () -> Void
 
@@ -931,12 +1158,16 @@ private struct ClipboardRowActionButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: size <= 20 ? 10.5 : 11.5, weight: .medium))
                 .foregroundStyle(resolvedTint)
-                .frame(width: 24, height: 24)
+                .frame(width: size, height: size)
                 .background {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(isHovered ? 0.12 : 0))
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(
+                            isOnAccent
+                                ? Color.white.opacity(isHovered ? 0.22 : 0)
+                                : Color.primary.opacity(isHovered ? 0.12 : 0)
+                        )
                 }
                 .contentTransition(.symbolEffect(.replace))
         }
@@ -953,12 +1184,10 @@ private struct ClipboardRowActionButton: View {
     private var resolvedTint: Color {
         if let tint { return tint }
         if isHovered, let hoverTint { return hoverTint }
-        return .secondary
+        return isOnAccent ? Color.white.opacity(0.88) : .secondary
     }
 }
 
 #Preview {
-    ClipboardPanelView(navigation: ClipboardPanelNavigationModel()) {
-        print("Close panel")
-    }
+    ClipboardPanelView(navigation: ClipboardPanelNavigationModel()) {}
 }
