@@ -356,6 +356,22 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         XCTAssertGreaterThan(decoded.listDisplayText.count, 50)
     }
 
+    func testClipboardItemPreservesStableIDAcrossCodableRoundTrip() throws {
+        let original = ClipboardItem(
+            stringData: "Round-trip identity check",
+            type: .text,
+            sourceAppBundleID: "com.apple.Safari",
+            sourceAppName: "Safari"
+        )
+
+        let encoded = try JSONEncoder().encode(original)
+        let decoded = try JSONDecoder().decode(ClipboardItem.self, from: encoded)
+
+        XCTAssertEqual(decoded.id, original.id)
+        XCTAssertEqual(decoded.sourceAppBundleID, "com.apple.Safari")
+        XCTAssertEqual(decoded.sourceAppName, "Safari")
+    }
+
     @MainActor
     func testConfirmSelectionReturnsFalseWhenEmptyAndTrueWhenSelected() {
         let model = ClipboardPanelNavigationModel(previewOpenDelay: 0, previewDismissGraceDelay: 0)

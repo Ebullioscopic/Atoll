@@ -25,11 +25,25 @@ import Defaults
 
 // Clipboard item data structure
 struct ClipboardItem: Identifiable, Codable {
-    let id = UUID()
+    let id: UUID
     let type: ClipboardItemType
     let timestamp: Date
     let preview: String
     var isPinned: Bool = false
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case type
+        case timestamp
+        case preview
+        case isPinned
+        case stringData
+        case imageFileName
+        case fileURLs
+        case rtfData
+        case sourceAppBundleID
+        case sourceAppName
+    }
     
     /// Image bytes for items captured while history persistence is off.
     ///
@@ -66,12 +80,28 @@ struct ClipboardItem: Identifiable, Codable {
     let sourceAppBundleID: String?
     let sourceAppName: String?
 
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.type = try container.decode(ClipboardItemType.self, forKey: .type)
+        self.timestamp = try container.decode(Date.self, forKey: .timestamp)
+        self.preview = try container.decode(String.self, forKey: .preview)
+        self.isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.stringData = try container.decodeIfPresent(String.self, forKey: .stringData)
+        self.imageFileName = try container.decodeIfPresent(String.self, forKey: .imageFileName)
+        self.fileURLs = try container.decodeIfPresent([String].self, forKey: .fileURLs)
+        self.rtfData = try container.decodeIfPresent(Data.self, forKey: .rtfData)
+        self.sourceAppBundleID = try container.decodeIfPresent(String.self, forKey: .sourceAppBundleID)
+        self.sourceAppName = try container.decodeIfPresent(String.self, forKey: .sourceAppName)
+    }
+
     init(
         stringData: String,
         type: ClipboardItemType,
         sourceAppBundleID: String? = nil,
         sourceAppName: String? = nil
     ) {
+        self.id = UUID()
         self.stringData = stringData
         self.imageFileName = nil
         self.fileURLs = nil
@@ -88,6 +118,7 @@ struct ClipboardItem: Identifiable, Codable {
         sourceAppBundleID: String? = nil,
         sourceAppName: String? = nil
     ) {
+        self.id = UUID()
         self.stringData = nil
         self.fileURLs = nil
         self.rtfData = nil
@@ -127,6 +158,7 @@ struct ClipboardItem: Identifiable, Codable {
         sourceAppBundleID: String? = nil,
         sourceAppName: String? = nil
     ) {
+        self.id = UUID()
         self.stringData = nil
         self.imageFileName = nil
         self.fileURLs = fileURLs
@@ -150,6 +182,7 @@ struct ClipboardItem: Identifiable, Codable {
         sourceAppName: String? = nil
     ) {
         // RTF data is typically small, so we can keep it in UserDefaults
+        self.id = UUID()
         self.stringData = plainText
         self.imageFileName = nil
         self.fileURLs = nil
