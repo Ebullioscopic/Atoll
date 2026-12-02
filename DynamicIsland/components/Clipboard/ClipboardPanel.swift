@@ -708,6 +708,7 @@ struct ClipboardPanelView: View {
                     isHistoryTab: selectedTab == .history
                 )
             } else {
+                let pinnedIDs = Set(clipboardManager.pinnedItems.map(\.id))
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: 4) {
@@ -716,7 +717,7 @@ struct ClipboardPanelView: View {
                                     item: item,
                                     isHovered: hoveredItemId == item.id,
                                     isSelected: navigation.selectedItemId == item.id,
-                                    isPinned: clipboardManager.pinnedItems.contains(where: { $0.id == item.id }),
+                                    isPinned: pinnedIDs.contains(item.id),
                                     onHoverChange: { hovering in
                                         if hovering {
                                             hoveredItemId = item.id
@@ -990,7 +991,6 @@ struct ClipboardPanelItemRow: View {
     let onHoverChange: (Bool) -> Void
     let onSelect: () -> Void
     let onCopyAndClose: () -> Void
-    @ObservedObject var clipboardManager = ClipboardManager.shared
     @Environment(\.colorScheme) private var colorScheme
     @State private var cachedThumbnail: NSImage?
 
@@ -1037,7 +1037,7 @@ struct ClipboardPanelItemRow: View {
         }
         .onTapGesture {
             onSelect()
-            clipboardManager.copyToClipboard(item)
+            ClipboardManager.shared.copyToClipboard(item)
             onCopyAndClose()
         }
         .task(id: item.id) {
@@ -1128,9 +1128,9 @@ struct ClipboardPanelItemRow: View {
                 help: isPinned ? "Unpin" : "Pin"
             ) {
                 if isPinned {
-                    clipboardManager.unpinItem(item)
+                    ClipboardManager.shared.unpinItem(item)
                 } else {
-                    clipboardManager.pinItem(item)
+                    ClipboardManager.shared.pinItem(item)
                 }
             }
 
@@ -1143,9 +1143,9 @@ struct ClipboardPanelItemRow: View {
                     help: "Delete"
                 ) {
                     if isPinned {
-                        clipboardManager.unpinItem(item)
+                        ClipboardManager.shared.unpinItem(item)
                     } else {
-                        clipboardManager.deleteItem(item)
+                        ClipboardManager.shared.deleteItem(item)
                     }
                 }
             }

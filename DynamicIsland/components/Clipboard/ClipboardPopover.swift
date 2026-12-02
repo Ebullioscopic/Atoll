@@ -203,7 +203,6 @@ struct ClipboardPopoverItemRow: View {
     let isHovered: Bool
     let isPinned: Bool
     let onHover: (UUID?) -> Void
-    @ObservedObject var clipboardManager = ClipboardManager.shared
     
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -242,9 +241,9 @@ struct ClipboardPopoverItemRow: View {
                     // Pin/Unpin button
                     Button(action: {
                         if isPinned {
-                            clipboardManager.unpinItem(item)
+                            ClipboardManager.shared.unpinItem(item)
                         } else {
-                            clipboardManager.pinItem(item)
+                            ClipboardManager.shared.pinItem(item)
                         }
                     }) {
                         Image(systemName: isPinned ? "heart.fill" : "heart")
@@ -255,7 +254,7 @@ struct ClipboardPopoverItemRow: View {
                     
                     // Copy button
                     Button(action: {
-                        clipboardManager.copyToClipboard(item)
+                        ClipboardManager.shared.copyToClipboard(item)
                     }) {
                         Image(systemName: "doc.on.doc")
                             .font(.system(size: 9))
@@ -266,9 +265,9 @@ struct ClipboardPopoverItemRow: View {
                     // Delete button
                     Button(action: {
                         if isPinned {
-                            clipboardManager.unpinItem(item)
+                            ClipboardManager.shared.unpinItem(item)
                         } else {
-                            clipboardManager.deleteItem(item)
+                            ClipboardManager.shared.deleteItem(item)
                         }
                     }) {
                         Image(systemName: "trash")
@@ -291,7 +290,7 @@ struct ClipboardPopoverItemRow: View {
             }
         }
         .onTapGesture {
-            clipboardManager.copyToClipboard(item)
+            ClipboardManager.shared.copyToClipboard(item)
         }
     }
     
