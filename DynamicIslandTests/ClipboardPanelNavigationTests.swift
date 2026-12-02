@@ -18,6 +18,8 @@
 
 #if os(macOS)
 import AppKit
+import Defaults
+import UniformTypeIdentifiers
 import XCTest
 @testable import Atoll
 
@@ -420,6 +422,23 @@ final class ClipboardPanelNavigationTests: XCTestCase {
             ClipboardPreviewPanel.textStatsSummary(for: "Line one\nLine two\nLine three"),
             "28 chars · 6 words · 3 lines"
         )
+    }
+
+    func testDragItemProviderSupportsPersistedInMemoryAndMultiFileItems() {
+        let originalPersist = Defaults[.persistClipboardHistory]
+        defer { Defaults[.persistClipboardHistory] = originalPersist }
+
+        // Session-only in-memory image should still produce a PNG drag provider.
+        Defaults[.persistClipboardHistory] = false
+        let memImage = ClipboardItem(imageData: makeTestPNG(width: 24, height: 24, color: .systemGreen))
+        let memProvider = memImage.dragItemProvider()
+        XCTAssertTrue(memProvider.hasItemConformingToTypeIdentifier(UTType.png.identifier))
+
+        // Multi-file entries remain marked non-draggable.
+        let multiFile = ClipboardItem(fileURLs: ["file:///tmp/a.txt", "file:///tmp/b.txt"])
+        XCTAssertTrue(multiFile.isMultiFile)
+        let singleFile = ClipboardItem(fileURLs: ["file:///tmp/a.txt"])
+        XCTAssertFalse(singleFile.isMultiFile)
     }
 
     @MainActor

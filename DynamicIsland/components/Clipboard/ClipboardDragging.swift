@@ -74,17 +74,73 @@ extension ClipboardItem {
         return NSItemProvider(object: preview as NSString)
     }
 
-    /// Copy the persisted PNG to a temporary file before handing it to the drag, so an
-    /// eviction or `deleteItem`/`clearHistory` that removes the Documents-backed original
-    /// mid-drag can't make the drop resolve a missing file.
+    /// Lazily materializes a temporary PNG only when a drop target actually accepts the
+    /// drag, avoiding main-thread copies and leaked temp files on cancelled drags — and
+    /// supporting session-only in-memory images when history persistence is disabled.
     private func imageDragProvider() -> NSItemProvider? {
-        guard let source = imageFileURL else { return nil }
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(source.lastPathComponent)
-        try? FileManager.default.removeItem(at: tmp)
-        guard (try? FileManager.default.copyItem(at: source, to: tmp)) != nil else {
-            return NSItemProvider(contentsOf: source) // fall back to the original
+        let sourceURL = imageFileURL
+        let itemID = id
+        guard sourceURL != nil || ClipboardItem.inMemoryImage(for: itemID) != nil else {
+            return nil
         }
-        return NSItemProvider(contentsOf: tmp)
+
+        let suggestedName = sourceURL?.lastPathComponent ?? "clipboard_image_\(itemID.uuidString).png"
+        let provider = NSItemProvider()
+        provider.suggestedName = (suggestedName as NSString).deletingPathExtension
+
+        provider.registerFileRepresentation(
+            forTypeIdentifier: UTType.png.identifier,
+            fileOptions: [],
+            visibility: .all
+        ) { completion in
+            let dragDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("AtollClipboardDrag", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dragDir, withIntermediateDirectories: true)
+
+            // Prune stale temp files from earlier drags so temporary storage stays bounded.
+            if let stale = try? FileManager.default.contentsOfDirectory(
+                at: dragDir,
+                includingPropertiesForKeys: [.contentModificationDateKey]
+            ) {
+                let cutoff = Date().addingTimeInterval(-60)
+                for file in stale {
+                    let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    if modified < cutoff {
+                        try? FileManager.default.removeItem(at: file)
+                    }
+                }
+            }
+
+            let tempURL = dragDir.appendingPathComponent(suggestedName)
+            try? FileManager.default.removeItem(at: tempURL)
+
+            if let sourceURL, FileManager.default.fileExists(atPath: sourceURL.path) {
+                do {
+                    try FileManager.default.copyItem(at: sourceURL, to: tempURL)
+                    completion(tempURL, false, nil)
+                    return nil
+                } catch {
+                    completion(sourceURL, true, nil)
+                    return nil
+                }
+            }
+
+            if let data = ClipboardItem.inMemoryImage(for: itemID) {
+                do {
+                    try data.write(to: tempURL)
+                    completion(tempURL, false, nil)
+                    return nil
+                } catch {
+                    completion(nil, false, error)
+                    return nil
+                }
+            }
+
+            completion(nil, false, CocoaError(.fileNoSuchFile))
+            return nil
+        }
+
+        return provider
     }
 }
 
