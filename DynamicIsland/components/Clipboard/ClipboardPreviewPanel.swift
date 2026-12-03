@@ -200,9 +200,19 @@ final class ClipboardPreviewPanel: NSPanel {
             }
         }
 
-        return lines > 1
-            ? "\(chars.formatted()) chars · \(words.formatted()) words · \(lines.formatted()) lines"
-            : "\(chars.formatted()) chars · \(words.formatted()) words"
+        let charLabel = chars == 1
+            ? String(localized: "\(chars.formatted()) char")
+            : String(localized: "\(chars.formatted()) chars")
+        let wordLabel = words == 1
+            ? String(localized: "\(words.formatted()) word")
+            : String(localized: "\(words.formatted()) words")
+        if lines > 1 {
+            let lineLabel = lines == 1
+                ? String(localized: "\(lines.formatted()) line")
+                : String(localized: "\(lines.formatted()) lines")
+            return "\(charLabel) · \(wordLabel) · \(lineLabel)"
+        }
+        return "\(charLabel) · \(wordLabel)"
     }
 
     /// Parses CSS hex (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) or `rgb()`/`rgba()` color strings

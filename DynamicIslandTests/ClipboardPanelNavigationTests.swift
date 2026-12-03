@@ -18,6 +18,7 @@
 
 #if os(macOS)
 import AppKit
+import Combine
 import Defaults
 import UniformTypeIdentifiers
 import XCTest
@@ -286,6 +287,56 @@ final class ClipboardPanelNavigationTests: XCTestCase {
     // MARK: - Preview Dwell & Hover Bridge
 
     @MainActor
+    private func waitForPreviewedItemID(
+        on model: ClipboardPanelNavigationModel,
+        toEqual expected: UUID?,
+        timeout: TimeInterval = 1.0,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        if model.previewedItemId == expected { return }
+        let expectation = XCTestExpectation(
+            description: "previewedItemId becomes \(String(describing: expected))"
+        )
+        var cancellable: AnyCancellable?
+        cancellable = model.$previewedItemId
+            .sink { value in
+                if value == expected {
+                    expectation.fulfill()
+                }
+            }
+        defer { cancellable?.cancel() }
+        wait(for: [expectation], timeout: timeout)
+        XCTAssertEqual(model.previewedItemId, expected, file: file, line: line)
+    }
+
+    @MainActor
+    private func assertPreviewedItemIDStays(
+        on model: ClipboardPanelNavigationModel,
+        equalTo expected: UUID?,
+        for duration: TimeInterval,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(model.previewedItemId, expected, file: file, line: line)
+        let unexpectedChange = XCTestExpectation(
+            description: "previewedItemId remains \(String(describing: expected))"
+        )
+        unexpectedChange.isInverted = true
+        var cancellable: AnyCancellable?
+        cancellable = model.$previewedItemId
+            .dropFirst()
+            .sink { value in
+                if value != expected {
+                    unexpectedChange.fulfill()
+                }
+            }
+        defer { cancellable?.cancel() }
+        wait(for: [unexpectedChange], timeout: duration)
+        XCTAssertEqual(model.previewedItemId, expected, file: file, line: line)
+    }
+
+    @MainActor
     func testPreviewDwellOpensAfterDelayAndSwitchesImmediatelyOnceVisible() {
         let model = ClipboardPanelNavigationModel(previewOpenDelay: 0.05, previewDismissGraceDelay: 0.05)
         let first = ClipboardItem(stringData: "First item", type: .text)
@@ -295,8 +346,7 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         model.setHoveredItem(first.id)
         XCTAssertNil(model.previewedItemId, "preview should wait for the dwell delay before opening")
 
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-        XCTAssertEqual(model.previewedItemId, first.id)
+        waitForPreviewedItemID(on: model, toEqual: first.id)
 
         // Once open, moving hover to another row should update immediately without re-waiting.
         model.setHoveredItem(second.id)
@@ -315,13 +365,11 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         // Pointer leaves row to cross the gap into the preview panel.
         model.setHoveredItem(nil)
         model.setPreviewPanelHovered(true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-        XCTAssertEqual(model.previewedItemId, item.id, "hovering the preview panel must keep it open")
+        assertPreviewedItemIDStays(on: model, equalTo: item.id, for: 0.15)
 
         // Pointer leaves preview panel while not hovering any row -> dismisses after grace period.
         model.setPreviewPanelHovered(false)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.08))
-        XCTAssertNil(model.previewedItemId)
+        waitForPreviewedItemID(on: model, toEqual: nil)
     }
 
     @MainActor
@@ -496,9 +544,9 @@ final class ClipboardPanelNavigationTests: XCTestCase {
             ClipboardPreviewPanel.textStatsSummary(for: "Line one\nLine two\nLine three"),
             "28 chars · 6 words · 3 lines"
         )
-        // Extended grapheme clusters count as one character each.
-        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "🇺🇸"), "1 chars · 1 words")
-        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "e\u{0301}"), "1 chars · 1 words")
+        // Extended grapheme clusters count as one character each (using singular labels for 1).
+        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "🇺🇸"), "1 char · 1 word")
+        XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "e\u{0301}"), "1 char · 1 word")
         // Standalone CR and CRLF each count as one line break.
         XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "first\rsecond"), "12 chars · 2 words · 2 lines")
         XCTAssertEqual(ClipboardPreviewPanel.textStatsSummary(for: "first\r\nsecond"), "12 chars · 2 words · 2 lines")
@@ -590,14 +638,43 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         model.move(.down) // Switches trigger to .keyboard for the same item ID.
         model.setHoveredItem(nil) // Pointer leaves before dwell fires.
 
-        let expectation = XCTestExpectation(description: "Keyboard dwell opens preview even after hover ends")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-            if model.previewedItemId == onlyItem.id {
-                expectation.fulfill()
+        waitForPreviewedItemID(on: model, toEqual: onlyItem.id)
+    }
+
+    func testDragLeaseKeepsEvictedImageFileAliveUntilLazyMaterializationFinishes() throws {
+        let png = makeTestPNG(width: 24, height: 24, color: .systemOrange)
+        var item = ClipboardItem(imageData: png)
+        let fileName = "leased_drag_\(item.id.uuidString).png"
+        let backingURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
+        try png.write(to: backingURL)
+        item.imageFileName = fileName
+
+        // Creating the drag provider acquires a lease without eagerly copying to temp storage.
+        let provider = item.dragItemProvider()
+
+        // Evict the backing file via the lease-aware removal path while the drag is still in flight.
+        ClipboardItem.removeImageFileIfUnleased(at: backingURL)
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: backingURL.path),
+            "backing file must stay alive until the lazy drag provider materializes or releases"
+        )
+
+        let materialized = XCTestExpectation(description: "lazy drag materialization succeeds after eviction")
+        var loadedData: Data?
+        provider.loadFileRepresentation(forTypeIdentifier: UTType.png.identifier) { url, error in
+            XCTAssertNil(error)
+            if let url {
+                loadedData = try? Data(contentsOf: url)
             }
+            materialized.fulfill()
         }
-        wait(for: [expectation], timeout: 0.5)
-        XCTAssertEqual(model.previewedItemId, onlyItem.id)
+        wait(for: [materialized], timeout: 2.0)
+
+        XCTAssertEqual(loadedData, png)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: backingURL.path),
+            "deferred deletion must remove the evicted backing file once materialization finishes"
+        )
     }
 
     // MARK: - Performance Optimizations Regression Tests

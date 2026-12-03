@@ -380,44 +380,63 @@ final class ClipboardHistoryPersistenceTests: XCTestCase {
         )
     }
 
-    /// Even after the debounce timer has already submitted an async write to
-    /// `persistenceQueue`, turning persistence off bumps the generation counter so
-    /// the queued write is skipped once the worker resumes.
-    func testDisablingPersistenceSkipsAlreadyQueuedBackgroundWrite() {
+    /// Verifies that an already-queued background save lands normally when its
+    /// generation stays valid, and is skipped solely by the generation check when
+    /// the generation is invalidated while `persistClipboardHistory` remains `true`.
+    func testQueuedBackgroundWriteHonorsGenerationInvalidationDeterministically() throws {
         let manager = ClipboardManager.shared
         let existingHistory = manager.clipboardHistory
         defer { manager.clipboardHistory = existingHistory }
 
         Defaults[.persistClipboardHistory] = true
-        let item = ClipboardItem(stringData: "Already queued secret", type: .text)
+        let item = ClipboardItem(stringData: "Queued write payload", type: .text)
         manager.clipboardHistory = [item]
+
+        // Control run: without invalidating the generation, the queued write lands.
+        UserDefaults.standard.removeObject(forKey: historyKey)
+        manager.deleteItem(ClipboardItem(stringData: "Other", type: .text))
+
+        let controlBlocked = DispatchSemaphore(value: 0)
+        let controlRelease = DispatchSemaphore(value: 0)
+        ClipboardManager.enqueueOnPersistenceQueueForTesting {
+            controlBlocked.signal()
+            _ = controlRelease.wait(timeout: .now() + 2.0)
+        }
+        XCTAssertEqual(controlBlocked.wait(timeout: .now() + 2.0), .success)
+
+        manager.flushPendingHistorySave(synchronous: false)
+        controlRelease.signal()
+        ClipboardManager.drainPersistenceQueueForTesting()
+
+        let controlData = try XCTUnwrap(
+            UserDefaults.standard.data(forKey: historyKey),
+            "control run must persist the queued history snapshot"
+        )
+        let decodedControl = try JSONDecoder().decode([ClipboardItem].self, from: controlData)
+        XCTAssertEqual(decodedControl.map(\.id), [item.id])
+
+        // Invalidated run: keep persistence enabled and bump only the generation counter
+        // while the write is queued, so the generation guard alone skips the write.
+        UserDefaults.standard.removeObject(forKey: historyKey)
         manager.deleteItem(ClipboardItem(stringData: "Other", type: .text))
 
         let queueBlocked = DispatchSemaphore(value: 0)
         let releaseQueue = DispatchSemaphore(value: 0)
-
-        // Block the serial worker queue so the async save submitted next stays queued.
         ClipboardManager.enqueueOnPersistenceQueueForTesting {
             queueBlocked.signal()
             _ = releaseQueue.wait(timeout: .now() + 2.0)
         }
         XCTAssertEqual(queueBlocked.wait(timeout: .now() + 2.0), .success)
 
-        // Submit the debounced write asynchronously while the worker is paused.
         manager.flushPendingHistorySave(synchronous: false)
-
-        // Release the worker shortly after `Defaults[.persistClipboardHistory] = false`
-        // enters `removeStoredHistory()`, which bumps the generation counter immediately
-        // and then drains `persistenceQueue`.
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.05) {
-            releaseQueue.signal()
-        }
-        Defaults[.persistClipboardHistory] = false
+        XCTAssertTrue(Defaults[.persistClipboardHistory])
+        ClipboardManager.invalidatePendingPersistenceGenerationForTesting()
+        releaseQueue.signal()
         ClipboardManager.drainPersistenceQueueForTesting()
 
         XCTAssertNil(
             UserDefaults.standard.data(forKey: historyKey),
-            "an already-queued background write must be discarded when persistence is turned off"
+            "an already-queued background write must be skipped when its generation is invalidated"
         )
     }
 }

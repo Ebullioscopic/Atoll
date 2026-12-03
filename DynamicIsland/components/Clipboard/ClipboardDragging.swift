@@ -87,12 +87,18 @@ extension ClipboardItem {
         let suggestedName = sourceURL?.lastPathComponent ?? "clipboard_image_\(itemID.uuidString).png"
         let provider = NSItemProvider()
         provider.suggestedName = (suggestedName as NSString).deletingPathExtension
+        // Hold a lightweight lease on the backing file and in-memory bytes without copying
+        // anything up front, so history cleanup cannot evict them before lazy materialization.
+        // If the drag is cancelled, `DragLease.deinit` releases it when the provider deallocates.
+        let lease = ClipboardItem.acquireDragLease(itemID: itemID, fileURL: sourceURL)
 
         provider.registerFileRepresentation(
             forTypeIdentifier: UTType.png.identifier,
             fileOptions: [],
             visibility: .all
         ) { completion in
+            defer { lease.release() }
+
             let dragDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("AtollClipboardDrag", isDirectory: true)
             try? FileManager.default.createDirectory(at: dragDir, withIntermediateDirectories: true)
@@ -121,6 +127,7 @@ extension ClipboardItem {
                     // Refresh mtime to materialization time so another drag doesn't immediately
                     // prune this file if the history image itself is older than 60 seconds.
                     try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: tempURL.path)
+                    lease.release()
                     completion(tempURL, false, nil)
                     return nil
                 } catch {
@@ -131,6 +138,7 @@ extension ClipboardItem {
             if let data = ClipboardItem.inMemoryImage(for: itemID) {
                 do {
                     try data.write(to: tempURL)
+                    lease.release()
                     completion(tempURL, false, nil)
                     return nil
                 } catch {

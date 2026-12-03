@@ -57,6 +57,102 @@ struct ClipboardItem: Identifiable, Codable {
     /// pruned as items leave, so it stays bounded by the history size.
     private static var inMemoryImages: [UUID: Data] = [:]
     private static let inMemoryImagesLock = NSLock()
+    /// Refcounts and deferred cleanups for active lazy drag providers so history
+    /// eviction/cleanup cannot delete a dragged image's bytes or backing file before
+    /// the drop target invokes lazy materialization.
+    private static var dragLeaseItemCounts: [UUID: Int] = [:]
+    private static var deferredPruneItemIDs: Set<UUID> = []
+    private static var dragLeaseFileCounts: [URL: Int] = [:]
+    private static var deferredDeleteFileURLs: Set<URL> = []
+
+    final class DragLease: @unchecked Sendable {
+        private let itemID: UUID
+        private let fileURL: URL?
+        private let lock = NSLock()
+        private var released = false
+
+        fileprivate init(itemID: UUID, fileURL: URL?) {
+            self.itemID = itemID
+            self.fileURL = fileURL?.standardizedFileURL
+        }
+
+        func release() {
+            lock.lock()
+            guard !released else {
+                lock.unlock()
+                return
+            }
+            released = true
+            lock.unlock()
+
+            ClipboardItem.releaseDragLease(itemID: itemID, fileURL: fileURL)
+        }
+
+        deinit {
+            release()
+        }
+    }
+
+    static func acquireDragLease(itemID: UUID, fileURL: URL?) -> DragLease {
+        let normalizedURL = fileURL?.standardizedFileURL
+        inMemoryImagesLock.lock()
+        dragLeaseItemCounts[itemID, default: 0] += 1
+        deferredPruneItemIDs.remove(itemID)
+        if let normalizedURL {
+            dragLeaseFileCounts[normalizedURL, default: 0] += 1
+            deferredDeleteFileURLs.remove(normalizedURL)
+        }
+        inMemoryImagesLock.unlock()
+        return DragLease(itemID: itemID, fileURL: normalizedURL)
+    }
+
+    private static func releaseDragLease(itemID: UUID, fileURL: URL?) {
+        var fileToDelete: URL?
+        inMemoryImagesLock.lock()
+        let remainingItem = (dragLeaseItemCounts[itemID] ?? 1) - 1
+        if remainingItem <= 0 {
+            dragLeaseItemCounts.removeValue(forKey: itemID)
+            if deferredPruneItemIDs.remove(itemID) != nil {
+                inMemoryImages.removeValue(forKey: itemID)
+            }
+        } else {
+            dragLeaseItemCounts[itemID] = remainingItem
+        }
+
+        if let fileURL {
+            let remainingFile = (dragLeaseFileCounts[fileURL] ?? 1) - 1
+            if remainingFile <= 0 {
+                dragLeaseFileCounts.removeValue(forKey: fileURL)
+                if deferredDeleteFileURLs.remove(fileURL) != nil {
+                    fileToDelete = fileURL
+                }
+            } else {
+                dragLeaseFileCounts[fileURL] = remainingFile
+            }
+        }
+        inMemoryImagesLock.unlock()
+
+        if let fileToDelete {
+            try? FileManager.default.removeItem(at: fileToDelete)
+        }
+    }
+
+    /// Removes an image file immediately unless an active lazy drag provider holds a lease
+    /// on it, in which case deletion is deferred until the last lease releases.
+    static func removeImageFileIfUnleased(at fileURL: URL) {
+        let normalizedURL = fileURL.standardizedFileURL
+        inMemoryImagesLock.lock()
+        let isLeased = (dragLeaseFileCounts[normalizedURL] ?? 0) > 0
+        if isLeased {
+            deferredDeleteFileURLs.insert(normalizedURL)
+        }
+        inMemoryImagesLock.unlock()
+
+        if !isLeased {
+            try? FileManager.default.removeItem(at: normalizedURL)
+        }
+    }
+
     private static let listDisplayTextCache: NSCache<NSUUID, NSString> = {
         let cache = NSCache<NSUUID, NSString>()
         cache.countLimit = 128
@@ -66,7 +162,13 @@ struct ClipboardItem: Identifiable, Codable {
     static func pruneInMemoryImages(keeping ids: Set<UUID>) {
         inMemoryImagesLock.lock()
         defer { inMemoryImagesLock.unlock() }
-        inMemoryImages = inMemoryImages.filter { ids.contains($0.key) }
+        for key in Array(inMemoryImages.keys) where !ids.contains(key) {
+            if (dragLeaseItemCounts[key] ?? 0) > 0 {
+                deferredPruneItemIDs.insert(key)
+            } else {
+                inMemoryImages.removeValue(forKey: key)
+            }
+        }
     }
 
     static func storeInMemoryImage(_ data: Data, for id: UUID) {
@@ -632,6 +734,12 @@ class ClipboardManager: ObservableObject {
         persistenceQueue.sync {}
     }
 
+    /// Test hook to invalidate the generation of any already-queued background save
+    /// without toggling `Defaults[.persistClipboardHistory]`.
+    static func invalidatePendingPersistenceGenerationForTesting() {
+        bumpPersistenceGeneration()
+    }
+
     private static func removeStoredHistory() {
         bumpPersistenceGeneration()
         persistenceQueue.sync {
@@ -710,7 +818,7 @@ class ClipboardManager: ObservableObject {
         ) else { return }
 
         for file in files where !keep.contains(file.lastPathComponent) {
-            try? FileManager.default.removeItem(at: file)
+            ClipboardItem.removeImageFileIfUnleased(at: file)
         }
     }
     
@@ -860,7 +968,7 @@ class ClipboardManager: ObservableObject {
         // Clean up associated files
         if let fileName = item.imageFileName {
             let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-            try? FileManager.default.removeItem(at: fileURL)
+            ClipboardItem.removeImageFileIfUnleased(at: fileURL)
         }
         
         clipboardHistory.removeAll { $0.id == item.id }
@@ -871,7 +979,7 @@ class ClipboardManager: ObservableObject {
     func deletePinnedItem(_ item: ClipboardItem) {
         if let fileName = item.imageFileName {
             let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-            try? FileManager.default.removeItem(at: fileURL)
+            ClipboardItem.removeImageFileIfUnleased(at: fileURL)
         }
 
         pinnedItems.removeAll { $0.id == item.id }
@@ -886,7 +994,7 @@ class ClipboardManager: ObservableObject {
         for item in clipboardHistory {
             if let fileName = item.imageFileName {
                 let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-                try? FileManager.default.removeItem(at: fileURL)
+                ClipboardItem.removeImageFileIfUnleased(at: fileURL)
             }
         }
         
@@ -903,7 +1011,7 @@ class ClipboardManager: ObservableObject {
         for item in pinnedItems {
             guard let fileName = item.imageFileName else { continue }
             let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-            try? FileManager.default.removeItem(at: fileURL)
+            ClipboardItem.removeImageFileIfUnleased(at: fileURL)
         }
 
         pinnedItems.removeAll()
@@ -972,7 +1080,7 @@ class ClipboardManager: ObservableObject {
             for oldItem in itemsToDelete {
                 if let fileName = oldItem.imageFileName {
                     let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-                    try? FileManager.default.removeItem(at: fileURL)
+                    ClipboardItem.removeImageFileIfUnleased(at: fileURL)
                 }
             }
             clipboardHistory = Array(clipboardHistory.prefix(maxHistoryItems))
@@ -1536,7 +1644,7 @@ class ClipboardManager: ObservableObject {
                 let dataDir = ClipboardManager.clipboardDataDirectory
                 Self.persistenceQueue.async {
                     for fileName in filesToRemove {
-                        try? FileManager.default.removeItem(at: dataDir.appendingPathComponent(fileName))
+                        ClipboardItem.removeImageFileIfUnleased(at: dataDir.appendingPathComponent(fileName))
                     }
                 }
             }
@@ -1584,7 +1692,7 @@ class ClipboardManager: ObservableObject {
         for file in files {
             let fileName = file.lastPathComponent
             if !referencedFiles.contains(fileName) {
-                try? FileManager.default.removeItem(at: file)
+                ClipboardItem.removeImageFileIfUnleased(at: file)
             }
         }
     }
