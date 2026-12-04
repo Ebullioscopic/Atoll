@@ -50,6 +50,7 @@ class MicrophoneMonitor: ObservableObject {
     private var processListListener: AudioObjectPropertyListenerBlock?
     private var processListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
     private var deactivationTask: Task<Void, Never>?
+    private var activeRecheckTask: Task<Void, Never>?
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     
     private static let systemObject = AudioObjectID(kAudioObjectSystemObject)
@@ -85,6 +86,8 @@ class MicrophoneMonitor: ObservableObject {
         
         deactivationTask?.cancel()
         deactivationTask = nil
+        activeRecheckTask?.cancel()
+        activeRecheckTask = nil
         if isMicActive {
             isMicActive = false
         }
@@ -116,6 +119,7 @@ class MicrophoneMonitor: ObservableObject {
                 }
                 activeApp = "Unknown App"
             }
+            startActiveRecheck()
         } else if isMicActive {
             guard deactivationTask == nil else { return }
             deactivationTask = Task { @MainActor [weak self] in
@@ -128,7 +132,32 @@ class MicrophoneMonitor: ObservableObject {
                         self.isMicActive = false
                     }
                     self.activeApp = nil
+                    self.activeRecheckTask?.cancel()
+                    self.activeRecheckTask = nil
                 }
+            }
+        }
+    }
+
+    /// While the indicator is on, recount every few seconds as a safety net.
+    ///
+    /// Turning off relies on an `IsRunningInput` change notification arriving
+    /// after the last recorder stops. Some processes (seen with `corespeechd`
+    /// and `historicalaudiod`) drop the flag without a notification reaching
+    /// us, or drop it while the deactivation check is already past, and the
+    /// indicator then stayed on until Atoll was relaunched. The recount is a
+    /// few property reads and only runs while the indicator is shown.
+    private func startActiveRecheck() {
+        guard activeRecheckTask == nil else { return }
+        activeRecheckTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard self.isMonitoring, self.isMicActive else {
+                    self.activeRecheckTask = nil
+                    return
+                }
+                self.checkMicrophoneStatus()
             }
         }
     }
