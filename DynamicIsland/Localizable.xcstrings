@@ -100458,7 +100458,16 @@
         }
       }
     },
-    "Clipboard source" : {},
+    "Clipboard source" : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Source du presse-papiers"
+          }
+        }
+      }
+    },
     "%@ connected, %@" : {
       "localizations" : {
         "fr" : {

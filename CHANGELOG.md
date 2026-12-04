@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Onboarding:** The welcome flow is redesigned as a native macOS setup: it shows what Atoll does, explains each permission before asking (each can be skipped), lets you pick the standard or minimalistic layout, and has Back and Continue buttons with a progress indicator.
 - **Media:** The floating media controls now share the notch's shape, with curved top edges and small bottom corners, and flow out of the top of the screen like a drop of liquid, then pull back in when they hide. With Reduce Motion on, they fade instead.
 - **Settings:** The Settings window looks and reads more like System Settings, with matching sidebar icons, tidier grouping and sentence-case section headings.
+- **Localization:** More of Atoll shows up in French: status and error messages, menu titles and several labels that were always in English now go through the string catalog, with French text for them and for strings added since #935. (#976)
 
 ### Fixed
 - **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#957)
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Notch:** Reopening the notch soon after it closes no longer grows it from the middle of the screen with the 1 Month calendar, and closing no longer cuts the calendar off flat. (#956)
 - **Timer:** The Timer tab is only as tall as its presets need, without the empty band under them.
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
+- **Notch:** The collapsed calendar date stays on one line in languages where it is longer, such as French, and the HUD label shrinks slightly before it is cut off. (#976)
 
 ## [3.0.1] - 2026-11-30
 

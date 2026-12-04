@@ -301,7 +301,7 @@ struct ClipboardWindowItemRow: View {
             return String(localized: "\(hours)h ago")
         } else {
             let days = Int(interval / 86400)
-            return "\(days)d ago"
+            return String(localized: "\(days)d ago")
         }
     }
 }
