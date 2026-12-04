@@ -1285,16 +1285,16 @@ class StatsManager: ObservableObject {
             return name == "en0" ? "Wi-Fi" : "Ethernet"
         }
         if name.hasPrefix("bridge") {
-            return "Bridge"
+            return String(localized: "Bridge")
         }
         if name.hasPrefix("pd") {
-            return "USB"
+            return String(localized: "USB")
         }
         if name.hasPrefix("vmnet") {
-            return "Virtual"
+            return String(localized: "Virtual")
         }
         if name.hasPrefix("ap") {
-            return "Hotspot"
+            return String(localized: "Hotspot")
         }
         if name.hasPrefix("awdl") {
             return "AirDrop"

@@ -171,7 +171,7 @@ struct UpdateFoundView: View {
     }
 
     @ViewBuilder
-    private func versionBadge(label: String, version: String, highlighted: Bool = false) -> some View {
+    private func versionBadge(label: LocalizedStringKey, version: String, highlighted: Bool = false) -> some View {
         VStack(spacing: 2) {
             Text(label)
                 .font(.caption2)

@@ -1082,7 +1082,7 @@ struct LockScreenMusicPanel: View {
                     unsung: widgetAppearance.primary(opacity: 0.35),
                     idle: widgetAppearance.primary(opacity: 0.35),
                     tint: widgetAppearance.primary(opacity: 0.6),
-                    placeholder: "No lyrics for this track"
+                    placeholder: String(localized: "No lyrics for this track")
                 )
             )
             // Fades the ends rather than cutting them, so the column reads as a

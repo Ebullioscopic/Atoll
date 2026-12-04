@@ -162,9 +162,9 @@ struct ClipboardItem: Identifiable, Codable {
             if let url = URL(string: stringData) {
                 return url.lastPathComponent
             }
-            return "File"
+            return String(localized: "File")
         case .image:
-            return "Image"
+            return String(localized: "Image")
         case .rtf:
             return String(stringData.prefix(50))
         case .unknown:
