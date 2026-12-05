@@ -33,9 +33,12 @@ import Combine
 /// only plays audio; and an app recording from a non-default microphone was
 /// missed entirely.
 ///
-/// Everything is event-driven: listeners on the process list, on each
-/// process's input flag, on the default input device and on that device's
-/// running state all lead to the same recount, and nothing polls.
+/// Detection is event-driven: listeners on the process list, on each
+/// process's input flag and input device list, on the default input device
+/// and on that device's running state all lead to the same recount. Nothing
+/// polls while the indicator is off. While it is on, a slow recount runs as a
+/// safety net, so a change notification that never arrives cannot leave the
+/// indicator lit.
 @MainActor
 class MicrophoneMonitor: ObservableObject {
     // MARK: - Published Properties
@@ -50,9 +53,11 @@ class MicrophoneMonitor: ObservableObject {
     private var processListListener: AudioObjectPropertyListenerBlock?
     private var processListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
     private var deactivationTask: Task<Void, Never>?
+    private var activeRecountTask: Task<Void, Never>?
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     
     private static let systemObject = AudioObjectID(kAudioObjectSystemObject)
+    private static let activeRecountInterval: UInt64 = 3_000_000_000
     
     // MARK: - Initialization
     init() {}
@@ -85,6 +90,8 @@ class MicrophoneMonitor: ObservableObject {
         
         deactivationTask?.cancel()
         deactivationTask = nil
+        activeRecountTask?.cancel()
+        activeRecountTask = nil
         if isMicActive {
             isMicActive = false
         }
@@ -116,6 +123,7 @@ class MicrophoneMonitor: ObservableObject {
                 }
                 activeApp = "Unknown App"
             }
+            startActiveRecount()
         } else if isMicActive {
             guard deactivationTask == nil else { return }
             deactivationTask = Task { @MainActor [weak self] in
@@ -129,6 +137,28 @@ class MicrophoneMonitor: ObservableObject {
                     }
                     self.activeApp = nil
                 }
+            }
+        }
+    }
+    
+    /// Recount at a slow interval for as long as the indicator is on.
+    ///
+    /// Turning off depends on a notification for the last process that stops
+    /// recording. If that notification is missed, nothing else would recount
+    /// and the indicator would stay on until Atoll is relaunched. The loop
+    /// ends by itself once the indicator is off.
+    private func startActiveRecount() {
+        guard activeRecountTask == nil else { return }
+        activeRecountTask = Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: MicrophoneMonitor.activeRecountInterval)
+                // A cancelled task has already been replaced or cleared.
+                guard !Task.isCancelled, let self else { return }
+                guard self.isMonitoring, self.isMicActive else {
+                    self.activeRecountTask = nil
+                    return
+                }
+                self.checkMicrophoneStatus()
             }
         }
     }
@@ -147,8 +177,59 @@ class MicrophoneMonitor: ObservableObject {
             return defaultInputDevice != 0 && Self.isDeviceRunningSomewhere(defaultInputDevice)
         }
         return processes.contains { process in
-            Self.isRunningInput(process) && AudioProcessQuery.pid(for: process) != ownPID
+            Self.isRunningInput(process)
+                && AudioProcessQuery.pid(for: process) != ownPID
+                && Self.capturesFromInputDevice(process)
         }
+    }
+    
+    /// Whether any device the process reads from actually has input streams.
+    ///
+    /// `IsRunningInput` alone is not enough: a process that only reads back
+    /// what an output device is playing (corespeechd's echo reference, audio
+    /// capture daemons such as Rogue Amoeba's arkaudiod) reports it too, with
+    /// the speakers — or nothing — as its input devices, and would keep the
+    /// indicator lit for as long as audio plays.
+    private static func capturesFromInputDevice(_ process: AudioObjectID) -> Bool {
+        var address = processInputDevicesAddress
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(process, &address, 0, nil, &size) == noErr else {
+            // Cannot tell which devices it uses; trust the flag.
+            return true
+        }
+        var devices = [AudioObjectID](
+            repeating: kAudioObjectUnknown,
+            count: Int(size) / MemoryLayout<AudioObjectID>.size
+        )
+        guard !devices.isEmpty else { return false }
+        guard AudioObjectGetPropertyData(process, &address, 0, nil, &size, &devices) == noErr else {
+            // A failed read says nothing about the devices; trust the flag.
+            return true
+        }
+        return devices.contains { $0 != kAudioObjectUnknown && hasInputStreams($0) }
+    }
+    
+    private static var processInputDevicesAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyDevices,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+    }
+    
+    /// An output-only device answers this query with an empty list. A device
+    /// that cannot be queried is counted, so a failure never hides a recording.
+    private static func hasInputStreams(_ device: AudioObjectID) -> Bool {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr else {
+            return true
+        }
+        return size > 0
     }
     
     // MARK: - Listeners
@@ -225,22 +306,27 @@ class MicrophoneMonitor: ObservableObject {
         deviceListener = nil
     }
     
-    /// Keep one `IsRunningInput` listener per live process object.
+    /// Keep one listener per live process object, on its `IsRunningInput`
+    /// flag and on its input device list. The list matters on its own: a
+    /// process that already reads back output audio keeps the flag set when
+    /// it adds a microphone, and only the list changes.
     private func syncProcessListeners() {
         let current = Set(AudioProcessQuery.processObjectIDs())
         
         for (process, block) in processListeners where !current.contains(process) {
-            var address = Self.address(kAudioProcessPropertyIsRunningInput)
-            AudioObjectRemovePropertyListenerBlock(process, &address, .main, block)
+            Self.removeProcessListener(block, from: process)
             processListeners[process] = nil
         }
         
         for process in current where processListeners[process] == nil {
-            var address = Self.address(kAudioProcessPropertyIsRunningInput)
             let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
                 Task { @MainActor in self?.checkMicrophoneStatus() }
             }
-            if AudioObjectAddPropertyListenerBlock(process, &address, .main, block) == noErr {
+            var runningAddress = Self.address(kAudioProcessPropertyIsRunningInput)
+            var devicesAddress = Self.processInputDevicesAddress
+            let runningStatus = AudioObjectAddPropertyListenerBlock(process, &runningAddress, .main, block)
+            let devicesStatus = AudioObjectAddPropertyListenerBlock(process, &devicesAddress, .main, block)
+            if runningStatus == noErr || devicesStatus == noErr {
                 processListeners[process] = block
             }
         }
@@ -248,10 +334,16 @@ class MicrophoneMonitor: ObservableObject {
     
     private func removeAllProcessListeners() {
         for (process, block) in processListeners {
-            var address = Self.address(kAudioProcessPropertyIsRunningInput)
-            AudioObjectRemovePropertyListenerBlock(process, &address, .main, block)
+            Self.removeProcessListener(block, from: process)
         }
         processListeners.removeAll()
+    }
+    
+    private static func removeProcessListener(_ block: @escaping AudioObjectPropertyListenerBlock, from process: AudioObjectID) {
+        var runningAddress = address(kAudioProcessPropertyIsRunningInput)
+        var devicesAddress = processInputDevicesAddress
+        AudioObjectRemovePropertyListenerBlock(process, &runningAddress, .main, block)
+        AudioObjectRemovePropertyListenerBlock(process, &devicesAddress, .main, block)
     }
     
     // MARK: - CoreAudio reads
