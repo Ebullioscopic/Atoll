@@ -356,4 +356,87 @@ final class ClipboardHistoryPersistenceTests: XCTestCase {
         XCTAssertFalse(ClipboardManager.isExcludedFromHistory([.string, .rtf]))
         XCTAssertFalse(ClipboardManager.isExcludedFromHistory([]))
     }
+
+    /// Turning persistence off before the debounce timer fires must cancel the
+    /// timer so erased history never lands in UserDefaults.
+    func testDisablingPersistenceCancelsPendingDebounceTimer() {
+        let manager = ClipboardManager.shared
+        let existingHistory = manager.clipboardHistory
+        defer { manager.clipboardHistory = existingHistory }
+
+        Defaults[.persistClipboardHistory] = true
+        let item = ClipboardItem(stringData: "Transient secret", type: .text)
+        manager.clipboardHistory = [item]
+        // Trigger a history mutation that schedules the 0.75s debounced background save.
+        manager.deleteItem(ClipboardItem(stringData: "Other", type: .text))
+
+        // Flip persistence off before the debounce fires and wait past the debounce window.
+        Defaults[.persistClipboardHistory] = false
+        RunLoop.current.run(until: Date().addingTimeInterval(0.95))
+
+        XCTAssertNil(
+            UserDefaults.standard.data(forKey: historyKey),
+            "a debounced background save must not land after persistence is turned off"
+        )
+    }
+
+    /// Verifies that an already-queued background save lands normally when its
+    /// generation stays valid, and is skipped solely by the generation check when
+    /// the generation is invalidated while `persistClipboardHistory` remains `true`.
+    func testQueuedBackgroundWriteHonorsGenerationInvalidationDeterministically() throws {
+        let manager = ClipboardManager.shared
+        let existingHistory = manager.clipboardHistory
+        defer { manager.clipboardHistory = existingHistory }
+
+        Defaults[.persistClipboardHistory] = true
+        let item = ClipboardItem(stringData: "Queued write payload", type: .text)
+        manager.clipboardHistory = [item]
+
+        // Control run: without invalidating the generation, the queued write lands.
+        UserDefaults.standard.removeObject(forKey: historyKey)
+        manager.deleteItem(ClipboardItem(stringData: "Other", type: .text))
+
+        let controlBlocked = DispatchSemaphore(value: 0)
+        let controlRelease = DispatchSemaphore(value: 0)
+        ClipboardManager.enqueueOnPersistenceQueueForTesting {
+            controlBlocked.signal()
+            _ = controlRelease.wait(timeout: .now() + 2.0)
+        }
+        XCTAssertEqual(controlBlocked.wait(timeout: .now() + 2.0), .success)
+
+        manager.flushPendingHistorySave(synchronous: false)
+        controlRelease.signal()
+        ClipboardManager.drainPersistenceQueueForTesting()
+
+        let controlData = try XCTUnwrap(
+            UserDefaults.standard.data(forKey: historyKey),
+            "control run must persist the queued history snapshot"
+        )
+        let decodedControl = try JSONDecoder().decode([ClipboardItem].self, from: controlData)
+        XCTAssertEqual(decodedControl.map(\.id), [item.id])
+
+        // Invalidated run: keep persistence enabled and bump only the generation counter
+        // while the write is queued, so the generation guard alone skips the write.
+        UserDefaults.standard.removeObject(forKey: historyKey)
+        manager.deleteItem(ClipboardItem(stringData: "Other", type: .text))
+
+        let queueBlocked = DispatchSemaphore(value: 0)
+        let releaseQueue = DispatchSemaphore(value: 0)
+        ClipboardManager.enqueueOnPersistenceQueueForTesting {
+            queueBlocked.signal()
+            _ = releaseQueue.wait(timeout: .now() + 2.0)
+        }
+        XCTAssertEqual(queueBlocked.wait(timeout: .now() + 2.0), .success)
+
+        manager.flushPendingHistorySave(synchronous: false)
+        XCTAssertTrue(Defaults[.persistClipboardHistory])
+        ClipboardManager.invalidatePendingPersistenceGenerationForTesting()
+        releaseQueue.signal()
+        ClipboardManager.drainPersistenceQueueForTesting()
+
+        XCTAssertNil(
+            UserDefaults.standard.data(forKey: historyKey),
+            "an already-queued background write must be skipped when its generation is invalidated"
+        )
+    }
 }

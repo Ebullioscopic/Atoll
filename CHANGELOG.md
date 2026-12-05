@@ -12,11 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lyrics:** The Sweep highlight follows each word's real timing when the lyrics have it (NetEase fallback or enhanced LRC tags) instead of estimating it from word length. (#959)
 - **Clipboard:** The clipboard panel can be used from the keyboard: type to search, `↑`/`↓` (or `⌃N`/`⌃P`) to choose an item, `Return` to copy it and `Esc` to close. (#960)
 - **Clipboard:** New "Open at pointer" option opens the clipboard panel next to the mouse pointer on that display and closes it when you click elsewhere. (#960)
+- **Clipboard:** Hovering or selecting an entry in the clipboard panel opens an attached side preview panel showing text previews (truncating very long entries with a notice), color swatches, or images along with source app, dimensions or character/word counts, size, and timestamp. (#972)
 
 ### Changed
 - **Onboarding:** The welcome flow is redesigned as a native macOS setup: it shows what Atoll does, explains each permission before asking (each can be skipped), lets you pick the standard or minimalistic layout, and has Back and Continue buttons with a progress indicator.
 - **Media:** The floating media controls now share the notch's shape, with curved top edges and small bottom corners, and flow out of the top of the screen like a drop of liquid, then pull back in when they hide. With Reduce Motion on, they fade instead.
 - **Settings:** The Settings window looks and reads more like System Settings, with matching sidebar icons, tidier grouping and sentence-case section headings.
+- **Clipboard:** Redesigned the clipboard panel with a higher-contrast translucent surface, source-app icons on each row, borderless image thumbnails, and Pin/Delete actions on hover or keyboard selection (with Unpin always visible on pinned items). (#972)
+- **Clipboard:** Deduplicates copied images before writing to disk, decodes downsampled thumbnails and previews off the main thread in a bounded cache, and debounces history persistence to keep copying and scrolling responsive. (#972)
 
 ### Fixed
 - **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#957)
@@ -26,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Notch:** Reopening the notch soon after it closes no longer grows it from the middle of the screen with the 1 Month calendar, and closing no longer cuts the calendar off flat. (#956)
 - **Timer:** The Timer tab is only as tall as its presets need, without the empty band under them.
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
+- **Clipboard:** Full-screen screenshots and copies from nested helper apps are attributed to the active source application rather than system capture processes. (#972)
+- **Clipboard:** Preserves stable clipboard item IDs across restarts and loads dragged image files lazily instead of reading full images while rendering rows. (#972)
 
 ## [3.0.1] - 2026-11-30
 

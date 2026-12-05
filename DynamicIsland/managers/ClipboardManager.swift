@@ -17,19 +17,37 @@
  */
 
 import AppKit
-import SwiftUI
 import Combine
-import Foundation
-import UniformTypeIdentifiers
+import CryptoKit
 import Defaults
+import Foundation
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+import WebKit
 
 // Clipboard item data structure
 struct ClipboardItem: Identifiable, Codable {
-    let id = UUID()
+    let id: UUID
     let type: ClipboardItemType
     let timestamp: Date
     let preview: String
     var isPinned: Bool = false
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case type
+        case timestamp
+        case preview
+        case isPinned
+        case stringData
+        case imageFileName
+        case fileURLs
+        case rtfData
+        case sourceAppBundleID
+        case sourceAppName
+        case contentHash
+    }
     
     /// Image bytes for items captured while history persistence is off.
     ///
@@ -39,11 +57,118 @@ struct ClipboardItem: Identifiable, Codable {
     /// pruned as items leave, so it stays bounded by the history size.
     private static var inMemoryImages: [UUID: Data] = [:]
     private static let inMemoryImagesLock = NSLock()
+    /// Refcounts and deferred cleanups for active lazy drag providers so history
+    /// eviction/cleanup cannot delete a dragged image's bytes or backing file before
+    /// the drop target invokes lazy materialization.
+    private static var dragLeaseItemCounts: [UUID: Int] = [:]
+    private static var deferredPruneItemIDs: Set<UUID> = []
+    private static var dragLeaseFileCounts: [URL: Int] = [:]
+    private static var deferredDeleteFileURLs: Set<URL> = []
+
+    final class DragLease: @unchecked Sendable {
+        private let itemID: UUID
+        private let fileURL: URL?
+        private let lock = NSLock()
+        private var released = false
+
+        fileprivate init(itemID: UUID, fileURL: URL?) {
+            self.itemID = itemID
+            self.fileURL = fileURL?.standardizedFileURL
+        }
+
+        func release() {
+            lock.lock()
+            guard !released else {
+                lock.unlock()
+                return
+            }
+            released = true
+            lock.unlock()
+
+            ClipboardItem.releaseDragLease(itemID: itemID, fileURL: fileURL)
+        }
+
+        deinit {
+            release()
+        }
+    }
+
+    static func acquireDragLease(itemID: UUID, fileURL: URL?) -> DragLease {
+        let normalizedURL = fileURL?.standardizedFileURL
+        inMemoryImagesLock.lock()
+        dragLeaseItemCounts[itemID, default: 0] += 1
+        deferredPruneItemIDs.remove(itemID)
+        if let normalizedURL {
+            dragLeaseFileCounts[normalizedURL, default: 0] += 1
+            deferredDeleteFileURLs.remove(normalizedURL)
+        }
+        inMemoryImagesLock.unlock()
+        return DragLease(itemID: itemID, fileURL: normalizedURL)
+    }
+
+    private static func releaseDragLease(itemID: UUID, fileURL: URL?) {
+        var fileToDelete: URL?
+        inMemoryImagesLock.lock()
+        let remainingItem = (dragLeaseItemCounts[itemID] ?? 1) - 1
+        if remainingItem <= 0 {
+            dragLeaseItemCounts.removeValue(forKey: itemID)
+            if deferredPruneItemIDs.remove(itemID) != nil {
+                inMemoryImages.removeValue(forKey: itemID)
+            }
+        } else {
+            dragLeaseItemCounts[itemID] = remainingItem
+        }
+
+        if let fileURL {
+            let remainingFile = (dragLeaseFileCounts[fileURL] ?? 1) - 1
+            if remainingFile <= 0 {
+                dragLeaseFileCounts.removeValue(forKey: fileURL)
+                if deferredDeleteFileURLs.remove(fileURL) != nil {
+                    fileToDelete = fileURL
+                }
+            } else {
+                dragLeaseFileCounts[fileURL] = remainingFile
+            }
+        }
+        inMemoryImagesLock.unlock()
+
+        if let fileToDelete {
+            try? FileManager.default.removeItem(at: fileToDelete)
+        }
+    }
+
+    /// Removes an image file immediately unless an active lazy drag provider holds a lease
+    /// on it, in which case deletion is deferred until the last lease releases.
+    static func removeImageFileIfUnleased(at fileURL: URL) {
+        let normalizedURL = fileURL.standardizedFileURL
+        inMemoryImagesLock.lock()
+        let isLeased = (dragLeaseFileCounts[normalizedURL] ?? 0) > 0
+        if isLeased {
+            deferredDeleteFileURLs.insert(normalizedURL)
+        }
+        inMemoryImagesLock.unlock()
+
+        if !isLeased {
+            try? FileManager.default.removeItem(at: normalizedURL)
+        }
+    }
+
+    private static let listDisplayTextCache: NSCache<NSUUID, NSString> = {
+        let cache = NSCache<NSUUID, NSString>()
+        cache.countLimit = 128
+        return cache
+    }()
 
     static func pruneInMemoryImages(keeping ids: Set<UUID>) {
         inMemoryImagesLock.lock()
         defer { inMemoryImagesLock.unlock() }
-        inMemoryImages = inMemoryImages.filter { ids.contains($0.key) }
+        for key in Array(inMemoryImages.keys) where !ids.contains(key) {
+            if (dragLeaseItemCounts[key] ?? 0) > 0 {
+                deferredPruneItemIDs.insert(key)
+            } else {
+                inMemoryImages.removeValue(forKey: key)
+            }
+        }
     }
 
     static func storeInMemoryImage(_ data: Data, for id: UUID) {
@@ -58,29 +183,73 @@ struct ClipboardItem: Identifiable, Codable {
         return inMemoryImages[id]
     }
 
+    static func sha256Hex(_ data: Data) -> String {
+        let digest = SHA256.hash(data: data)
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
     // Store different types of data - avoid large binary data in UserDefaults
     let stringData: String?
     var imageFileName: String? // Store filename instead of data
     let fileURLs: [String]?
     let rtfData: Data? // RTF is typically small, so we can keep this
-    
-    init(stringData: String, type: ClipboardItemType) {
+    let sourceAppBundleID: String?
+    let sourceAppName: String?
+    let contentHash: String?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        self.type = try container.decode(ClipboardItemType.self, forKey: .type)
+        self.timestamp = try container.decode(Date.self, forKey: .timestamp)
+        self.preview = try container.decode(String.self, forKey: .preview)
+        self.isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        self.stringData = try container.decodeIfPresent(String.self, forKey: .stringData)
+        self.imageFileName = try container.decodeIfPresent(String.self, forKey: .imageFileName)
+        self.fileURLs = try container.decodeIfPresent([String].self, forKey: .fileURLs)
+        self.rtfData = try container.decodeIfPresent(Data.self, forKey: .rtfData)
+        self.sourceAppBundleID = try container.decodeIfPresent(String.self, forKey: .sourceAppBundleID)
+        self.sourceAppName = try container.decodeIfPresent(String.self, forKey: .sourceAppName)
+        self.contentHash = try container.decodeIfPresent(String.self, forKey: .contentHash)
+    }
+
+    init(
+        stringData: String,
+        type: ClipboardItemType,
+        sourceAppBundleID: String? = nil,
+        sourceAppName: String? = nil,
+        timestamp: Date = Date()
+    ) {
+        self.id = UUID()
         self.stringData = stringData
         self.imageFileName = nil
         self.fileURLs = nil
         self.rtfData = nil
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
+        self.contentHash = nil
         self.type = type
-        self.timestamp = Date()
+        self.timestamp = timestamp
         self.preview = ClipboardItem.generatePreview(stringData: stringData, type: type)
     }
-    
-    init(imageData: Data) {
+
+    init(
+        imageData: Data,
+        sourceAppBundleID: String? = nil,
+        sourceAppName: String? = nil,
+        contentHash: String? = nil,
+        timestamp: Date = Date()
+    ) {
+        self.id = UUID()
         self.stringData = nil
         self.fileURLs = nil
         self.rtfData = nil
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
+        self.contentHash = contentHash ?? Self.sha256Hex(imageData)
         self.type = .image
-        self.timestamp = Date()
-        
+        self.timestamp = timestamp
+
         let sizeDescription = ByteCountFormatter.string(fromByteCount: Int64(imageData.count), countStyle: .file)
 
         guard Defaults[.persistClipboardHistory] else {
@@ -95,42 +264,72 @@ struct ClipboardItem: Identifiable, Codable {
         // Save image data to temporary file instead of storing in UserDefaults
         let fileName = "clipboard_image_\(UUID().uuidString).png"
         let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-        
+
         do {
             try imageData.write(to: fileURL)
             self.imageFileName = fileName
             self.preview = "Image (\(sizeDescription))"
         } catch {
             print("Failed to save image data: \(error)")
+            // Retain bytes in memory when disk persistence fails so the entry stays
+            // usable (preview/copy/drag) instead of leaving an unreadable stub.
             self.imageFileName = nil
-            self.preview = "Image (failed to save)"
+            self.preview = "Image (\(sizeDescription))"
+            ClipboardItem.storeInMemoryImage(imageData, for: id)
         }
     }
-    
-    init(fileURLs: [String]) {
+
+    init(
+        fileURLs: [String],
+        sourceAppBundleID: String? = nil,
+        sourceAppName: String? = nil,
+        timestamp: Date = Date()
+    ) {
+        self.id = UUID()
         self.stringData = nil
         self.imageFileName = nil
         self.fileURLs = fileURLs
         self.rtfData = nil
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
+        self.contentHash = nil
         self.type = .file
-        self.timestamp = Date()
-        
+        self.timestamp = timestamp
+
         if fileURLs.count == 1, let url = URL(string: fileURLs.first!) {
             self.preview = url.lastPathComponent
         } else {
             self.preview = "\(fileURLs.count) files"
         }
     }
-    
-    init(rtfData: Data, plainText: String) {
+
+    init(
+        rtfData: Data,
+        plainText: String,
+        sourceAppBundleID: String? = nil,
+        sourceAppName: String? = nil,
+        timestamp: Date = Date()
+    ) {
         // RTF data is typically small, so we can keep it in UserDefaults
+        self.id = UUID()
         self.stringData = plainText
         self.imageFileName = nil
         self.fileURLs = nil
-        self.rtfData = rtfData.count > 100000 ? nil : rtfData // Skip very large RTF files
+        self.rtfData = rtfData.count > ClipboardManager.maxRTFBytes ? nil : rtfData // Skip very large RTF files
+        self.sourceAppBundleID = sourceAppBundleID
+        self.sourceAppName = sourceAppName
+        self.contentHash = nil
         self.type = .rtf
-        self.timestamp = Date()
+        self.timestamp = timestamp
         self.preview = String(plainText.prefix(50))
+    }
+
+    /// True when the image's bytes can still be retrieved from memory or disk.
+    var hasRetrievableImageData: Bool {
+        if ClipboardItem.inMemoryImage(for: id) != nil { return true }
+        guard let fileName = imageFileName else { return false }
+        let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
+        return FileManager.default.fileExists(atPath: fileURL.path)
     }
     
     // Helper to get image data from memory or file
@@ -149,6 +348,190 @@ struct ClipboardItem: Identifiable, Codable {
                type == other.type
     }
     
+    static let listDisplayCharacterLimit = 360
+    static let fullPreviewCharacterLimit = 20_000
+
+    /// Clean, bounded display text for list rows, cached per item ID so mouse hover
+    /// transitions never re-split or re-normalize strings inside SwiftUI `body`.
+    var listDisplayText: String {
+        let key = id as NSUUID
+        if let cached = Self.listDisplayTextCache.object(forKey: key) {
+            return cached as String
+        }
+        let computed: String
+        switch type {
+        case .text, .rtf, .unknown:
+            let raw = stringData ?? preview
+            let normalized = Self.normalizeForListDisplay(raw, maxLength: Self.listDisplayCharacterLimit)
+            computed = normalized.isEmpty ? preview : normalized
+        case .url:
+            let raw = (stringData ?? preview).trimmingCharacters(in: .whitespacesAndNewlines)
+            if raw.isEmpty {
+                computed = preview
+            } else if raw.count > Self.listDisplayCharacterLimit {
+                computed = String(raw.prefix(Self.listDisplayCharacterLimit))
+            } else {
+                computed = raw
+            }
+        case .image, .file:
+            computed = preview
+        }
+        Self.listDisplayTextCache.setObject(computed as NSString, forKey: key)
+        return computed
+    }
+
+    struct FullPreviewContent: Equatable {
+        let text: String
+        let isTruncated: Bool
+        let totalCharacterCount: Int
+    }
+
+    /// Bounded, whitespace-trimmed text and truncation metadata for the side preview panel
+    /// so leading blank lines and huge pastes never leave blank voids or stall layout.
+    /// Pasting still uses raw `stringData`.
+    var fullPreviewContent: FullPreviewContent {
+        let raw = stringData ?? preview
+        return Self.fullPreviewRepresentation(for: raw, maxLength: Self.fullPreviewCharacterLimit)
+    }
+
+    var fullPreviewText: String {
+        fullPreviewContent.text
+    }
+
+    var isFullPreviewTruncated: Bool {
+        fullPreviewContent.isTruncated
+    }
+
+    var fullCharacterCount: Int {
+        fullPreviewContent.totalCharacterCount
+    }
+
+    /// Trims leading/trailing whitespace and newlines, trims trailing spaces on each line,
+    /// and collapses runs of multiple blank lines into a single blank line while preserving
+    /// leading indentation on non-blank lines. Applies the `maxLength` budget before appending
+    /// so multi-megabyte single lines never allocate past `maxLength`.
+    static func fullPreviewRepresentation(
+        for text: String,
+        maxLength: Int = fullPreviewCharacterLimit
+    ) -> FullPreviewContent {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            let total = text.count
+            if total > maxLength {
+                return FullPreviewContent(
+                    text: String(text.prefix(maxLength)),
+                    isTruncated: true,
+                    totalCharacterCount: total
+                )
+            }
+            return FullPreviewContent(
+                text: text,
+                isTruncated: false,
+                totalCharacterCount: total
+            )
+        }
+
+        var result = ""
+        result.reserveCapacity(min(trimmed.count, maxLength))
+        var remaining = maxLength
+        var totalCount = 0
+        var isTruncated = false
+        var consecutiveBlankLines = 0
+        var isFirstLine = true
+
+        trimmed.enumerateLines { line, _ in
+            let isBlank = line.trimmingCharacters(in: .whitespaces).isEmpty
+            if isBlank {
+                consecutiveBlankLines += 1
+                if consecutiveBlankLines > 1 { return }
+            } else {
+                consecutiveBlankLines = 0
+            }
+
+            if !isFirstLine {
+                totalCount += 1
+                if remaining > 0 {
+                    result.append("\n")
+                    remaining -= 1
+                } else {
+                    isTruncated = true
+                }
+            }
+            isFirstLine = false
+
+            if !isBlank {
+                var end = line.endIndex
+                while end > line.startIndex {
+                    let prev = line.index(before: end)
+                    if line[prev].isWhitespace {
+                        end = prev
+                    } else {
+                        break
+                    }
+                }
+                let segment = line[..<end]
+                let segmentCount = segment.count
+                totalCount += segmentCount
+
+                if remaining > 0 {
+                    if segmentCount <= remaining {
+                        result.append(contentsOf: segment)
+                        remaining -= segmentCount
+                    } else {
+                        result.append(contentsOf: segment.prefix(remaining))
+                        remaining = 0
+                        isTruncated = true
+                    }
+                } else if segmentCount > 0 {
+                    isTruncated = true
+                }
+            }
+        }
+
+        return FullPreviewContent(
+            text: result,
+            isTruncated: isTruncated,
+            totalCharacterCount: totalCount
+        )
+    }
+
+    static func normalizeForFullPreview(_ text: String, maxLength: Int = fullPreviewCharacterLimit) -> String {
+        fullPreviewRepresentation(for: text, maxLength: maxLength).text
+    }
+
+    func matchesSearch(_ query: String) -> Bool {
+        guard !query.isEmpty else { return true }
+        if preview.localizedCaseInsensitiveContains(query) { return true }
+        if let stringData, stringData.localizedCaseInsensitiveContains(query) { return true }
+        if type.displayName.localizedCaseInsensitiveContains(query) { return true }
+        if let sourceAppName, sourceAppName.localizedCaseInsensitiveContains(query) { return true }
+        if let fileURLs, fileURLs.contains(where: { $0.localizedCaseInsensitiveContains(query) }) { return true }
+        return false
+    }
+
+    /// Trims leading/trailing whitespace and collapses internal whitespace/newlines into
+    /// single spaces for crisp single-line list rows, scanning only a bounded prefix of huge strings.
+    static func normalizeForListDisplay(_ text: String, maxLength: Int = listDisplayCharacterLimit) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+
+        // Take a slightly larger window before normalizing so collapsing runs of
+        // whitespace still yields up to `maxLength` useful characters.
+        let sample = trimmed.count > maxLength * 2
+            ? String(trimmed.prefix(maxLength * 2))
+            : trimmed
+
+        let collapsed = sample
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+
+        if collapsed.count > maxLength {
+            return String(collapsed.prefix(maxLength))
+        }
+        return collapsed
+    }
+
     static func generatePreview(stringData: String, type: ClipboardItemType) -> String {
         switch type {
         case .text:
@@ -221,10 +604,26 @@ class ClipboardManager: ObservableObject {
     private var lastChangeCount: Int = 0
     private var persistenceCancellable: AnyCancellable?
     private var activityGateCancellable: AnyCancellable?
+    private var workspaceActivateObserver: NSObjectProtocol?
+    private var lastExternalRegularApp: (bundleID: String, name: String?)?
 
     /// 1 s (with tolerance) is ample for clipboard capture and wakes the app
     /// half as often as the previous 0.5 s poll.
     private let pollInterval: TimeInterval = 1.0
+
+    static let maxRTFBytes = 100_000
+    static let maxHTMLBytes = 150_000
+
+    /// Serial queue for offloading history JSON encoding off the main thread.
+    /// Generation counter ensures an in-flight async save never writes after
+    /// persistence is disabled or `removeStoredHistory()` runs.
+    private static let persistenceQueue = DispatchQueue(label: "com.atoll.clipboard.persistence", qos: .utility)
+    private static let persistenceGenerationLock = NSLock()
+    private static var persistenceGeneration: UInt64 = 0
+
+    /// Monotonically incremented whenever monitoring starts or stops so pending
+    /// asynchronous HTML conversions from an ended session never commit late.
+    private var monitoringSessionID: UInt64 = 0
 
     /// Coalesces bursts of history mutations into one JSON encode + write.
     private var saveHistoryDebounceTimer: Timer?
@@ -267,6 +666,20 @@ class ClipboardManager: ObservableObject {
     
     private init() {
         lastChangeCount = NSPasteboard.general.changeCount
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           let info = Self.externalRegularAppInfo(from: frontmost) {
+            lastExternalRegularApp = info
+        }
+        workspaceActivateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self,
+                  let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let info = Self.externalRegularAppInfo(from: app) else { return }
+            self.lastExternalRegularApp = info
+        }
         loadHistoryFromDefaults()
         cleanupOldFiles()
         observeHistoryPersistence()
@@ -300,8 +713,38 @@ class ClipboardManager: ObservableObject {
             }
     }
 
+    private static func currentPersistenceGeneration() -> UInt64 {
+        persistenceGenerationLock.lock()
+        defer { persistenceGenerationLock.unlock() }
+        return persistenceGeneration
+    }
+
+    private static func bumpPersistenceGeneration() {
+        persistenceGenerationLock.lock()
+        persistenceGeneration &+= 1
+        persistenceGenerationLock.unlock()
+    }
+
+    /// Test helper to synchronize with or block `persistenceQueue` deterministically.
+    static func enqueueOnPersistenceQueueForTesting(_ work: @escaping () -> Void) {
+        persistenceQueue.async(execute: work)
+    }
+
+    static func drainPersistenceQueueForTesting() {
+        persistenceQueue.sync {}
+    }
+
+    /// Test hook to invalidate the generation of any already-queued background save
+    /// without toggling `Defaults[.persistClipboardHistory]`.
+    static func invalidatePendingPersistenceGenerationForTesting() {
+        bumpPersistenceGeneration()
+    }
+
     private static func removeStoredHistory() {
-        UserDefaults.standard.removeObject(forKey: "ClipboardHistory")
+        bumpPersistenceGeneration()
+        persistenceQueue.sync {
+            UserDefaults.standard.removeObject(forKey: "ClipboardHistory")
+        }
     }
 
     /// Reads every history image into the in-memory store so the entries keep
@@ -375,11 +818,14 @@ class ClipboardManager: ObservableObject {
         ) else { return }
 
         for file in files where !keep.contains(file.lastPathComponent) {
-            try? FileManager.default.removeItem(at: file)
+            ClipboardItem.removeImageFileIfUnleased(at: file)
         }
     }
     
     deinit {
+        if let workspaceActivateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivateObserver)
+        }
         stopMonitoring()
     }
     
@@ -390,6 +836,7 @@ class ClipboardManager: ObservableObject {
         guard !isMonitoring else { return }
         
         isMonitoring = true
+        monitoringSessionID &+= 1
         registerTerminationFlush()
         // The pasteboard cannot change while the displays sleep, so stop the
         // poll entirely instead of waking the app for nothing, and catch up
@@ -409,10 +856,11 @@ class ClipboardManager: ObservableObject {
     
     func stopMonitoring() {
         isMonitoring = false
+        monitoringSessionID &+= 1
         activityGateCancellable?.cancel()
         activityGateCancellable = nil
         stopPollTimer()
-        flushPendingHistorySave()
+        flushPendingHistorySave(synchronous: true)
     }
 
     private func startPollTimer() {
@@ -437,7 +885,7 @@ class ClipboardManager: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.flushPendingHistorySave()
+            self?.flushPendingHistorySave(synchronous: true)
         }
     }
     
@@ -459,48 +907,86 @@ class ClipboardManager: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.dragSafetyResetTimeout, execute: work)
     }
 
-    func copyToClipboard(_ item: ClipboardItem) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        
-        switch item.type {
-        case .text, .url:
-            if let stringData = item.stringData {
-                pasteboard.setString(stringData, forType: .string)
+    private static func pasteboardType(forImageData data: Data) -> NSPasteboard.PasteboardType {
+        let bytes = [UInt8](data.prefix(4))
+        if bytes.count >= 4 {
+            // PNG: 89 50 4E 47
+            if bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 {
+                return .png
             }
-        case .image:
-            if let imageData = item.getImageData() {
-                pasteboard.setData(imageData, forType: .png)
-            }
-        case .file:
-            if let fileURLs = item.fileURLs {
-                let urls = fileURLs.compactMap { URL(string: $0) }
-                pasteboard.writeObjects(urls as [NSPasteboardWriting])
-            }
-        case .rtf:
-            if let rtfData = item.rtfData {
-                pasteboard.setData(rtfData, forType: .rtf)
-            }
-            // Also set plain text as fallback
-            if let stringData = item.stringData {
-                pasteboard.setString(stringData, forType: .string)
-            }
-        case .unknown:
-            if let stringData = item.stringData {
-                pasteboard.setString(stringData, forType: .string)
+            // TIFF: II*\0 (little-endian) or MM\0* (big-endian)
+            if (bytes[0] == 0x49 && bytes[1] == 0x49 && bytes[2] == 0x2A && bytes[3] == 0x00)
+                || (bytes[0] == 0x4D && bytes[1] == 0x4D && bytes[2] == 0x00 && bytes[3] == 0x2A) {
+                return .tiff
             }
         }
+        if bytes.count >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+            return jpegPasteboardType
+        }
+        return .png
     }
-    
+
+    @discardableResult
+    func copyToClipboard(_ item: ClipboardItem) -> Bool {
+        let pasteboard = NSPasteboard.general
+
+        // Prepare payload before clearing the pasteboard so an unavailable item
+        // (e.g. an image whose backing file disappeared) preserves the current pasteboard.
+        switch item.type {
+        case .text, .url, .unknown:
+            guard let stringData = item.stringData else { return false }
+            pasteboard.clearContents()
+            guard pasteboard.setString(stringData, forType: .string) else { return false }
+        case .image:
+            guard let imageData = item.getImageData(), !imageData.isEmpty else { return false }
+            let imageType = Self.pasteboardType(forImageData: imageData)
+            pasteboard.clearContents()
+            guard pasteboard.setData(imageData, forType: imageType) else { return false }
+        case .file:
+            let urls = (item.fileURLs ?? []).compactMap { URL(string: $0) }
+            guard !urls.isEmpty else { return false }
+            pasteboard.clearContents()
+            guard pasteboard.writeObjects(urls as [NSPasteboardWriting]) else { return false }
+        case .rtf:
+            guard item.rtfData != nil || item.stringData != nil else { return false }
+            pasteboard.clearContents()
+            var wrote = false
+            if let rtfData = item.rtfData {
+                wrote = pasteboard.setData(rtfData, forType: .rtf) || wrote
+            }
+            if let stringData = item.stringData {
+                wrote = pasteboard.setString(stringData, forType: .string) || wrote
+            }
+            guard wrote else { return false }
+        }
+
+        lastChangeCount = pasteboard.changeCount
+        return true
+    }
+
     func deleteItem(_ item: ClipboardItem) {
         // Clean up associated files
         if let fileName = item.imageFileName {
             let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-            try? FileManager.default.removeItem(at: fileURL)
+            ClipboardItem.removeImageFileIfUnleased(at: fileURL)
         }
         
         clipboardHistory.removeAll { $0.id == item.id }
         saveHistoryToDefaults()
+    }
+
+    /// Permanently removes a favorite without moving it back into regular history.
+    func deletePinnedItem(_ item: ClipboardItem) {
+        if let fileName = item.imageFileName {
+            let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
+            ClipboardItem.removeImageFileIfUnleased(at: fileURL)
+        }
+
+        pinnedItems.removeAll { $0.id == item.id }
+        savePinnedItemsToDefaults()
+        let keepIDs = Set(clipboardHistory.map { $0.id }).union(pinnedItems.map { $0.id })
+        ClipboardItem.pruneInMemoryImages(keeping: keepIDs)
+        ClipboardImageCache.shared.prune(keeping: keepIDs)
     }
     
     func clearHistory() {
@@ -508,7 +994,7 @@ class ClipboardManager: ObservableObject {
         for item in clipboardHistory {
             if let fileName = item.imageFileName {
                 let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-                try? FileManager.default.removeItem(at: fileURL)
+                ClipboardItem.removeImageFileIfUnleased(at: fileURL)
             }
         }
         
@@ -525,14 +1011,14 @@ class ClipboardManager: ObservableObject {
         for item in pinnedItems {
             guard let fileName = item.imageFileName else { continue }
             let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-            try? FileManager.default.removeItem(at: fileURL)
+            ClipboardItem.removeImageFileIfUnleased(at: fileURL)
         }
 
         pinnedItems.removeAll()
         savePinnedItemsToDefaults()
-        ClipboardItem.pruneInMemoryImages(
-            keeping: Set(clipboardHistory.map { $0.id })
-        )
+        let keepIDs = Set(clipboardHistory.map { $0.id })
+        ClipboardItem.pruneInMemoryImages(keeping: keepIDs)
+        ClipboardImageCache.shared.prune(keeping: keepIDs)
     }
 
     func pinItem(_ item: ClipboardItem) {
@@ -594,7 +1080,7 @@ class ClipboardManager: ObservableObject {
             for oldItem in itemsToDelete {
                 if let fileName = oldItem.imageFileName {
                     let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-                    try? FileManager.default.removeItem(at: fileURL)
+                    ClipboardItem.removeImageFileIfUnleased(at: fileURL)
                 }
             }
             clipboardHistory = Array(clipboardHistory.prefix(maxHistoryItems))
@@ -624,177 +1110,566 @@ class ClipboardManager: ObservableObject {
         !excludedPasteboardTypes.isDisjoint(with: types)
     }
 
+    /// Immediately captures any pending pasteboard change (e.g., before Atoll activates
+    /// to show the clipboard panel) so `frontmostApplication` still reflects the source app.
+    func checkClipboardNow() {
+        guard isMonitoring else { return }
+        checkClipboard()
+    }
+
     // MARK: - Private Methods
     
     private func checkClipboard() {
-        let currentChangeCount = NSPasteboard.general.changeCount
+        let pasteboard = NSPasteboard.general
+        let currentChangeCount = pasteboard.changeCount
         
         guard currentChangeCount != lastChangeCount else { return }
         lastChangeCount = currentChangeCount
         
-        guard !Self.isExcludedFromHistory(NSPasteboard.general.types ?? []) else { return }
-        guard let clipboardItem = getCurrentClipboardItem() else { return }
+        let types = pasteboard.types ?? []
+        guard !Self.isExcludedFromHistory(types) else { return }
+
+        let availableTypes = Set(types)
+        let sourceApp = currentSourceApp(from: pasteboard, availableTypes: availableTypes)
+        let capturedAt = Date()
+        let sessionID = monitoringSessionID
+        guard let captured = captureCurrentClipboardPayload(
+            from: pasteboard,
+            availableTypes: availableTypes,
+            sourceApp: sourceApp,
+            capturedAt: capturedAt
+        ) else { return }
+
         // The pasteboard may have changed owner while the item was read, so the
         // marker check above would not cover it. The next poll checks the new content.
-        guard NSPasteboard.general.changeCount == currentChangeCount else { return }
-        
-        // Don't add duplicate items
-        if !clipboardHistory.contains(where: { isSameContent($0, clipboardItem) }) {
-            addToHistory(clipboardItem)
+        guard pasteboard.changeCount == currentChangeCount else { return }
+
+        switch captured {
+        case .item(let clipboardItem):
+            if !clipboardHistory.contains(where: { isSameContent($0, clipboardItem) }) {
+                addToHistory(clipboardItem)
+            }
+        case .image(let imageData, let hash):
+            // Deduplicate BEFORE constructing ClipboardItem so duplicate images never
+            // write an orphaned PNG to disk or trigger redundant disk reads.
+            guard !containsDuplicateImage(hash: hash, data: imageData) else { return }
+            let item = ClipboardItem(
+                imageData: imageData,
+                sourceAppBundleID: sourceApp.bundleID,
+                sourceAppName: sourceApp.name,
+                contentHash: hash,
+                timestamp: capturedAt
+            )
+            addToHistory(item)
+        case .deferredHTML(let htmlData, let fallbackPlain):
+            captureHTMLAsynchronously(
+                htmlData: htmlData,
+                fallbackPlain: fallbackPlain,
+                sourceApp: sourceApp,
+                sessionID: sessionID,
+                capturedAt: capturedAt
+            )
         }
     }
-    
-    private func getCurrentClipboardItem() -> ClipboardItem? {
-        let pasteboard = NSPasteboard.general
-        
-        // Step 1: Check what types are available
-        let hasFileURLs = pasteboard.canReadObject(forClasses: [NSURL.self], options: nil)
-        let hasImageData = pasteboard.data(forType: .png) != nil || 
-                          pasteboard.data(forType: .tiff) != nil || 
-                          pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")) != nil
-        let hasString = pasteboard.string(forType: .string) != nil
-        
-        // Step 2: Smart detection based on context
-        
-        // Priority 1: If there are file URLs AND the files are actual image files, treat as image files (from Finder)
+
+    private enum CapturedClipboardPayload {
+        case item(ClipboardItem)
+        case image(data: Data, hash: String)
+        case deferredHTML(htmlData: Data, fallbackPlain: String?)
+    }
+
+    private static let jpegPasteboardType = NSPasteboard.PasteboardType("public.jpeg")
+
+    private func captureCurrentClipboardPayload(
+        from pasteboard: NSPasteboard,
+        availableTypes: Set<NSPasteboard.PasteboardType>,
+        sourceApp: (bundleID: String?, name: String?),
+        capturedAt: Date
+    ) -> CapturedClipboardPayload? {
+        // Step 1: Check type availability without materializing multi-MB payloads.
+        let hasFileURLs = availableTypes.contains(.fileURL)
+            || pasteboard.canReadObject(forClasses: [NSURL.self], options: nil)
+        let hasImageTypes = availableTypes.contains(.png)
+            || availableTypes.contains(.tiff)
+            || availableTypes.contains(Self.jpegPasteboardType)
+
+        // Priority 1: Real file URLs (from Finder). Image files are loaded as image data.
         if hasFileURLs {
             if let fileURLs = pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] {
                 let realFileURLs = fileURLs.filter { url in
-                    return url.isFileURL && 
-                           !url.path.contains("/.file/id=") && 
-                           !url.path.contains("/tmp/") && 
-                           !url.path.hasPrefix("/private/var/") && 
-                           !url.path.contains("/ClipboardViewer") && 
-                           FileManager.default.fileExists(atPath: url.path)
+                    url.isFileURL &&
+                    !url.path.contains("/.file/id=") &&
+                    !url.path.contains("/tmp/") &&
+                    !url.path.hasPrefix("/private/var/") &&
+                    !url.path.contains("/ClipboardViewer") &&
+                    FileManager.default.fileExists(atPath: url.path)
                 }
-                
+
                 if !realFileURLs.isEmpty {
-                    // Check if these are image files - if so, try to load the actual image data
-                    let imageExtensions = ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "webp", "heic", "heif"]
-                    let imageFiles = realFileURLs.filter { url in
-                        imageExtensions.contains(url.pathExtension.lowercased())
-                    }
-                    
-                    // If we have image files from Finder, load the actual image data
-                    if !imageFiles.isEmpty, let firstImageURL = imageFiles.first {
-                        if let imageData = try? Data(contentsOf: firstImageURL) {
-                            return ClipboardItem(imageData: imageData)
+                    let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "gif", "bmp", "tiff", "tif", "webp", "heic", "heif"]
+                    if let firstImageURL = realFileURLs.first(where: { imageExtensions.contains($0.pathExtension.lowercased()) }),
+                       let rawData = try? Data(contentsOf: firstImageURL) {
+                        let ext = firstImageURL.pathExtension.lowercased()
+                        let imageData: Data
+                        if ext == "png" {
+                            imageData = rawData
+                        } else {
+                            imageData = Self.encodeAsPNG(rawData) ?? rawData
                         }
+                        return .image(data: imageData, hash: ClipboardItem.sha256Hex(imageData))
                     }
-                    
-                    // Otherwise, treat as file(s)
+
                     let urlStrings = realFileURLs.map { $0.absoluteString }
-                    return ClipboardItem(fileURLs: urlStrings)
+                    return .item(ClipboardItem(
+                        fileURLs: urlStrings,
+                        sourceAppBundleID: sourceApp.bundleID,
+                        sourceAppName: sourceApp.name,
+                        timestamp: capturedAt
+                    ))
                 }
             }
         }
-        
-        // Priority 2: If there's ONLY image data without file URLs (screenshots, direct image paste)
-        if hasImageData && !hasFileURLs {
-            if let imageData = pasteboard.data(forType: .png) {
-                return ClipboardItem(imageData: imageData)
-            } else if let imageData = pasteboard.data(forType: .tiff) {
-                return ClipboardItem(imageData: imageData)
-            } else if let imageData = pasteboard.data(forType: NSPasteboard.PasteboardType("public.jpeg")) {
-                return ClipboardItem(imageData: imageData)
+
+        // Priority 2: Direct image data without file URLs (screenshots, copy image).
+        // Materialize each type at most ONCE instead of probing with data(forType:) twice.
+        if hasImageTypes && !hasFileURLs {
+            if availableTypes.contains(.png), let imageData = pasteboard.data(forType: .png) {
+                return .image(data: imageData, hash: ClipboardItem.sha256Hex(imageData))
+            }
+            if availableTypes.contains(.tiff), let tiffData = pasteboard.data(forType: .tiff) {
+                let pngData = Self.encodeAsPNG(tiffData) ?? tiffData
+                return .image(data: pngData, hash: ClipboardItem.sha256Hex(pngData))
+            }
+            if availableTypes.contains(Self.jpegPasteboardType),
+               let jpegData = pasteboard.data(forType: Self.jpegPasteboardType) {
+                let pngData = Self.encodeAsPNG(jpegData) ?? jpegData
+                return .image(data: pngData, hash: ClipboardItem.sha256Hex(pngData))
             }
         }
-        
-        // Resolve any rich representation up front so the URL branch below can defer to it:
-        // a formatted URL selection (e.g. a link copied from a rich-text editor or web page)
-        // exposes an `https://` string *and* RTF/HTML, and must not be flattened to a bare URL.
-        let richText = pasteboard.rtfDataWithFallback()
 
-        // Priority 3: Plain-text URLs stay typed as `.url` (address-bar copies carry no RTF).
-        // Only when there is no usable rich representation — otherwise the formatting wins.
-        if let string = pasteboard.string(forType: .string), !string.isEmpty,
-           richText == nil,
-           string.hasPrefix("http://") || string.hasPrefix("https://") {
-            return ClipboardItem(stringData: string, type: .url)
+        let plainString = pasteboard.string(forType: .string)
+
+        // Priority 3/4: Rich text (RTF or bounded HTML).
+        // Prefer the pasteboard's plain string to avoid parsing RTF unnecessarily, and keep
+        // plain text even when the RTF formatting payload exceeds `maxRTFBytes`.
+        if availableTypes.contains(.rtf),
+           let rtfData = pasteboard.data(forType: .rtf) {
+            let plain: String?
+            if let plainString, !plainString.isEmpty {
+                plain = plainString
+            } else {
+                plain = NSAttributedString(rtf: rtfData, documentAttributes: nil)?.string
+            }
+            if let plain, !plain.isEmpty {
+                if rtfData.count <= Self.maxRTFBytes {
+                    return .item(ClipboardItem(
+                        rtfData: rtfData,
+                        plainText: plain,
+                        sourceAppBundleID: sourceApp.bundleID,
+                        sourceAppName: sourceApp.name,
+                        timestamp: capturedAt
+                    ))
+                } else {
+                    let type: ClipboardItemType = (plain.hasPrefix("http://") || plain.hasPrefix("https://")) ? .url : .text
+                    return .item(ClipboardItem(
+                        stringData: plain,
+                        type: type,
+                        sourceAppBundleID: sourceApp.bundleID,
+                        sourceAppName: sourceApp.name,
+                        timestamp: capturedAt
+                    ))
+                }
+            }
         }
 
-        // Priority 4: Rich text. Must come before plain text: any rich copy also exposes a
-        // `.string` representation, so checking plain text first would shadow rich content and
-        // the item would lose its formatting at capture time. Capturing here keeps styled
-        // `rtfData` with a plain-text fallback, so both drag-out and copy-back preserve
-        // formatting. Prefer real RTF; otherwise synthesize it from HTML — browsers (GitHub,
-        // web pages) put `public.html` on the pasteboard but no `public.rtf`, so without this
-        // step the common "copy from a web page" case would still drop as plain text.
-        if let richText {
-            return ClipboardItem(rtfData: richText.rtf, plainText: richText.plain)
+        // HTML without RTF (common from browsers/Electron): load asynchronously so WebKit
+        // never blocks the main runloop, and skip oversized HTML that would exceed RTF limits anyway.
+        if availableTypes.contains(.html),
+           let htmlData = pasteboard.data(forType: .html),
+           htmlData.count <= Self.maxHTMLBytes {
+            return .deferredHTML(htmlData: htmlData, fallbackPlain: plainString)
+        }
+
+        // Plain-text URLs stay typed as `.url` when no usable rich representation exists.
+        if let string = plainString, !string.isEmpty,
+           string.hasPrefix("http://") || string.hasPrefix("https://") {
+            return .item(ClipboardItem(
+                stringData: string,
+                type: .url,
+                sourceAppBundleID: sourceApp.bundleID,
+                sourceAppName: sourceApp.name,
+                timestamp: capturedAt
+            ))
         }
 
         // Priority 5: Plain text
-        if let string = pasteboard.string(forType: .string), !string.isEmpty {
-            return ClipboardItem(stringData: string, type: .text)
+        if let string = plainString, !string.isEmpty {
+            return .item(ClipboardItem(
+                stringData: string,
+                type: .text,
+                sourceAppBundleID: sourceApp.bundleID,
+                sourceAppName: sourceApp.name,
+                timestamp: capturedAt
+            ))
         }
 
-        // Priority 6: If we have image data WITH file URLs (document thumbnails),
-        // this is likely a document with a preview - ignore the thumbnail and treat as unknown
-        if hasImageData && hasFileURLs {
-            // This is likely a document with a thumbnail preview - we don't want the thumbnail
+        // Priority 6: Document thumbnail paired with file URLs — ignore.
+        if hasImageTypes && hasFileURLs {
             return nil
         }
 
         // Priority 7: URL strings
-        if let url = pasteboard.string(forType: .URL) {
-            return ClipboardItem(stringData: url, type: .url)
+        if availableTypes.contains(.URL), let url = pasteboard.string(forType: .URL) {
+            return .item(ClipboardItem(
+                stringData: url,
+                type: .url,
+                sourceAppBundleID: sourceApp.bundleID,
+                sourceAppName: sourceApp.name,
+                timestamp: capturedAt
+            ))
         }
-        
+
         return nil
     }
-    
-    private func addToHistory(_ item: ClipboardItem) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            
-            // Remove any existing items with the same data
-            let itemsToRemove = self.clipboardHistory.filter { existingItem in
-                return self.isSameContent(existingItem, item)
+
+    /// Converts single-frame image payloads (such as TIFF or JPEG) to PNG bytes using ImageIO.
+    /// Returns `nil` for multi-image sources (e.g. multi-page TIFFs or animated GIFs) so callers
+    /// can retain the original multi-frame bytes intact.
+    static func encodeAsPNG(_ data: Data) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) == 1,
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        let mutableData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            mutableData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return mutableData as Data
+    }
+
+    private func captureHTMLAsynchronously(
+        htmlData: Data,
+        fallbackPlain: String?,
+        sourceApp: (bundleID: String?, name: String?),
+        sessionID: UInt64,
+        capturedAt: Date
+    ) {
+        NSAttributedString.loadFromHTML(
+            data: htmlData,
+            options: [.characterEncoding: String.Encoding.utf8.rawValue]
+        ) { [weak self] attributed, _, _ in
+            guard let self else { return }
+            // Drop stale completions from a previous or stopped monitoring session,
+            // while still preserving earlier copies when a newer copy arrives mid-parse.
+            guard self.isMonitoring, self.monitoringSessionID == sessionID else { return }
+
+            if let attributed, !attributed.string.isEmpty {
+                if let rtf = try? attributed.data(
+                    from: NSRange(location: 0, length: attributed.length),
+                    documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+                ), rtf.count <= Self.maxRTFBytes {
+                    let item = ClipboardItem(
+                        rtfData: rtf,
+                        plainText: attributed.string,
+                        sourceAppBundleID: sourceApp.bundleID,
+                        sourceAppName: sourceApp.name,
+                        timestamp: capturedAt
+                    )
+                    if !self.clipboardHistory.contains(where: { self.isSameContent($0, item) }) {
+                        self.addToHistory(item, preserveOrder: true)
+                    }
+                    return
+                }
+                let text = attributed.string
+                let type: ClipboardItemType = (text.hasPrefix("http://") || text.hasPrefix("https://")) ? .url : .text
+                let item = ClipboardItem(
+                    stringData: text,
+                    type: type,
+                    sourceAppBundleID: sourceApp.bundleID,
+                    sourceAppName: sourceApp.name,
+                    timestamp: capturedAt
+                )
+                if !self.clipboardHistory.contains(where: { self.isSameContent($0, item) }) {
+                    self.addToHistory(item, preserveOrder: true)
+                }
+                return
             }
-            
-            // Clean up files for items being removed
-            for oldItem in itemsToRemove {
-                if let fileName = oldItem.imageFileName {
-                    let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-                    try? FileManager.default.removeItem(at: fileURL)
+
+            if let fallbackPlain, !fallbackPlain.isEmpty {
+                let type: ClipboardItemType = (fallbackPlain.hasPrefix("http://") || fallbackPlain.hasPrefix("https://"))
+                    ? .url
+                    : .text
+                let item = ClipboardItem(
+                    stringData: fallbackPlain,
+                    type: type,
+                    sourceAppBundleID: sourceApp.bundleID,
+                    sourceAppName: sourceApp.name,
+                    timestamp: capturedAt
+                )
+                if !self.clipboardHistory.contains(where: { self.isSameContent($0, item) }) {
+                    self.addToHistory(item, preserveOrder: true)
                 }
             }
-            
-            self.clipboardHistory.removeAll { existingItem in
-                return self.isSameContent(existingItem, item)
+        }
+    }
+
+    /// O(1) per-item image duplicate check using SHA-256 content hashes (zero disk reads),
+    /// falling back to byte equality only for legacy persisted items without a stored hash.
+    /// Entries whose image bytes are no longer retrievable never suppress a fresh copy.
+    private func containsDuplicateImage(hash: String, data: Data) -> Bool {
+        for existing in clipboardHistory where existing.type == .image && existing.hasRetrievableImageData {
+            if let existingHash = existing.contentHash {
+                if existingHash == hash { return true }
+            } else if existing.getImageData() == data {
+                return true
             }
-            
-            // Add to beginning of array
-            self.clipboardHistory.insert(item, at: 0)
-            self.lastCopiedItemDate = item.timestamp
-            
-            // Keep only the most recent items and clean up old files
-            let itemsToDelete = Array(self.clipboardHistory.dropFirst(self.maxHistoryItems))
-            for oldItem in itemsToDelete {
-                if let fileName = oldItem.imageFileName {
-                    let fileURL = ClipboardManager.clipboardDataDirectory.appendingPathComponent(fileName)
-                    try? FileManager.default.removeItem(at: fileURL)
+        }
+        return false
+    }
+
+    /// Transient macOS UI/capture processes that should not steal source-app attribution
+    /// from the app the user was actually copying or screenshotting.
+    static let ignoredSourceBundleIDs: Set<String> = [
+        "com.apple.screencaptureui",
+        "com.apple.screenshot.launcher",
+        "com.apple.systemuiserver",
+        "com.apple.controlcenter",
+        "com.apple.notificationcenterui",
+        "com.apple.dock",
+        "com.apple.loginwindow",
+    ]
+
+    /// Walks up from an embedded helper `.app` (e.g. Electron's `*.app/Contents/Frameworks/* Helper.app`)
+    /// to the enclosing top-level `.app` bundle so its real bundle ID and app icon are resolved.
+    static func enclosingAppInfo(for bundleURL: URL) -> (bundleID: String, name: String?)? {
+        var topAppURL: URL?
+        var current = bundleURL.standardizedFileURL
+        while current.path != "/" {
+            if current.pathExtension == "app" {
+                topAppURL = current
+            }
+            let parent = current.deletingLastPathComponent()
+            if parent == current { break }
+            current = parent
+        }
+        guard let appURL = topAppURL,
+              let bundle = Bundle(url: appURL),
+              let bundleID = bundle.bundleIdentifier,
+              !bundleID.isEmpty else {
+            return nil
+        }
+        let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? appURL.deletingPathExtension().lastPathComponent
+        return (bundleID, name)
+    }
+
+    private static func resolvedAppInfo(for app: NSRunningApplication) -> (bundleID: String, name: String?)? {
+        if let bundleURL = app.bundleURL, let enclosing = enclosingAppInfo(for: bundleURL) {
+            return (enclosing.bundleID, enclosing.name ?? app.localizedName)
+        }
+        guard let bundleID = app.bundleIdentifier, !bundleID.isEmpty else { return nil }
+        return (bundleID, app.localizedName)
+    }
+
+    private static func externalRegularAppInfo(from app: NSRunningApplication) -> (bundleID: String, name: String?)? {
+        guard app.activationPolicy == .regular,
+              let info = resolvedAppInfo(for: app),
+              info.bundleID != Bundle.main.bundleIdentifier,
+              !ignoredSourceBundleIDs.contains(info.bundleID) else {
+            return nil
+        }
+        return info
+    }
+
+    /// Finds the topmost onscreen normal-layer (layer 0) regular app window without requiring
+    /// Screen Recording permission. Reliably identifies full-screen apps (including Electron apps)
+    /// when `frontmostApplication` transiently reports `screencaptureui`, Atoll, a helper, or `nil`.
+    private static func frontmostOnscreenRegularApp() -> (bundleID: String, name: String?)? {
+        guard let windowList = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else {
+            return nil
+        }
+
+        for window in windowList {
+            let layer = window[kCGWindowLayer as String] as? Int ?? -1
+            let alpha = window[kCGWindowAlpha as String] as? Double ?? 1.0
+            guard layer == 0,
+                  alpha > 0,
+                  let bounds = window[kCGWindowBounds as String] as? [String: Any],
+                  let width = bounds["Width"] as? Double,
+                  let height = bounds["Height"] as? Double,
+                  width >= 50, height >= 50,
+                  let pid = window[kCGWindowOwnerPID as String] as? pid_t,
+                  let app = NSRunningApplication(processIdentifier: pid),
+                  let info = externalRegularAppInfo(from: app) else {
+                continue
+            }
+            return info
+        }
+        return nil
+    }
+
+    private static func applicationName(forBundleID bundleID: String) -> String? {
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            return nil
+        }
+        if let bundle = Bundle(url: appURL),
+           let displayName = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String),
+           !displayName.isEmpty {
+            return displayName
+        }
+        return appURL.deletingPathExtension().lastPathComponent
+    }
+
+    private func currentSourceApp(
+        from pasteboard: NSPasteboard,
+        availableTypes: Set<NSPasteboard.PasteboardType> = []
+    ) -> (bundleID: String?, name: String?) {
+        if let sourceBundleID = pasteboard.string(forType: NSPasteboard.PasteboardType("org.nspasteboard.source")),
+           !sourceBundleID.isEmpty,
+           !Self.ignoredSourceBundleIDs.contains(sourceBundleID) {
+            if let running = NSRunningApplication.runningApplications(withBundleIdentifier: sourceBundleID).first,
+               let resolved = Self.resolvedAppInfo(for: running) {
+                return (resolved.bundleID, resolved.name)
+            }
+            let name = Self.applicationName(forBundleID: sourceBundleID)
+            return (sourceBundleID, name)
+        }
+
+        let isImageCapture = availableTypes.contains(.png)
+            || availableTypes.contains(.tiff)
+            || availableTypes.contains(Self.jpegPasteboardType)
+
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           let info = Self.resolvedAppInfo(for: frontmost),
+           !Self.ignoredSourceBundleIDs.contains(info.bundleID) {
+            let isOwnApp = info.bundleID == Bundle.main.bundleIdentifier
+            if isOwnApp {
+                // Screenshots aren't authored by Atoll's own panel; prefer the last active
+                // external app first, then fall back to onscreen window order.
+                if isImageCapture || ClipboardPanelManager.shared.isPanelVisible {
+                    if let last = lastExternalRegularApp {
+                        return (last.bundleID, last.name)
+                    }
+                    if let onscreen = Self.frontmostOnscreenRegularApp() {
+                        return (onscreen.bundleID, onscreen.name)
+                    }
+                    if isImageCapture {
+                        return (nil, nil)
+                    }
                 }
+                return (info.bundleID, info.name)
             }
-            
-            if self.clipboardHistory.count > self.maxHistoryItems {
-                self.clipboardHistory = Array(self.clipboardHistory.prefix(self.maxHistoryItems))
+
+            if frontmost.activationPolicy == .regular {
+                return (info.bundleID, info.name)
             }
-            
+        }
+
+        // Transient capture UI (`screencaptureui`), non-regular helper, or nil frontmost app
+        // during a screenshot: prefer the last active external app first (avoids misattributing
+        // to another display's window order), then fall back to onscreen window order.
+        if let last = lastExternalRegularApp {
+            return (last.bundleID, last.name)
+        }
+        if let onscreen = Self.frontmostOnscreenRegularApp() {
+            return (onscreen.bundleID, onscreen.name)
+        }
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           let info = Self.resolvedAppInfo(for: frontmost),
+           !Self.ignoredSourceBundleIDs.contains(info.bundleID),
+           info.bundleID != Bundle.main.bundleIdentifier {
+            return (info.bundleID, info.name)
+        }
+        return (nil, nil)
+    }
+
+    private func addToHistory(_ item: ClipboardItem, preserveOrder: Bool = false) {
+        let apply: () -> Void = { [weak self] in
+            guard let self else { return }
+
+            // Mutate a local copy and assign once so SwiftUI receives a single
+            // `objectWillChange` emission instead of separate array mutations.
+            var remaining: [ClipboardItem] = []
+            remaining.reserveCapacity(self.clipboardHistory.count)
+            var filesToRemove: [String] = []
+
+            for existing in self.clipboardHistory {
+                if self.isSameContent(existing, item) {
+                    if let fileName = existing.imageFileName {
+                        filesToRemove.append(fileName)
+                    }
+                    continue
+                }
+                remaining.append(existing)
+            }
+
+            if preserveOrder {
+                let insertIndex = remaining.firstIndex(where: { $0.timestamp <= item.timestamp }) ?? remaining.endIndex
+                remaining.insert(item, at: insertIndex)
+            } else {
+                remaining.insert(item, at: 0)
+            }
+
+            if remaining.count > self.maxHistoryItems {
+                for dropped in remaining.dropFirst(self.maxHistoryItems) {
+                    if let fileName = dropped.imageFileName {
+                        filesToRemove.append(fileName)
+                    }
+                }
+                remaining = Array(remaining.prefix(self.maxHistoryItems))
+            }
+
+            self.clipboardHistory = remaining
+            if let newest = remaining.first {
+                self.lastCopiedItemDate = newest.timestamp
+            } else {
+                self.lastCopiedItemDate = item.timestamp
+            }
             self.saveHistoryToDefaults()
+
+            if !filesToRemove.isEmpty {
+                let dataDir = ClipboardManager.clipboardDataDirectory
+                Self.persistenceQueue.async {
+                    for fileName in filesToRemove {
+                        ClipboardItem.removeImageFileIfUnleased(at: dataDir.appendingPathComponent(fileName))
+                    }
+                }
+            }
+        }
+
+        if Thread.isMainThread {
+            apply()
+        } else {
+            DispatchQueue.main.async(execute: apply)
         }
     }
     
     // Helper to compare clipboard items for duplicates
-    private func isSameContent(_ item1: ClipboardItem, _ item2: ClipboardItem) -> Bool {
+    func isSameContent(_ item1: ClipboardItem, _ item2: ClipboardItem) -> Bool {
         if item1.type != item2.type { return false }
         
         switch item1.type {
         case .text, .url, .unknown:
             return item1.stringData == item2.stringData
         case .image:
-            // For images, compare the actual data if both are available
+            // Prefer O(1) SHA-256 hash comparison (zero disk I/O); fall back to full
+            // bytes only when comparing legacy persisted items without a stored hash.
+            if let hash1 = item1.contentHash, let hash2 = item2.contentHash {
+                return hash1 == hash2
+            }
             let data1 = item1.getImageData()
             let data2 = item2.getImageData()
             return data1 == data2
@@ -817,7 +1692,7 @@ class ClipboardManager: ObservableObject {
         for file in files {
             let fileName = file.lastPathComponent
             if !referencedFiles.contains(fileName) {
-                try? FileManager.default.removeItem(at: file)
+                ClipboardItem.removeImageFileIfUnleased(at: file)
             }
         }
     }
@@ -826,10 +1701,10 @@ class ClipboardManager: ObservableObject {
     
     private func saveHistoryToDefaults() {
         // Runs on every history mutation, so it is the natural place to drop
-        // image bytes for items that are no longer around.
-        ClipboardItem.pruneInMemoryImages(
-            keeping: Set(clipboardHistory.map { $0.id }).union(pinnedItems.map { $0.id })
-        )
+        // image bytes and decoded thumbnails for items that are no longer around.
+        let keepIDs = Set(clipboardHistory.map { $0.id }).union(pinnedItems.map { $0.id })
+        ClipboardItem.pruneInMemoryImages(keeping: keepIDs)
+        ClipboardImageCache.shared.prune(keeping: keepIDs)
 
         guard Defaults[.persistClipboardHistory] else {
             // Keep the session's history in memory, but leave nothing behind.
@@ -847,15 +1722,46 @@ class ClipboardManager: ObservableObject {
         }
     }
 
-    /// Writes a pending debounced history save now. Re-checks the setting, so a
-    /// save queued just before persistence was turned off never reaches disk.
-    private func flushPendingHistorySave() {
-        guard let pending = saveHistoryDebounceTimer else { return }
+    /// Writes a pending debounced history save now. Encodes JSON on a background
+    /// serial queue unless `synchronous` is requested (termination / stopMonitoring),
+    /// and checks both the generation counter and setting so a queued save never
+    /// lands after persistence is disabled. When `synchronous` is true and no timer is
+    /// pending, drains any already-queued write on `persistenceQueue`.
+    func flushPendingHistorySave(synchronous: Bool = false) {
+        guard let pending = saveHistoryDebounceTimer else {
+            if synchronous {
+                Self.persistenceQueue.sync {}
+            }
+            return
+        }
         pending.invalidate()
         saveHistoryDebounceTimer = nil
-        guard Defaults[.persistClipboardHistory] else { return }
-        if let encoded = try? JSONEncoder().encode(clipboardHistory) {
-            UserDefaults.standard.set(encoded, forKey: "ClipboardHistory")
+        guard Defaults[.persistClipboardHistory] else {
+            if synchronous {
+                Self.persistenceQueue.sync {}
+            }
+            return
+        }
+
+        let snapshot = clipboardHistory
+        if synchronous {
+            Self.persistenceQueue.sync {
+                guard Defaults[.persistClipboardHistory] else { return }
+                if let encoded = try? JSONEncoder().encode(snapshot) {
+                    UserDefaults.standard.set(encoded, forKey: "ClipboardHistory")
+                }
+            }
+        } else {
+            // Read the generation counter under its lightweight lock without joining
+            // `persistenceQueue`, so an in-flight job never stalls the main run loop.
+            let expectedGeneration = Self.currentPersistenceGeneration()
+            Self.persistenceQueue.async {
+                guard Self.currentPersistenceGeneration() == expectedGeneration,
+                      Defaults[.persistClipboardHistory] else { return }
+                if let encoded = try? JSONEncoder().encode(snapshot) {
+                    UserDefaults.standard.set(encoded, forKey: "ClipboardHistory")
+                }
+            }
         }
     }
     
@@ -881,33 +1787,5 @@ class ClipboardManager: ObservableObject {
            let pinned = try? JSONDecoder().decode([ClipboardItem].self, from: data) {
             pinnedItems = pinned
         }
-    }
-}
-
-private extension NSPasteboard {
-    /// Extract rich text as RTF data plus a plain-text fallback, or `nil` when the pasteboard
-    /// holds no rich content. Prefers a real `public.rtf` representation; when only HTML is
-    /// present — browsers and sites like GitHub expose `public.html` but no `public.rtf` — the
-    /// HTML is parsed into an attributed string and re-encoded as RTF so the formatting is
-    /// captured instead of lost. Must be called on the main thread: HTML import spins up WebKit.
-    func rtfDataWithFallback() -> (rtf: Data, plain: String)? {
-        if let rtfData = data(forType: .rtf),
-           let string = NSAttributedString(rtf: rtfData, documentAttributes: nil)?.string,
-           !string.isEmpty {
-            return (rtfData, string)
-        }
-        if let htmlData = data(forType: .html),
-           let attributed = try? NSAttributedString(
-               data: htmlData,
-               options: [.documentType: NSAttributedString.DocumentType.html,
-                         .characterEncoding: String.Encoding.utf8.rawValue],
-               documentAttributes: nil),
-           !attributed.string.isEmpty,
-           let rtf = try? attributed.data(
-               from: NSRange(location: 0, length: attributed.length),
-               documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
-            return (rtf, attributed.string)
-        }
-        return nil
     }
 }

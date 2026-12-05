@@ -74,6 +74,10 @@ class ClipboardPanelManager: ObservableObject {
         dismissingLocalClick = nil
         hideClipboardPanel() // Close any existing panel
 
+        // Capture any recent copy/screenshot before activating Atoll, while the source
+        // app is still `NSWorkspace.shared.frontmostApplication`.
+        ClipboardManager.shared.checkClipboardNow()
+
         let opensAtPointer = Defaults[.clipboardPanelOpensAtPointer]
         let panel = ClipboardPanel()
         if opensAtPointer {

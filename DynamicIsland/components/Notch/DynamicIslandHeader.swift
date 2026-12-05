@@ -24,7 +24,6 @@ struct DynamicIslandHeader: View {
     @EnvironmentObject var webcamManager: WebcamManager
     @ObservedObject var batteryModel = BatteryStatusViewModel.shared
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
-    @ObservedObject var clipboardManager = ClipboardManager.shared
     @ObservedObject var shelfState = ShelfStateViewModel.shared
     @ObservedObject var timerManager = TimerManager.shared
     @ObservedObject var doNotDisturbManager = DoNotDisturbManager.shared
@@ -187,8 +186,8 @@ struct DynamicIslandHeader: View {
                         }
                         .onAppear {
                             // Skip polling while another app owns the clipboard history.
-                            if ClipboardProviderManager.usesBuiltInClipboard && !clipboardManager.isMonitoring {
-                                clipboardManager.startMonitoring()
+                            if ClipboardProviderManager.usesBuiltInClipboard && !ClipboardManager.shared.isMonitoring {
+                                ClipboardManager.shared.startMonitoring()
                             }
                         }
                     }

@@ -117,7 +117,6 @@ struct ClipboardHistoryPopover: View {
 struct ClipboardItemRow: View {
     let item: ClipboardItem
     let onCopy: () -> Void
-    @ObservedObject var clipboardManager = ClipboardManager.shared
     @State private var isHovering = false
     
     var body: some View {
@@ -155,7 +154,7 @@ struct ClipboardItemRow: View {
             if isHovering {
                 HStack(spacing: 4) {
                     Button(action: {
-                        clipboardManager.copyToClipboard(item)
+                        ClipboardManager.shared.copyToClipboard(item)
                         onCopy()
                     }) {
                         Image(systemName: "doc.on.doc")
@@ -165,7 +164,7 @@ struct ClipboardItemRow: View {
                     .buttonStyle(PlainButtonStyle())
                     
                     Button(action: {
-                        clipboardManager.deleteItem(item)
+                        ClipboardManager.shared.deleteItem(item)
                     }) {
                         Image(systemName: "trash")
                             .font(.system(size: 10))
@@ -184,7 +183,7 @@ struct ClipboardItemRow: View {
             }
         }
         .onTapGesture {
-            clipboardManager.copyToClipboard(item)
+            ClipboardManager.shared.copyToClipboard(item)
             onCopy()
         }
     }

@@ -23,6 +23,7 @@ class ClipboardWindowManager: ObservableObject {
     static let shared = ClipboardWindowManager()
     
     private var clipboardWindow: NSWindow?
+    private var windowDelegate: WindowDelegate?
     
     private init() {}
     
@@ -70,11 +71,14 @@ class ClipboardWindowManager: ObservableObject {
         let hostingView = NSHostingView(rootView: contentView)
         window.contentView = hostingView
         
-        // Handle window closing
-        window.delegate = WindowDelegate { [weak self] window in
+        // Handle window closing (retain delegate strongly since NSWindow.delegate is weak)
+        let delegate = WindowDelegate { [weak self] window in
             ScreenCaptureVisibilityManager.shared.unregister(window)
             self?.clipboardWindow = nil
+            self?.windowDelegate = nil
         }
+        self.windowDelegate = delegate
+        window.delegate = delegate
 
         ScreenCaptureVisibilityManager.shared.register(window, scope: .panelsOnly)
         
