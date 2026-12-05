@@ -33,10 +33,12 @@ import Combine
 /// only plays audio; and an app recording from a non-default microphone was
 /// missed entirely.
 ///
-/// Everything is event-driven: listeners on the process list, on each
+/// Detection is event-driven: listeners on the process list, on each
 /// process's input flag and input device list, on the default input device
-/// and on that device's running state all lead to the same recount, and
-/// nothing polls.
+/// and on that device's running state all lead to the same recount. Nothing
+/// polls while the indicator is off. While it is on, a slow recount runs as a
+/// safety net, so a change notification that never arrives cannot leave the
+/// indicator lit.
 @MainActor
 class MicrophoneMonitor: ObservableObject {
     // MARK: - Published Properties
@@ -51,9 +53,11 @@ class MicrophoneMonitor: ObservableObject {
     private var processListListener: AudioObjectPropertyListenerBlock?
     private var processListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
     private var deactivationTask: Task<Void, Never>?
+    private var activeRecountTask: Task<Void, Never>?
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     
     private static let systemObject = AudioObjectID(kAudioObjectSystemObject)
+    private static let activeRecountInterval: UInt64 = 3_000_000_000
     
     // MARK: - Initialization
     init() {}
@@ -86,6 +90,8 @@ class MicrophoneMonitor: ObservableObject {
         
         deactivationTask?.cancel()
         deactivationTask = nil
+        activeRecountTask?.cancel()
+        activeRecountTask = nil
         if isMicActive {
             isMicActive = false
         }
@@ -117,6 +123,7 @@ class MicrophoneMonitor: ObservableObject {
                 }
                 activeApp = "Unknown App"
             }
+            startActiveRecount()
         } else if isMicActive {
             guard deactivationTask == nil else { return }
             deactivationTask = Task { @MainActor [weak self] in
@@ -130,6 +137,28 @@ class MicrophoneMonitor: ObservableObject {
                     }
                     self.activeApp = nil
                 }
+            }
+        }
+    }
+    
+    /// Recount at a slow interval for as long as the indicator is on.
+    ///
+    /// Turning off depends on a notification for the last process that stops
+    /// recording. If that notification is missed, nothing else would recount
+    /// and the indicator would stay on until Atoll is relaunched. The loop
+    /// ends by itself once the indicator is off.
+    private func startActiveRecount() {
+        guard activeRecountTask == nil else { return }
+        activeRecountTask = Task { @MainActor [weak self] in
+            while true {
+                try? await Task.sleep(nanoseconds: MicrophoneMonitor.activeRecountInterval)
+                // A cancelled task has already been replaced or cleared.
+                guard !Task.isCancelled, let self else { return }
+                guard self.isMonitoring, self.isMicActive else {
+                    self.activeRecountTask = nil
+                    return
+                }
+                self.checkMicrophoneStatus()
             }
         }
     }
