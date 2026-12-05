@@ -150,6 +150,40 @@ final class NetEaseLyricsTests: XCTestCase {
         XCTAssertEqual(query.first { $0.name == "type" }?.value, "1")
     }
 
+    /// `/api/search/get/web` now answers with an encrypted `result` string;
+    /// the plain search endpoint still answers in JSON.
+    func testSearchUsesThePlainEndpoint() throws {
+        let url = try XCTUnwrap(NetEaseLyrics.searchURL(title: "Only You", artist: "The Platters"))
+        XCTAssertEqual(url.host, "music.163.com")
+        XCTAssertEqual(url.path, "/api/search/get")
+    }
+
+    /// NetEase hands out an `NMTID` cookie, and a search sent with it back
+    /// ignores the query and answers with whatever is popular -- every
+    /// lookup then matched nothing. Its requests carry no cookies.
+    func testRequestsCarryNoCookies() throws {
+        let search = try XCTUnwrap(NetEaseLyrics.searchURL(title: "Kill Bill", artist: "SZA"))
+        let lyric = try XCTUnwrap(NetEaseLyrics.lyricURL(songID: 1))
+        XCTAssertFalse(NetEaseLyrics.request(search).httpShouldHandleCookies)
+        XCTAssertFalse(NetEaseLyrics.request(lyric).httpShouldHandleCookies)
+    }
+
+    /// The shape the plain endpoint returns, trimmed: integer ids and
+    /// durations, artists under `artists`.
+    func testPlainSearchResponseParses() throws {
+        let body = #"{"result":{"songs":[{"id":1400386133,"name":"Cozy Little Christmas","artists":[{"id":61295,"name":"Katy Perry"}],"duration":182500,"album":{"id":1}}],"hasMore":true,"songCount":318},"code":200}"#
+        let song = try XCTUnwrap(NetEaseLyrics.parseSearchResponse(Data(body.utf8)).first)
+        XCTAssertEqual(song.id, 1400386133)
+        XCTAssertEqual(song.artists, ["Katy Perry"])
+        XCTAssertEqual(song.duration, 182.5, accuracy: 0.001)
+    }
+
+    /// What the encrypted endpoint sends back is not mistaken for results.
+    func testEncryptedSearchResponseYieldsNoSongs() {
+        let body = #"{"result":"35b1748964af8a7c1d883e3a6f3c773bc15667bf74e3","code":200}"#
+        XCTAssertTrue(NetEaseLyrics.parseSearchResponse(Data(body.utf8)).isEmpty)
+    }
+
     func testLyricRequestAsksForTheLRCAndWordLyricsOnly() throws {
         let url = try XCTUnwrap(NetEaseLyrics.lyricURL(songID: 186016))
         let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
