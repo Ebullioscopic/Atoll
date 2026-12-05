@@ -772,6 +772,15 @@ class MusicManager: ObservableObject {
             }
             .store(in: &cancellables)
 
+        // What was cached was resolved with or without asking NetEase for
+        // word timing, so drop it and look the current track up again.
+        Defaults.publisher(.preferWordTimedLyrics, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.refetchLyricsForPreferenceChange()
+            }
+            .store(in: &cancellables)
+
         // Observe Pear Desktop launch/terminate for auto-detection
         setupPearDesktopAutoDetection()
 
@@ -1849,6 +1858,26 @@ class MusicManager: ObservableObject {
         prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: Defaults[.enableLyrics])
     }
 
+    /// Drops what was cached under the previous setting and looks the current
+    /// track up again. Without the "Loading lyrics..." placeholder: the lines
+    /// on screen stay until the new ones replace them.
+    private func refetchLyricsForPreferenceChange() {
+        // Emptying the whole cache, not just the current track's entry, is
+        // intentional: every entry was resolved under the old setting, and
+        // the cache is small enough that refilling it costs little.
+        lyricsCache.removeAll()
+        lyricsCacheOrder.removeAll()
+        // A lookup already in flight was started under the old setting; stop
+        // it so the new one is not skipped as a repeat.
+        lyricsFetchTask?.cancel()
+        lyricsFetchTask = nil
+        lyricsFetchKey = nil
+        lyricsFetchID = nil
+        if Defaults[.enableLyrics] {
+            prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: false)
+        }
+    }
+
     private func handleLyricsPreferenceChange(isEnabled: Bool) {
         showLyrics = isEnabled
 
@@ -1945,6 +1974,7 @@ class MusicManager: ObservableObject {
             album: album,
             duration: songDuration.isFinite && songDuration > 0 ? songDuration : nil
         )
+        let prefersWordTiming = Defaults[.preferWordTimedLyrics]
 
         lyricsFetchTask = Task { [weak self] in
             guard let self else { return }
@@ -1971,7 +2001,8 @@ class MusicManager: ObservableObject {
                     },
                     fallback: {
                         try await self.fetchLyricsFromNetEase(artist: requestArtist, title: requestTitle)
-                    }
+                    },
+                    prefersWordTiming: prefersWordTiming
                 )
             }
             let lyrics = (online.availability == .unavailable ? local : nil) ?? online
