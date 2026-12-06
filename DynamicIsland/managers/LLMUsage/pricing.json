@@ -441,36 +441,6 @@
       }
     },
     {
-      "id": "openai/gpt-3.5-turbo-0613",
-      "name": "OpenAI: GPT-3.5 Turbo (older v0613)",
-      "pricing": {
-        "prompt": "0.000001",
-        "completion": "0.000002",
-        "cache_read": "",
-        "cache_write": ""
-      }
-    },
-    {
-      "id": "openai/gpt-3.5-turbo-16k",
-      "name": "OpenAI: GPT-3.5 Turbo 16k",
-      "pricing": {
-        "prompt": "0.000003",
-        "completion": "0.000004",
-        "cache_read": "",
-        "cache_write": ""
-      }
-    },
-    {
-      "id": "openai/gpt-4",
-      "name": "OpenAI: GPT-4",
-      "pricing": {
-        "prompt": "0.00003",
-        "completion": "0.00006",
-        "cache_read": "",
-        "cache_write": ""
-      }
-    },
-    {
       "id": "openai/gpt-4.1",
       "name": "OpenAI: GPT-4.1",
       "pricing": {
@@ -1024,9 +994,9 @@
       "id": "openai/gpt-oss-20b",
       "name": "OpenAI: gpt-oss-20b",
       "pricing": {
-        "prompt": "0.00000017",
-        "completion": "0.00000036",
-        "cache_read": "0.00000009",
+        "prompt": "0.00000003",
+        "completion": "0.00000013",
+        "cache_read": "0.00000003",
         "cache_write": ""
       }
     },
@@ -1061,5 +1031,5 @@
       }
     }
   ],
-  "last_updated": "2026-12-05T00:04:00Z"
+  "last_updated": "2026-12-06T00:04:35Z"
 }
