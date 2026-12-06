@@ -79,18 +79,21 @@ extension ClipboardItem {
     /// supporting session-only in-memory images when history persistence is disabled.
     private func imageDragProvider() -> NSItemProvider? {
         let sourceURL = imageFileURL
+        let existingSourceURL = sourceURL.flatMap {
+            FileManager.default.fileExists(atPath: $0.path) ? $0 : nil
+        }
         let itemID = id
-        guard sourceURL != nil || ClipboardItem.inMemoryImage(for: itemID) != nil else {
+        guard existingSourceURL != nil || ClipboardItem.inMemoryImage(for: itemID) != nil else {
             return nil
         }
 
-        let suggestedName = sourceURL?.lastPathComponent ?? "clipboard_image_\(itemID.uuidString).png"
+        let suggestedName = (existingSourceURL ?? sourceURL)?.lastPathComponent ?? "clipboard_image_\(itemID.uuidString).png"
         let provider = NSItemProvider()
         provider.suggestedName = (suggestedName as NSString).deletingPathExtension
         // Hold a lightweight lease on the backing file and in-memory bytes without copying
         // anything up front, so history cleanup cannot evict them before lazy materialization.
         // If the drag is cancelled, `DragLease.deinit` releases it when the provider deallocates.
-        let lease = ClipboardItem.acquireDragLease(itemID: itemID, fileURL: sourceURL)
+        let lease = ClipboardItem.acquireDragLease(itemID: itemID, fileURL: existingSourceURL)
 
         provider.registerFileRepresentation(
             forTypeIdentifier: UTType.png.identifier,

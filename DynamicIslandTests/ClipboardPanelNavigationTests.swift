@@ -595,6 +595,21 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         let persistedProvider = persistedImage.dragItemProvider()
         XCTAssertTrue(persistedProvider.hasItemConformingToTypeIdentifier(UTType.png.identifier))
 
+        // Image whose backing file is missing and has no in-memory bytes must fall back to preview text.
+        let missingJSON = """
+        {
+            "type": "image",
+            "timestamp": 725846400,
+            "preview": "Image (missing)",
+            "isPinned": false,
+            "imageFileName": "does_not_exist_\(UUID().uuidString).png"
+        }
+        """
+        let missingImage = try JSONDecoder().decode(ClipboardItem.self, from: Data(missingJSON.utf8))
+        let missingProvider = missingImage.dragItemProvider()
+        XCTAssertFalse(missingProvider.hasItemConformingToTypeIdentifier(UTType.png.identifier))
+        XCTAssertTrue(missingProvider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier))
+
         // Multi-file entries remain marked non-draggable.
         let multiFile = ClipboardItem(fileURLs: ["file:///tmp/a.txt", "file:///tmp/b.txt"])
         XCTAssertTrue(multiFile.isMultiFile)

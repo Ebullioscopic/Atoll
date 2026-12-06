@@ -386,12 +386,32 @@ struct ClipboardItem: Identifiable, Codable {
         let totalCharacterCount: Int
     }
 
+    private final class FullPreviewContentBox: NSObject {
+        let value: FullPreviewContent
+        init(_ value: FullPreviewContent) {
+            self.value = value
+        }
+    }
+
+    private static let fullPreviewContentCache: NSCache<NSUUID, FullPreviewContentBox> = {
+        let cache = NSCache<NSUUID, FullPreviewContentBox>()
+        cache.countLimit = 64
+        return cache
+    }()
+
     /// Bounded, whitespace-trimmed text and truncation metadata for the side preview panel
     /// so leading blank lines and huge pastes never leave blank voids or stall layout.
+    /// Cached per item ID so repeated panel renders reuse the normalized result.
     /// Pasting still uses raw `stringData`.
     var fullPreviewContent: FullPreviewContent {
+        let key = id as NSUUID
+        if let cached = Self.fullPreviewContentCache.object(forKey: key) {
+            return cached.value
+        }
         let raw = stringData ?? preview
-        return Self.fullPreviewRepresentation(for: raw, maxLength: Self.fullPreviewCharacterLimit)
+        let computed = Self.fullPreviewRepresentation(for: raw, maxLength: Self.fullPreviewCharacterLimit)
+        Self.fullPreviewContentCache.setObject(FullPreviewContentBox(computed), forKey: key)
+        return computed
     }
 
     var fullPreviewText: String {
@@ -512,14 +532,12 @@ struct ClipboardItem: Identifiable, Codable {
     /// Trims leading/trailing whitespace and collapses internal whitespace/newlines into
     /// single spaces for crisp single-line list rows, scanning only a bounded prefix of huge strings.
     static func normalizeForListDisplay(_ text: String, maxLength: Int = listDisplayCharacterLimit) -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "" }
+        let afterLeading = text.drop(while: { $0.isWhitespace || $0.isNewline })
+        guard !afterLeading.isEmpty else { return "" }
 
-        // Take a slightly larger window before normalizing so collapsing runs of
-        // whitespace still yields up to `maxLength` useful characters.
-        let sample = trimmed.count > maxLength * 2
-            ? String(trimmed.prefix(maxLength * 2))
-            : trimmed
+        // Take a slightly larger bounded window before normalizing so collapsing runs of
+        // whitespace still yields up to `maxLength` useful characters without scanning huge strings.
+        let sample = String(afterLeading.prefix(maxLength * 2))
 
         let collapsed = sample
             .components(separatedBy: .whitespacesAndNewlines)

@@ -57,15 +57,20 @@ final class ClipboardHistoryPersistenceTests: XCTestCase {
     }
 
     override func tearDown() {
+        // Restore persistence while `directoryOverride` still points to the temp directory
+        // so any observer purge stays isolated, then flush/drain any pending history save
+        // before restoring the caller's original UserDefaults entries.
+        Defaults[.persistClipboardHistory] = originalSetting
+        ClipboardManager.shared.flushPendingHistorySave(synchronous: true)
+        ClipboardManager.drainPersistenceQueueForTesting()
+        restore(originalHistory, forKey: historyKey)
+        restore(originalPinned, forKey: pinnedKey)
+
         ClipboardManager.directoryOverride = nil
         if let temporaryDirectory {
             try? FileManager.default.removeItem(at: temporaryDirectory)
         }
         temporaryDirectory = nil
-
-        Defaults[.persistClipboardHistory] = originalSetting
-        restore(originalHistory, forKey: historyKey)
-        restore(originalPinned, forKey: pinnedKey)
         super.tearDown()
     }
 
