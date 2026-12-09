@@ -35,6 +35,10 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     @Published var dropZoneTargeting: Bool = false
     @Published var dropEvent: Bool = false
     @Published var anyDropZoneTargeting: Bool = false
+    /// Global frames of the AirDrop zone and the shelf panel, so the background
+    /// drag detector can hand a drop to the zone that is under the cursor.
+    var shareZoneGlobalFrame: CGRect = .zero
+    var shelfPanelGlobalFrame: CGRect = .zero
     var cancellables: Set<AnyCancellable> = []
 
     /// Teardown hook ContentView registers in `onAppear`; the window-cleanup path

@@ -68,6 +68,17 @@ struct ShelfView: View {
                 .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
                     handleDrop(providers: providers)
                 }
+                // Drops forwarded by the background drag detector (see AtollNotchDropRouter)
+                .onReceive(NotificationCenter.default.publisher(for: .atollShelfPanelDrop)) { note in
+                    guard let providers = note.object as? [NSItemProvider] else { return }
+                    _ = handleDrop(providers: providers)
+                }
+                .background(GeometryReader { geo in
+                    Color.clear
+                        .onAppear { vm.shelfPanelGlobalFrame = geo.frame(in: .global) }
+                        .onChange(of: geo.frame(in: .global)) { _, frame in vm.shelfPanelGlobalFrame = frame }
+                        .onDisappear { vm.shelfPanelGlobalFrame = .zero }
+                })
         }
         // Bind Quick Look to shelf selection. Skipped mid-marquee so a sweep
         // doesn't spawn a resolve Task per intermediate selection.

@@ -2239,10 +2239,12 @@ struct ContentView: View {
         if lockScreenManager.isLocked {
             EmptyView()
         } else if Defaults[.dynamicShelf] && !Defaults[.enableMinimalisticUI] {
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onDrop(of: [.data], isTargeted: $vm.dragDetectorTargeting) { _ in true }
+            GeometryReader { geo in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onDrop(of: [.data], delegate: AtollNotchDropRouter(vm: vm, origin: geo.frame(in: .global).origin))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
                     if isTargeted, vm.notchState == .closed {
                         openNotch(target: .shelf)
@@ -3566,4 +3568,52 @@ struct FullScreenDropDelegate: DropDelegate {
         onDrop()
         return true
     }
+}
+
+// MARK: - Notch drop routing (macOS 27)
+// SwiftUI keeps a drag on the drop target that was under the cursor when the drag entered the
+// notch. The notch was still closed then, so that target is this background detector, and the
+// AirDrop zone and the shelf that appear once the notch opens never received their drops (the
+// detector swallowed them). The detector now hands the drop to the zone under the cursor.
+struct AtollNotchDropRouter: DropDelegate {
+    let vm: DynamicIslandViewModel
+    let origin: CGPoint
+
+    func validateDrop(info: DropInfo) -> Bool { true }
+
+    func dropEntered(info: DropInfo) {
+        if !vm.dragDetectorTargeting { vm.dragDetectorTargeting = true }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .copy)
+    }
+
+    func dropExited(info: DropInfo) {
+        if vm.dragDetectorTargeting { vm.dragDetectorTargeting = false }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let point = CGPoint(x: origin.x + info.location.x, y: origin.y + info.location.y)
+        let providers = info.itemProviders(for: [.fileURL, .url, .utf8PlainText, .plainText, .data])
+        let shareFrame = vm.shareZoneGlobalFrame
+        let shelfFrame = vm.shelfPanelGlobalFrame
+        var handled = false
+        if !providers.isEmpty, !shareFrame.isEmpty, shareFrame.insetBy(dx: -8, dy: -8).contains(point) {
+            vm.dropEvent = true
+            NotificationCenter.default.post(name: .atollShareZoneDrop, object: providers)
+            handled = true
+        } else if !providers.isEmpty, !shelfFrame.isEmpty, shelfFrame.insetBy(dx: -8, dy: -8).contains(point) {
+            vm.dropEvent = true
+            NotificationCenter.default.post(name: .atollShelfPanelDrop, object: providers)
+            handled = true
+        }
+        if vm.dragDetectorTargeting { vm.dragDetectorTargeting = false }
+        return handled
+    }
+}
+
+extension Notification.Name {
+    static let atollShareZoneDrop = Notification.Name("AtollShareZoneDrop")
+    static let atollShelfPanelDrop = Notification.Name("AtollShelfPanelDrop")
 }

@@ -56,16 +56,20 @@ struct FileShareView: View {
                 localSend.startDiscovery()
             }
             .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data, .image], isTargeted: $vm.dropZoneTargeting) { providers in
-                interactionNonce = .init()
-                vm.dropEvent = true
-                if selectedProvider.id == "LocalSend" {
-                    pendingDropProviders = providers
-                    showLocalSendPicker = true
-                } else {
-                    Task { await handleDrop(providers) }
-                }
+                acceptDroppedProviders(providers)
                 return true
             }
+            // Drops forwarded by the background drag detector (see AtollNotchDropRouter)
+            .onReceive(NotificationCenter.default.publisher(for: .atollShareZoneDrop)) { note in
+                guard let providers = note.object as? [NSItemProvider] else { return }
+                acceptDroppedProviders(providers)
+            }
+            .background(GeometryReader { geo in
+                Color.clear
+                    .onAppear { vm.shareZoneGlobalFrame = geo.frame(in: .global) }
+                    .onChange(of: geo.frame(in: .global)) { _, frame in vm.shareZoneGlobalFrame = frame }
+                    .onDisappear { vm.shareZoneGlobalFrame = .zero }
+            })
             .onTapGesture {
                 guard quickShare.availableProviders.first(where: { $0.id == quickShareProvider }) != nil else { return }
                 // Only open picker on taps when AirDrop or LocalSend is selected
@@ -299,6 +303,17 @@ struct FileShareView: View {
             } else {
                 LocalSendDevicePickerWindowManager.shared.hide()
             }
+        }
+    }
+
+    private func acceptDroppedProviders(_ providers: [NSItemProvider]) {
+        interactionNonce = .init()
+        vm.dropEvent = true
+        if selectedProvider.id == "LocalSend" {
+            pendingDropProviders = providers
+            showLocalSendPicker = true
+        } else {
+            Task { await handleDrop(providers) }
         }
     }
 
