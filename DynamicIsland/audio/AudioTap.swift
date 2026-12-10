@@ -132,7 +132,7 @@ class AudioTap: NSObject {
         "com.amazon.music",
         "com.netease.163music",
         "com.tencent.QQMusicMac",
-        YandexMusicController.bundleIdentifier,
+        "ru.yandex.desktop.music",
         "sh.cider.genten.mac",
         "com.apple.Safari",
         "com.tidal.desktop",
