@@ -122,6 +122,8 @@ extension MediaControllerType {
             return String(localized: "Uses macOS Now Playing when the NetEase Cloud Music desktop app is the active media source.")
         case .qqMusic:
             return String(localized: "Uses macOS Now Playing when the QQ Music desktop app is the active media source.")
+        case .yandexMusic:
+            return String(localized: "Uses macOS Now Playing when the Yandex Music desktop app is the active media source.")
         case .spotify:
             return String(localized: "Connects directly to the Spotify app.")
         case .appleMusic:

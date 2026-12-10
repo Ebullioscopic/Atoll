@@ -205,6 +205,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             "com.amazon.music",
             "com.netease.163music",
             "com.tencent.QQMusicMac",
+            YandexMusicController.bundleIdentifier,
             "sh.cider.genten.mac",
             "com.apple.Safari",
             "com.tidal.desktop",

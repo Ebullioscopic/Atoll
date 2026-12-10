@@ -647,6 +647,8 @@ class MusicManager: ObservableObject {
     @MainActor
     var activeSourceSupportsFavoriting: Bool { activeController?.supportsFavoriting ?? false }
 
+    var activeSourceSupportsShuffleAndRepeat: Bool { !(activeController is YandexMusicController) }
+
     /// True when the playing source will show the favourited state but not
     /// change it. The heart stays lit and stops taking clicks.
     @MainActor
@@ -884,6 +886,8 @@ class MusicManager: ObservableObject {
             newController = NetEaseCloudMusicController()
         case .qqMusic:
             newController = QQMusicController()
+        case .yandexMusic:
+            newController = YandexMusicController()
         case .tidal:
             newController = TidalController()
         case .cider:
@@ -2386,7 +2390,7 @@ extension MusicManager {
             return spotifyGreen
         case .amazonMusic:
             return amazonOrange
-        case .tidal, .cider, .netEaseCloudMusic, .qqMusic:
+        case .tidal, .cider, .netEaseCloudMusic, .qqMusic, .yandexMusic:
             return .accentColor
         case .nowPlaying:
             if let bundleIdentifier,
@@ -2409,7 +2413,7 @@ extension MusicManager {
             return amazonOrange
         case NetEaseCloudMusicController.bundleIdentifier:
             return .accentColor
-        case QQMusicController.bundleIdentifier:
+        case QQMusicController.bundleIdentifier, YandexMusicController.bundleIdentifier:
             return .accentColor
         case TidalController.bundleIdentifier:
             return .accentColor
