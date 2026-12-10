@@ -1671,19 +1671,35 @@ class MusicManager: ObservableObject {
     
     func togglePlay() {
         guard let controller = activeController else { return }
-        let targetState = !isPlaying
 
-        Task {
-            await MainActor.run {
-                optimisticPlaybackTransition.begin(expecting: targetState)
-                applyPlayState(targetState, animation: .smooth(duration: 0.18))
-                scheduleOptimisticPlayStateRecovery(
-                    expecting: targetState,
-                    controller: controller
-                )
+        Task { @MainActor in
+            guard activeController === controller else { return }
+            let yandex = controller as? YandexMusicController
+            if let yandex, !yandex.canSendPlaybackCommand {
+                // Let the player confirm a deferred toggle when it owns Now Playing again.
+                if let expectedState = optimisticPlaybackTransition.expectedState {
+                    _ = optimisticPlaybackTransition.cancel(ifExpecting: expectedState)
+                    optimisticPlayStateTimeoutTask?.cancel()
+                    optimisticPlayStateTimeoutTask = nil
+                }
+                if isPlaying != yandex.playbackState.isPlaying {
+                    applyPlayState(yandex.playbackState.isPlaying, animation: nil)
+                }
+                await yandex.togglePlay()
+                return
             }
 
-            if targetState {
+            let targetState = !isPlaying
+            optimisticPlaybackTransition.begin(expecting: targetState)
+            applyPlayState(targetState, animation: .smooth(duration: 0.18))
+            scheduleOptimisticPlayStateRecovery(
+                expecting: targetState,
+                controller: controller
+            )
+
+            if let yandex {
+                yandex.setPlaying(targetState)
+            } else if targetState {
                 await controller.play()
             } else {
                 await controller.pause()
