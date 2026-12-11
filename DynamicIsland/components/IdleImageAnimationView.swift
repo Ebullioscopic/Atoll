@@ -85,6 +85,17 @@ final class IdleImageFrames {
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
 
+        // A file can hold several images without being an animation (the
+        // pages of a TIFF, the sizes of an icon). Those show one image.
+        guard count > 1, isAnimation(source) else {
+            let primary = CGImageSourceGetPrimaryImageIndex(source)
+            let index = primary < count ? primary : 0
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, index, thumbnailOptions as CFDictionary) else {
+                return nil
+            }
+            return IdleImageFrames(images: [image], durations: [fallbackFrameDuration])
+        }
+
         // Keep every `step`-th frame; a kept frame absorbs the time of the
         // ones dropped after it, so the animation runs at its own pace.
         let step = max(1, Int((Double(count) / Double(maxFrameCount)).rounded(.up)))
@@ -104,9 +115,22 @@ final class IdleImageFrames {
         return IdleImageFrames(images: images, durations: durations)
     }
 
+    /// Whether the file's images are the frames of an animation.
+    private static func isAnimation(_ source: CGImageSource) -> Bool {
+        if let type = CGImageSourceGetType(source), UTType(type as String) == .gif { return true }
+        return (0..<CGImageSourceGetCount(source)).contains { animationDelay(source, at: $0) != nil }
+    }
+
     private static func frameDuration(_ source: CGImageSource, at index: Int) -> Double {
+        // Browsers treat near-zero delays as 100 ms; so do we.
+        guard let delay = animationDelay(source, at: index), delay >= 0.02 else { return fallbackFrameDuration }
+        return delay
+    }
+
+    /// The delay a frame asks for, or nil when it carries no animation timing.
+    private static func animationDelay(_ source: CGImageSource, at index: Int) -> Double? {
         guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else {
-            return fallbackFrameDuration
+            return nil
         }
         let candidates: [(dictionary: CFString, unclamped: CFString, clamped: CFString)] = [
             (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
@@ -116,11 +140,11 @@ final class IdleImageFrames {
         ]
         for candidate in candidates {
             guard let dictionary = properties[candidate.dictionary] as? [CFString: Any] else { continue }
-            let delay = (dictionary[candidate.unclamped] as? Double) ?? (dictionary[candidate.clamped] as? Double) ?? 0
-            // Browsers treat near-zero delays as 100 ms; so do we.
-            return delay < 0.02 ? fallbackFrameDuration : delay
+            if let delay = (dictionary[candidate.unclamped] as? Double) ?? (dictionary[candidate.clamped] as? Double) {
+                return delay
+            }
         }
-        return fallbackFrameDuration
+        return nil
     }
 }
 

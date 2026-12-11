@@ -76,6 +76,25 @@ final class IdleImageAnimationTests: XCTestCase {
         XCTAssertFalse(frames.isAnimated)
     }
 
+    func testSeveralImagesInAStillFileAreNotAnAnimation() throws {
+        let url = try writeImage(named: "pages.tiff", type: .tiff, pixelSize: 16, delays: [0, 0])
+
+        let frames = try XCTUnwrap(IdleImageFrames.load(from: url))
+
+        XCTAssertEqual(frames.images.count, 1)
+        XCTAssertFalse(frames.isAnimated)
+    }
+
+    func testAnimatedPNGKeepsItsFrames() throws {
+        let url = try writeImage(named: "animated.png", type: .png, pixelSize: 16, delays: [0.05, 0.2])
+
+        let frames = try XCTUnwrap(IdleImageFrames.load(from: url))
+
+        XCTAssertEqual(frames.images.count, 2)
+        XCTAssertTrue(frames.isAnimated)
+        XCTAssertEqual(frames.totalDuration, 0.25, accuracy: 0.001)
+    }
+
     func testLargeImagesAreDecodedSmallEnoughForTheNotch() throws {
         let url = try writeImage(named: "large.png", type: .png, pixelSize: 1024, delays: [0])
 
@@ -163,8 +182,13 @@ final class IdleImageAnimationTests: XCTestCase {
             context.setFillColor(CGColor(red: shade, green: 0.4, blue: 1 - shade, alpha: 1))
             context.fill(CGRect(x: 0, y: 0, width: pixelSize, height: pixelSize))
             let image = try XCTUnwrap(context.makeImage())
-            let properties = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]]
-            CGImageDestinationAddImage(destination, image, type == .gif ? properties as CFDictionary : nil)
+            var properties: [CFString: Any]?
+            if type == .gif {
+                properties = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: delay]]
+            } else if type == .png, delays.count > 1 {
+                properties = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: delay]]
+            }
+            CGImageDestinationAddImage(destination, image, properties as CFDictionary?)
         }
         XCTAssertTrue(CGImageDestinationFinalize(destination))
         return url
