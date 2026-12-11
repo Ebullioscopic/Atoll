@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lyrics:** The Sweep highlight follows each word's real timing when the lyrics have it (NetEase fallback or enhanced LRC tags) instead of estimating it from word length. (#959)
 - **Clipboard:** The clipboard panel can be used from the keyboard: type to search, `↑`/`↓` (or `⌃N`/`⌃P`) to choose an item, `Return` to copy it and `Esc` to close. (#960)
 - **Clipboard:** New "Open at pointer" option opens the clipboard panel next to the mouse pointer on that display and closes it when you click elsewhere. (#960)
+- **Media:** Select Yandex Music as a source to see track details and artwork and control playback from Atoll. (#1000)
 
 ### Changed
 - **Onboarding:** The welcome flow is redesigned as a native macOS setup: it shows what Atoll does, explains each permission before asking (each can be skipped), lets you pick the standard or minimalistic layout, and has Back and Continue buttons with a progress indicator.
