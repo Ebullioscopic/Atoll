@@ -87,6 +87,11 @@ struct IdleAnimationsSettingsSection: View {
                                         print("🔧 [Edit] Lottie URL: \(url)")
                                         editorSourceURL = url
                                         editorIsRemote = true
+                                        
+                                    case .imageFile(let url):
+                                        print("🔧 [Edit] Image file URL: \(url)")
+                                        editorSourceURL = url
+                                        editorIsRemote = false
                                     }
                                     
                                     // Show editor with slight delay to ensure state is set
@@ -134,7 +139,7 @@ struct IdleAnimationsSettingsSection: View {
         }
         .fileImporter(
             isPresented: $showingFilePicker,
-            allowedContentTypes: [UTType.json],
+            allowedContentTypes: [UTType.json, UTType.image],
             allowsMultipleSelection: false
         ) { result in
             handleFileImport(result)
@@ -366,23 +371,12 @@ struct AnimationPreview: View {
     let animation: CustomIdleAnimation
     
     var body: some View {
-        switch animation.source {
-        case .lottieFile(let url):
-            LottieView(state: LUStateData(
-                type: .loadedFrom(url),
-                speed: animation.speed,
-                loopMode: .loop
-            ))
-            .frame(width: 60, height: 40)
-            
-        case .lottieURL(let url):
-            LottieView(state: LUStateData(
-                type: .loadedFrom(url),
-                speed: animation.speed,
-                loopMode: .loop
-            ))
-            .frame(width: 60, height: 40)
-        }
+        IdleAnimationPlayerView(
+            source: animation.source,
+            speed: animation.speed,
+            loopMode: .loop
+        )
+        .frame(width: 60, height: 40)
     }
 }
 

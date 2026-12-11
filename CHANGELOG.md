@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lyrics:** The Sweep highlight follows each word's real timing when the lyrics have it (NetEase fallback or enhanced LRC tags) instead of estimating it from word length. (#959)
 - **Clipboard:** The clipboard panel can be used from the keyboard: type to search, `↑`/`↓` (or `⌃N`/`⌃P`) to choose an item, `Return` to copy it and `Esc` to close. (#960)
 - **Clipboard:** New "Open at pointer" option opens the clipboard panel next to the mouse pointer on that display and closes it when you click elsewhere. (#960)
+- **Idle animation:** Your own picture or GIF can be the idle animation. Import File now takes images (PNG, JPEG, HEIC, GIF, animated PNG and WebP) as well as Lottie files, with the same size, position, speed and loop controls.
 
 ### Changed
 - **Onboarding:** The welcome flow is redesigned as a native macOS setup: it shows what Atoll does, explains each permission before asking (each can be skipped), lets you pick the standard or minimalistic layout, and has Back and Continue buttons with a progress indicator.
@@ -19,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Settings:** The Settings window looks and reads more like System Settings, with matching sidebar icons, tidier grouping and sentence-case section headings.
 
 ### Fixed
+- **Idle animation:** Size, position and loop settings chosen while importing an animation are kept, instead of only applying after editing it again.
 - **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#957)
 - **Media:** Seeking or pressing back moves the progress bar and lyrics straight away, and a late report from the player no longer pulls them back to the old position. (#957)
 - **Media:** Refreshing the Apple Music track already showing keeps its catalog artwork instead of clearing it and looking it up again. (#957)

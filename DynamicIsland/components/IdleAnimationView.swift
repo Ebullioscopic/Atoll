@@ -49,41 +49,21 @@ private struct AnimationContentView: View {
         let _ = print("🎨 [IdleAnimationView] Rendering animation: \(animation.name)")
         let _ = print("🎨 [IdleAnimationView] Config: scale=\(config.scale), offset=(\(config.offsetX), \(config.offsetY)), opacity=\(config.opacity)")
         
-        switch animation.source {
-        case .lottieFile(let url):
-            LottieView(state: LUStateData(
-                type: .loadedFrom(url),
-                speed: animation.speed,
-                loopMode: config.loopMode.lottieLoopMode
-            ))
-            .id(animation.id)  // Force reload when animation changes
-            .frame(
-                width: config.cropWidth * config.scale,
-                height: config.cropHeight * config.scale
-            )
-            .offset(x: config.offsetX, y: config.offsetY)
-            .rotationEffect(.degrees(config.rotation))
-            .opacity(config.opacity)
-            .padding(.bottom, config.paddingBottom)
-            .clipped()
-            
-        case .lottieURL(let url):
-            LottieView(state: LUStateData(
-                type: .loadedFrom(url),
-                speed: animation.speed,
-                loopMode: config.loopMode.lottieLoopMode
-            ))
-            .id(animation.id)  // Force reload when animation changes
-            .frame(
-                width: config.cropWidth * config.scale,
-                height: config.cropHeight * config.scale
-            )
-            .offset(x: config.offsetX, y: config.offsetY)
-            .rotationEffect(.degrees(config.rotation))
-            .opacity(config.opacity)
-            .padding(.bottom, config.paddingBottom)
-            .clipped()
-        }
+        IdleAnimationPlayerView(
+            source: animation.source,
+            speed: animation.speed,
+            loopMode: config.loopMode
+        )
+        .id(animation.id)  // Force reload when animation changes
+        .frame(
+            width: config.cropWidth * config.scale,
+            height: config.cropHeight * config.scale
+        )
+        .offset(x: config.offsetX, y: config.offsetY)
+        .rotationEffect(.degrees(config.rotation))
+        .opacity(config.opacity)
+        .padding(.bottom, config.paddingBottom)
+        .clipped()
     }
 }
 

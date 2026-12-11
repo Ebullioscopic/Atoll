@@ -84,7 +84,7 @@ class IdleAnimationManager {
                 switch selected.source {
                 case .lottieFile(let url):
                     isValid = url.absoluteString != "builtin://face"
-                case .lottieURL:
+                case .lottieURL, .imageFile:
                     isValid = true
                 }
                 if !isValid {
@@ -162,7 +162,7 @@ class IdleAnimationManager {
     
     // MARK: - Import & Export
     
-    /// Import a Lottie JSON file from URL (either local file or download from remote)
+    /// Import an animation from URL: a local Lottie JSON or image file, or a remote Lottie URL
     func importLottieFile(from url: URL, name: String? = nil, speed: CGFloat = 1.0) -> Result<CustomIdleAnimation, Error> {
         let fileName = name ?? url.deletingPathExtension().lastPathComponent
         
@@ -171,8 +171,49 @@ class IdleAnimationManager {
             return importRemoteAnimation(from: url, name: fileName, speed: speed)
         }
         
+        // Local image (PNG, JPEG, GIF, …)
+        if IdleImageFrames.isSupportedImage(url) {
+            return importLocalImage(from: url, name: fileName, speed: speed)
+        }
+        
         // Local file import
         return importLocalFile(from: url, name: fileName, speed: speed)
+    }
+    
+    /// Import a local still or animated image
+    private func importLocalImage(from sourceURL: URL, name: String, speed: CGFloat) -> Result<CustomIdleAnimation, Error> {
+        do {
+            // Validate that the file really decodes as an image
+            guard IdleImageFrames.load(from: sourceURL) != nil else {
+                return .failure(AnimationImportError.invalidImage)
+            }
+            
+            // Keep the extension so the format is still recognisable on disk
+            let uniqueFileName = "\(UUID().uuidString).\(sourceURL.pathExtension.lowercased())"
+            let destinationURL = storageDirectory.appendingPathComponent(uniqueFileName)
+            
+            // Copy file to storage
+            try FileManager.default.copyItem(at: sourceURL, to: destinationURL)
+            
+            let animation = CustomIdleAnimation(
+                name: name,
+                source: .imageFile(destinationURL),
+                speed: speed,
+                isBuiltIn: false
+            )
+            
+            // Add to defaults
+            var animations = Defaults[.customIdleAnimations]
+            animations.append(animation)
+            Defaults[.customIdleAnimations] = animations
+            
+            print("✅ [IdleAnimationManager] Imported local image: \(name)")
+            return .success(animation)
+            
+        } catch {
+            print("❌ [IdleAnimationManager] Image import failed: \(error)")
+            return .failure(error)
+        }
     }
     
     /// Import a local Lottie JSON file
@@ -257,7 +298,14 @@ class IdleAnimationManager {
         Defaults[.customIdleAnimations] = animations
         
         // If it's a local file, delete it from storage
-        if case .lottieFile(let url) = animation.source {
+        let localFileURL: URL?
+        switch animation.source {
+        case .lottieFile(let url), .imageFile(let url):
+            localFileURL = url
+        case .lottieURL:
+            localFileURL = nil
+        }
+        if let url = localFileURL {
             // Only delete if it's in our storage directory (not bundled)
             if url.path.contains(storageDirectory.path) {
                 try? FileManager.default.removeItem(at: url)
@@ -303,14 +351,17 @@ class IdleAnimationManager {
 enum AnimationImportError: LocalizedError {
     case invalidFileType
     case invalidJSON
+    case invalidImage
     case downloadFailed
     
     var errorDescription: String? {
         switch self {
         case .invalidFileType:
-            return "Only .json files are supported"
+            return "Only Lottie .json files and images are supported"
         case .invalidJSON:
             return "Invalid Lottie JSON format"
+        case .invalidImage:
+            return "The image could not be read"
         case .downloadFailed:
             return "Failed to download animation"
         }
