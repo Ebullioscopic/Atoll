@@ -20,6 +20,20 @@ import SwiftUI
 import Defaults
 import EventKit
 
+/// The day number on its own, without the localized day suffix that
+/// `Date.FormatStyle.day()` adds in some locales (Chinese and Japanese
+/// "1日", Korean "1일").
+enum CalendarDayNumber {
+    static func string(
+        for date: Date,
+        calendar: Calendar = .current,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String {
+        let day = calendar.component(.day, from: date)
+        return day.formatted(.number.locale(locale))
+    }
+}
+
 // MARK: - Shared auto-scroll helpers
 
 /// Partition events into all-day and timed groups.
@@ -816,7 +830,7 @@ struct StandaloneCalendarView: View {
                 selectedDate = day
             }
         } label: {
-            Text(day.formatted(.dateTime.day()))
+            Text(CalendarDayNumber.string(for: day, calendar: calendar))
                 .font(.system(size: mode.dayFontSize, weight: isSelected ? .semibold : .medium))
                 .foregroundStyle(dayTextColor(isInVisibleRange: isInVisibleRange, isSelected: isSelected, isToday: isToday))
                 .padding(.horizontal, 4)
