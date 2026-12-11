@@ -27,11 +27,6 @@ import Foundation
 /// Media Remote stream filtered to one application. When another app owns Now
 /// Playing, state idles so stale metadata from the selected player is not shown.
 class FilteredNowPlayingController: ObservableObject, MediaControllerProtocol {
-    private enum PlaybackAction {
-        case command(Int)
-        case seek(Double)
-    }
-
 
     func updatePlaybackInfo() async {}
 
@@ -63,7 +58,6 @@ class FilteredNowPlayingController: ObservableObject, MediaControllerProtocol {
     /// they cannot overwrite a preserved target snapshot.
     private var competingSessionActive = false
     private var competingSessionSource: String?
-    private var deferredPlaybackActions: [PlaybackAction] = []
 
     /// Reused across every stream update to avoid re-allocating a formatter
     /// on each (1+/second) now playing payload.
@@ -119,71 +113,34 @@ class FilteredNowPlayingController: ObservableObject, MediaControllerProtocol {
         self.pipeHandler = nil
     }
 
-    var requiresActiveMediaSessionForCommands: Bool { false }
-
-    @MainActor
-    var canSendPlaybackCommand: Bool {
-        !requiresActiveMediaSessionForCommands || (targetSessionActive && !competingSessionActive)
-    }
-
-    @MainActor
-    private func performPlaybackAction(_ action: PlaybackAction) {
-        guard canSendPlaybackCommand else {
-            // A preserved snapshot means we are in a handoff, rather than
-            // starting up or waiting for the selected player to open.
-            guard targetSessionActive, competingSessionActive else { return }
-            if case .seek = action, case .seek? = deferredPlaybackActions.last {
-                deferredPlaybackActions.removeLast()
-            }
-            deferredPlaybackActions.append(action)
-            return
-        }
-
-        switch action {
-        case .command(let command):
-            MRMediaRemoteSendCommandFunction(command, nil)
-        case .seek(let position):
-            MRMediaRemoteSetElapsedTimeFunction(position)
-        }
-    }
-
-    @MainActor
-    func setPlaying(_ isPlaying: Bool) {
-        performPlaybackAction(.command(isPlaying ? 0 : 1))
-    }
-
     func play() async {
-        await setPlaying(true)
+        MRMediaRemoteSendCommandFunction(0, nil)
     }
 
     func pause() async {
-        await setPlaying(false)
+        MRMediaRemoteSendCommandFunction(1, nil)
     }
 
     func togglePlay() async {
-        await performPlaybackAction(.command(2))
+        MRMediaRemoteSendCommandFunction(2, nil)
     }
 
     func nextTrack() async {
-        await performPlaybackAction(.command(4))
+        MRMediaRemoteSendCommandFunction(4, nil)
     }
 
     func previousTrack() async {
-        await performPlaybackAction(.command(5))
+        MRMediaRemoteSendCommandFunction(5, nil)
     }
 
     func seek(to time: Double) async {
-        await performPlaybackAction(.seek(time))
+        await MainActor.run {
+            MRMediaRemoteSetElapsedTimeFunction(time)
+        }
     }
 
     func isActive() -> Bool {
         RunningApplicationsCache.shared.isRunning(targetBundleIdentifier)
-    }
-
-    @MainActor
-    fileprivate func publishCurrentPlaybackState() {
-        let currentState = playbackState
-        playbackState = currentState
     }
 
     // MARK: - Favouriting
@@ -271,12 +228,18 @@ class FilteredNowPlayingController: ObservableObject, MediaControllerProtocol {
         do {
             try process.run()
             streamTask = Task { [weak self] in
-                await pipeHandler.readJSONLines(as: NowPlayingUpdate.self) { [weak self] update in
-                    await self?.handleAdapterUpdate(update)
-                }
+                await self?.processJSONStream()
             }
         } catch {
             assertionFailure("Failed to launch mediaremote-adapter.pl: \(error)")
+        }
+    }
+
+    private func processJSONStream() async {
+        guard let pipeHandler = self.pipeHandler else { return }
+
+        await pipeHandler.readJSONLines(as: NowPlayingUpdate.self) { [weak self] update in
+            await self?.handleAdapterUpdate(update)
         }
     }
 
@@ -295,24 +258,23 @@ class FilteredNowPlayingController: ObservableObject, MediaControllerProtocol {
         return state
     }
 
-    @MainActor
-    fileprivate func applyIdleBecauseDifferentSource() {
+    private func applyIdleBecauseDifferentSource() async {
         targetSessionActive = false
         competingSessionActive = true
         competingSessionSource = nil
-        deferredPlaybackActions.removeAll()
-        playbackState = Self.makeIdlePlaybackState(bundleIdentifier: targetBundleIdentifier)
+        let idleState = Self.makeIdlePlaybackState(bundleIdentifier: targetBundleIdentifier)
+        await MainActor.run { [weak self] in
+            self?.playbackState = idleState
+        }
     }
 
-    /// Subclasses may retain their last state while a competing Media Remote
-    /// client is in front. The default clears the selected player's state.
+    /// Subclasses may retain their state while another Media Remote client is
+    /// in front, but only when they can independently prove they are still
+    /// producing audio. The default keeps the existing strict filtering.
     func shouldPreservePlaybackState(whenCompetingWith source: String) -> Bool {
         false
     }
 
-    var shouldPreservePlaybackStateWithoutSource: Bool { false }
-
-    @MainActor
     private func handleAdapterUpdate(_ update: NowPlayingUpdate) async {
         let payload = update.payload
         let diff = update.diff ?? false
@@ -332,30 +294,27 @@ class FilteredNowPlayingController: ObservableObject, MediaControllerProtocol {
                     competingSessionSource = source
                     return
                 }
-                applyIdleBecauseDifferentSource()
+                await applyIdleBecauseDifferentSource()
                 return
             }
             targetSessionActive = true
             competingSessionActive = false
             competingSessionSource = nil
-        } else {
-            if competingSessionActive {
-                if let source = competingSessionSource,
-                   !shouldPreservePlaybackState(whenCompetingWith: source) {
-                    applyIdleBecauseDifferentSource()
-                }
-                return
+        } else if competingSessionActive {
+            // Source-less lines are diffs for the most recently identified
+            // source, which is the competing app at this point. Revalidate
+            // the preserved source on each diff so a stopped TIDAL stream
+            // cannot leave stale metadata indefinitely.
+            if let source = competingSessionSource,
+               !shouldPreservePlaybackState(whenCompetingWith: source) {
+                await applyIdleBecauseDifferentSource()
             }
-            if !diff {
-                // Now Playing can briefly have no owner before Telegram takes over.
-                if targetSessionActive && shouldPreservePlaybackStateWithoutSource {
-                    competingSessionActive = true
-                } else {
-                    applyIdleBecauseDifferentSource()
-                }
-                return
-            }
-            guard targetSessionActive else { return }
+            return
+        } else if !diff {
+            await applyIdleBecauseDifferentSource()
+            return
+        } else if !targetSessionActive {
+            return
         }
 
         // Merge and publish inside one main-actor transaction. Reading the
@@ -410,14 +369,6 @@ class FilteredNowPlayingController: ObservableObject, MediaControllerProtocol {
             newPlaybackState.bundleIdentifier = self.targetBundleIdentifier
 
             self.playbackState = newPlaybackState
-
-            if explicitSource == self.targetBundleIdentifier, !self.deferredPlaybackActions.isEmpty {
-                let actions = self.deferredPlaybackActions
-                self.deferredPlaybackActions.removeAll()
-                for action in actions {
-                    self.performPlaybackAction(action)
-                }
-            }
         }
     }
 }
@@ -458,38 +409,11 @@ final class QQMusicController: FilteredNowPlayingController {
 final class YandexMusicController: FilteredNowPlayingController {
     static let bundleIdentifier = "ru.yandex.desktop.music"
 
-    private static let telegramBundleIdentifiers = ["com.tdesktop.telegram", "ru.keepcoder.telegram"]
-    private var terminationObserver: AnyCancellable?
-
-    // Media Remote sends transport commands to the current system source.
-    override var requiresActiveMediaSessionForCommands: Bool { true }
-    override var shouldPreservePlaybackStateWithoutSource: Bool { isActive() }
-
     init?() {
         super.init(
             bundleIdentifier: Self.bundleIdentifier,
             controllerName: "YandexMusicController"
         )
-        terminationObserver = NSWorkspace.shared.notificationCenter
-            .publisher(for: NSWorkspace.didTerminateApplicationNotification)
-            .sink { [weak self] notification in
-                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                guard app?.bundleIdentifier == Self.bundleIdentifier else { return }
-                Task { @MainActor [weak self] in
-                    self?.applyIdleBecauseDifferentSource()
-                }
-            }
-    }
-
-    override func shouldPreservePlaybackState(whenCompetingWith source: String) -> Bool {
-        let bundleIdentifier = source.lowercased()
-        return isActive() && Self.telegramBundleIdentifiers.contains { identifier in
-            bundleIdentifier == identifier || bundleIdentifier.hasPrefix(identifier + ".")
-        }
-    }
-
-    override func updatePlaybackInfo() async {
-        await publishCurrentPlaybackState()
     }
 
     // The desktop app's media session exposes transport controls only.
