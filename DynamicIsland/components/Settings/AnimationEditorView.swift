@@ -170,11 +170,11 @@ struct AnimationEditorView: View {
                 .frame(width: 30 * previewScale, height: 20 * previewScale)
             
             Group {
-                LottieView(state: LUStateData(
-                    type: .loadedFrom(sourceURL),
+                IdleAnimationPlayerView(
+                    source: previewSource,
                     speed: speed,
-                    loopMode: loopMode.lottieLoopMode
-                ))
+                    loopMode: loopMode
+                )
             }
             .frame(width: cropWidth * scale * previewScale, height: cropHeight * scale * previewScale)
             .offset(x: offsetX * previewScale, y: offsetY * previewScale)
@@ -442,6 +442,18 @@ struct AnimationEditorView: View {
         .frame(minWidth: 500, maxWidth: .infinity, maxHeight: .infinity)
     }
     
+    /// What the preview plays: the animation being edited, or the file or
+    /// URL about to be imported.
+    private var previewSource: AnimationSource {
+        if let existing = existingAnimation {
+            return existing.source
+        }
+        if isRemoteURL {
+            return .lottieURL(sourceURL)
+        }
+        return IdleImageFrames.isSupportedImage(sourceURL) ? .imageFile(sourceURL) : .lottieFile(sourceURL)
+    }
+    
     private var sourceDescription: String {
         if let existing = existingAnimation {
             return existing.name
@@ -506,6 +518,12 @@ struct AnimationEditorView: View {
         
         switch result {
         case .success(let importedAnimation):
+            // Keep the size, position and loop mode chosen before importing
+            if config != .default {
+                var overrides = Defaults[.animationTransformOverrides]
+                overrides[importedAnimation.id.uuidString] = config
+                Defaults[.animationTransformOverrides] = overrides
+            }
             animation = importedAnimation
             dismiss()
             

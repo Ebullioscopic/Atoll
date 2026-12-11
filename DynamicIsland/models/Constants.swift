@@ -145,11 +145,13 @@ enum AnimationLoopMode: String, Codable, CaseIterable {
 enum AnimationSource: Codable, Hashable, Equatable {
     case lottieFile(URL)        // Local file (in app support or bundle)
     case lottieURL(URL)         // Remote URL
+    case imageFile(URL)         // Local still or animated image (PNG, JPEG, GIF, …)
     
     var displayType: String {
         switch self {
         case .lottieFile: return "Local"
         case .lottieURL: return "Remote"
+        case .imageFile: return "Image"
         }
     }
 }
