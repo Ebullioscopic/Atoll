@@ -185,17 +185,17 @@ struct UpdateProgressView: View {
 
     private var phaseLabel: String {
         switch state.phase {
-        case .downloading:    return "Downloading Update…"
-        case .extracting:     return "Extracting Update…"
-        case .readyToInstall: return "Ready to Install"
-        case .installing:     return "Installing…"
-        case .installed:      return "Update Installed!"
+        case .downloading:    return String(localized: "Downloading Update…")
+        case .extracting:     return String(localized: "Extracting Update…")
+        case .readyToInstall: return String(localized: "Ready to Install")
+        case .installing:     return String(localized: "Installing…")
+        case .installed:      return String(localized: "Update Installed!")
         default:              return state.phase.displayName
         }
     }
 
     @ViewBuilder
-    private func phaseStep(_ label: String, systemImage: String, isActive: Bool, isComplete: Bool) -> some View {
+    private func phaseStep(_ label: LocalizedStringKey, systemImage: String, isActive: Bool, isComplete: Bool) -> some View {
         VStack(spacing: 4) {
             Image(systemName: systemImage)
                 .font(.system(size: 14))

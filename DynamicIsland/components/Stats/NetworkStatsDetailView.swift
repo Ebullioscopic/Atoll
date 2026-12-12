@@ -85,8 +85,8 @@ private struct NetworkOverview: View {
                 Text(StatsFormatting.throughput(download))
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundColor(.primary)
-                DetailRow(color: downloadColor.opacity(0.6), label: "Average", value: StatsFormatting.throughput(avgDownload))
-                DetailRow(color: downloadColor.opacity(0.45), label: "Peak", value: StatsFormatting.throughput(peakDownload))
+                DetailRow(color: downloadColor.opacity(0.6), label: String(localized: "Average"), value: StatsFormatting.throughput(avgDownload))
+                DetailRow(color: downloadColor.opacity(0.45), label: String(localized: "Peak"), value: StatsFormatting.throughput(peakDownload))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             

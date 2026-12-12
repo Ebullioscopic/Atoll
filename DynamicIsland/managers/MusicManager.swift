@@ -1902,7 +1902,7 @@ class MusicManager: ObservableObject {
             lyricsAvailability = .loading
             syncedLyrics = []
             currentLyricIndex = -1
-            currentLyrics = shouldShowLoading ? "Loading lyrics..." : ""
+            currentLyrics = shouldShowLoading ? String(localized: "Loading lyrics...") : ""
             stopLyricSync()
         }
 
@@ -1913,7 +1913,7 @@ class MusicManager: ObservableObject {
 
         if lyricsFetchKey == key {
             if shouldShowLoading && syncedLyrics.isEmpty {
-                currentLyrics = "Loading lyrics..."
+                currentLyrics = String(localized: "Loading lyrics...")
             }
             return
         }
@@ -1924,7 +1924,7 @@ class MusicManager: ObservableObject {
         lyricsFetchID = fetchID
 
         if shouldShowLoading || syncedLyrics.isEmpty {
-            currentLyrics = "Loading lyrics..."
+            currentLyrics = String(localized: "Loading lyrics...")
         }
 
         let requestArtist = lookup.requestArtist
@@ -2096,7 +2096,7 @@ class MusicManager: ObservableObject {
         currentLyricIndex = -1
 
         guard !lyrics.isEmpty else {
-            currentLyrics = Defaults[.enableLyrics] ? "No lyrics found" : ""
+            currentLyrics = Defaults[.enableLyrics] ? String(localized: "No lyrics found") : ""
             stopLyricSync()
             return
         }
@@ -2355,7 +2355,7 @@ class MusicManager: ObservableObject {
         // show a loading placeholder and start fetching asynchronously.
         if showLyrics && syncedLyrics.isEmpty {
             // Provide immediate feedback so the UI can show a loading state.
-            currentLyrics = "Loading lyrics..."
+            currentLyrics = String(localized: "Loading lyrics...")
 
             Task {
                 await fetchLyrics()
@@ -2363,7 +2363,7 @@ class MusicManager: ObservableObject {
                 // If fetch completed but no lyrics were found, show a friendly message.
                 await MainActor.run {
                     if self.syncedLyrics.isEmpty && self.currentLyrics.isEmpty {
-                        self.currentLyrics = "No lyrics found"
+                        self.currentLyrics = String(localized: "No lyrics found")
                     }
                 }
             }

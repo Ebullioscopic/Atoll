@@ -320,6 +320,7 @@ struct InlineHUD: View {
                         .fontWeight(.medium)
                         .lineLimit(1)
                         .allowsTightening(true)
+                        .minimumScaleFactor(0.75)
                         .contentTransition(.numericText())
                         .foregroundStyle(.white)
                 }
