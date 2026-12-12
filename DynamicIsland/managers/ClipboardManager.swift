@@ -315,6 +315,9 @@ class ClipboardManager: ObservableObject {
 
     private var timer: Timer?
     private var lastChangeCount: Int = 0
+    private var lastObservedFrontmostBundleID: String?
+    private var appDeactivateObserver: NSObjectProtocol?
+    private var appActivateObserver: NSObjectProtocol?
     private var persistenceCancellable: AnyCancellable?
     private var activityGateCancellable: AnyCancellable?
 
@@ -513,6 +516,40 @@ class ClipboardManager: ObservableObject {
 
     private func startPollTimer() {
         guard timer == nil else { return }
+        if NSPasteboard.general.changeCount == lastChangeCount {
+            lastObservedFrontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        } else {
+            lastObservedFrontmostBundleID = nil
+        }
+
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        if appDeactivateObserver == nil {
+            appDeactivateObserver = workspaceCenter.addObserver(
+                forName: NSWorkspace.didDeactivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self, self.isMonitoring else { return }
+                let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                self.checkClipboard(deactivatingApp: app)
+            }
+        }
+        if appActivateObserver == nil {
+            appActivateObserver = workspaceCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let self, self.isMonitoring else { return }
+                if NSPasteboard.general.changeCount == self.lastChangeCount {
+                    let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                    self.lastObservedFrontmostBundleID = app?.bundleIdentifier
+                } else {
+                    self.lastObservedFrontmostBundleID = nil
+                }
+            }
+        }
+
         let timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
             self?.checkClipboard()
         }
@@ -523,6 +560,16 @@ class ClipboardManager: ObservableObject {
     private func stopPollTimer() {
         timer?.invalidate()
         timer = nil
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        if let appDeactivateObserver {
+            workspaceCenter.removeObserver(appDeactivateObserver)
+            self.appDeactivateObserver = nil
+        }
+        if let appActivateObserver {
+            workspaceCenter.removeObserver(appActivateObserver)
+            self.appActivateObserver = nil
+        }
+        lastObservedFrontmostBundleID = nil
     }
 
     private func registerTerminationFlush() {
@@ -739,19 +786,39 @@ class ClipboardManager: ObservableObject {
 
     // MARK: - Private Methods
     
-    private func checkClipboard() {
+    private func checkClipboard(deactivatingApp: NSRunningApplication? = nil) {
         let pasteboard = NSPasteboard.general
         let currentChangeCount = pasteboard.changeCount
         
-        guard currentChangeCount != lastChangeCount else { return }
+        guard currentChangeCount != lastChangeCount else {
+            if deactivatingApp != nil {
+                lastObservedFrontmostBundleID = nil
+            } else {
+                lastObservedFrontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            }
+            return
+        }
         lastChangeCount = currentChangeCount
+        let previousFrontmostBundleID = lastObservedFrontmostBundleID
+        if deactivatingApp != nil {
+            lastObservedFrontmostBundleID = nil
+        } else {
+            lastObservedFrontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        }
         
         guard !Self.isExcludedFromHistory(pasteboard.types ?? []) else { return }
-        let sourceApp = currentSourceApp(from: pasteboard)
+        let sourceApp = currentSourceApp(
+            from: pasteboard,
+            observedBundleID: previousFrontmostBundleID,
+            deactivatingApp: deactivatingApp
+        )
         guard let clipboardItem = getCurrentClipboardItem(sourceApp: sourceApp) else { return }
         // The pasteboard may have changed owner while the item was read, so the
         // marker check above would not cover it. The next poll checks the new content.
-        guard pasteboard.changeCount == currentChangeCount else { return }
+        guard pasteboard.changeCount == currentChangeCount else {
+            lastObservedFrontmostBundleID = nil
+            return
+        }
         
         // Don't add duplicate items
         if !clipboardHistory.contains(where: { isSameContent($0, clipboardItem) }) {
@@ -900,7 +967,37 @@ class ClipboardManager: ObservableObject {
         return nil
     }
 
-    private func currentSourceApp(from pasteboard: NSPasteboard) -> (bundleID: String?, name: String?) {
+    /// Resolves fallback source-app attribution when `org.nspasteboard.source` is absent.
+    /// Only attributes to an app confirmed to be active across the change window (either the
+    /// deactivating app flushing a pending copy on app switch, or a frontmost app unchanged
+    /// since the previous observation); otherwise leaves attribution unset rather than blaming
+    /// a newly switched app.
+    static func resolvedFallbackSourceApp(
+        observedBundleID: String?,
+        frontmostBundleID: String?,
+        frontmostName: String?,
+        deactivatingBundleID: String? = nil,
+        deactivatingName: String? = nil
+    ) -> (bundleID: String?, name: String?) {
+        if let deactivatingBundleID, !deactivatingBundleID.isEmpty {
+            guard deactivatingBundleID == observedBundleID else { return (nil, nil) }
+            return (deactivatingBundleID, deactivatingName)
+        }
+
+        if let frontmostBundleID,
+           !frontmostBundleID.isEmpty,
+           frontmostBundleID == observedBundleID {
+            return (frontmostBundleID, frontmostName)
+        }
+
+        return (nil, nil)
+    }
+
+    private func currentSourceApp(
+        from pasteboard: NSPasteboard,
+        observedBundleID: String?,
+        deactivatingApp: NSRunningApplication? = nil
+    ) -> (bundleID: String?, name: String?) {
         if let sourceBundleID = pasteboard.string(forType: NSPasteboard.PasteboardType("org.nspasteboard.source")),
            !sourceBundleID.isEmpty {
             let name = NSRunningApplication.runningApplications(withBundleIdentifier: sourceBundleID).first?.localizedName
@@ -909,13 +1006,14 @@ class ClipboardManager: ObservableObject {
             return (sourceBundleID, name)
         }
 
-        if let frontmost = NSWorkspace.shared.frontmostApplication,
-           let bundleID = frontmost.bundleIdentifier,
-           !bundleID.isEmpty {
-            return (bundleID, frontmost.localizedName)
-        }
-
-        return (nil, nil)
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        return Self.resolvedFallbackSourceApp(
+            observedBundleID: observedBundleID,
+            frontmostBundleID: frontmost?.bundleIdentifier,
+            frontmostName: frontmost?.localizedName,
+            deactivatingBundleID: deactivatingApp?.bundleIdentifier,
+            deactivatingName: deactivatingApp?.localizedName
+        )
     }
     
     private func addToHistory(_ item: ClipboardItem) {

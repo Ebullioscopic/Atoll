@@ -888,6 +888,12 @@ struct ClipboardPanelItemRow: View {
                     onCopyAndClose()
                 }
             }
+            .accessibilityAction(named: Text(isPinned ? "Unpin" : "Pin")) {
+                togglePin()
+            }
+            .accessibilityAction(named: Text("Delete")) {
+                deleteItem()
+            }
 
             Spacer(minLength: 6)
 
@@ -917,6 +923,12 @@ struct ClipboardPanelItemRow: View {
                 if ClipboardManager.shared.copyToClipboard(item) {
                     onCopyAndClose()
                 }
+            }
+            .accessibilityAction(named: Text(isPinned ? "Unpin" : "Pin")) {
+                togglePin()
+            }
+            .accessibilityAction(named: Text("Delete")) {
+                deleteItem()
             }
 
             if isHighlighted || isPinned {
@@ -951,11 +963,7 @@ struct ClipboardPanelItemRow: View {
                 size: 20,
                 help: isPinned ? "Unpin" : "Pin"
             ) {
-                if isPinned {
-                    ClipboardManager.shared.unpinItem(item)
-                } else {
-                    ClipboardManager.shared.pinItem(item)
-                }
+                togglePin()
             }
 
             if isHighlighted {
@@ -966,13 +974,25 @@ struct ClipboardPanelItemRow: View {
                     size: 20,
                     help: "Delete"
                 ) {
-                    if isPinned {
-                        ClipboardManager.shared.deletePinnedItem(item)
-                    } else {
-                        ClipboardManager.shared.deleteItem(item)
-                    }
+                    deleteItem()
                 }
             }
+        }
+    }
+
+    private func togglePin() {
+        if isPinned {
+            ClipboardManager.shared.unpinItem(item)
+        } else {
+            ClipboardManager.shared.pinItem(item)
+        }
+    }
+
+    private func deleteItem() {
+        if isPinned {
+            ClipboardManager.shared.deletePinnedItem(item)
+        } else {
+            ClipboardManager.shared.deleteItem(item)
         }
     }
 }

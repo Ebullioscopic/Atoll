@@ -324,5 +324,45 @@ final class ClipboardPanelNavigationTests: XCTestCase {
         shouldSucceed = false
         XCTAssertFalse(model.confirmSelection())
     }
+
+    func testFallbackSourceAppRequiresConfirmedActiveAppAcrossWindow() {
+        // Same frontmost app observed across the poll window -> confirmed source.
+        let sameApp = ClipboardManager.resolvedFallbackSourceApp(
+            observedBundleID: "com.apple.Safari",
+            frontmostBundleID: "com.apple.Safari",
+            frontmostName: "Safari"
+        )
+        XCTAssertEqual(sameApp.bundleID, "com.apple.Safari")
+        XCTAssertEqual(sameApp.name, "Safari")
+
+        // App switched before poll fired -> uncertain attribution stays nil instead of blaming the new app.
+        let switched = ClipboardManager.resolvedFallbackSourceApp(
+            observedBundleID: "com.apple.Safari",
+            frontmostBundleID: "com.apple.Terminal",
+            frontmostName: "Terminal"
+        )
+        XCTAssertNil(switched.bundleID)
+        XCTAssertNil(switched.name)
+
+        // Pending copy flushed on app deactivation -> attributed to the confirmed deactivating app.
+        let deactivated = ClipboardManager.resolvedFallbackSourceApp(
+            observedBundleID: "com.apple.Safari",
+            frontmostBundleID: "com.apple.Terminal",
+            frontmostName: "Terminal",
+            deactivatingBundleID: "com.apple.Safari",
+            deactivatingName: "Safari"
+        )
+        XCTAssertEqual(deactivated.bundleID, "com.apple.Safari")
+        XCTAssertEqual(deactivated.name, "Safari")
+
+        // No prior baseline observation (e.g. catch-up after wake) -> uncertain attribution stays nil.
+        let unknownBaseline = ClipboardManager.resolvedFallbackSourceApp(
+            observedBundleID: nil,
+            frontmostBundleID: "com.apple.Terminal",
+            frontmostName: "Terminal"
+        )
+        XCTAssertNil(unknownBaseline.bundleID)
+        XCTAssertNil(unknownBaseline.name)
+    }
 }
 #endif
