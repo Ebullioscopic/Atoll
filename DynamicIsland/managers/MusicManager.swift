@@ -1091,8 +1091,17 @@ class MusicManager: ObservableObject {
         // artwork arrives, and that position predates the seek just the same.
         let trackChanged = titleChanged || artistChanged || albumChanged
             || bundleChanged || contentIdentifierChanged || contentURLChanged
+        // Nor is a report of a position the seek has not reached yet: Music
+        // can answer with where it was for a moment after being sent
+        // somewhere else, and taking that showed the target, then the old
+        // position, then the target again. A report near the target ends
+        // the hold.
         let predatesAnchor = !trackChanged && playbackAnchor.map { anchor in
-            Date() < anchor.holdUntil && state.lastUpdated < anchor.date
+            let now = Date()
+            guard now < anchor.holdUntil else { return false }
+            if state.lastUpdated < anchor.date { return true }
+            let reach = 1.5 + now.timeIntervalSince(anchor.date)
+            return abs(state.currentTime - anchor.position) > reach
         } ?? false
         if !predatesAnchor {
             playbackAnchor = nil
@@ -1731,6 +1740,13 @@ class MusicManager: ObservableObject {
     }
 
     func seek(to position: TimeInterval) {
+        // Music confirms a seek only once it is really playing from there
+        // (`AppleMusicController.confirmSeek`); until then the lyrics and
+        // the progress bar wait at the target instead of running on ahead
+        // of a player still fetching the audio.
+        if activeController is AppleMusicController, isPlaying {
+            playbackRate = 0
+        }
         anchorPlayback(at: position)
         Task {
             await activeController?.seek(to: position)
@@ -1747,16 +1763,20 @@ class MusicManager: ObservableObject {
         elapsedTime = clamped
         timestampDate = now
         // Hold the anchor against reports sampled before it -- a read already
-        // in flight when the click came -- but only briefly, so a player whose
-        // reports never carry a newer sample time cannot freeze the position.
-        playbackAnchor = (now, now.addingTimeInterval(Self.playbackAnchorHold))
+        // in flight when the click came -- or still far from it, but only for
+        // a few seconds, so a player whose reports never carry a newer sample
+        // time or never reach the target cannot freeze the position.
+        playbackAnchor = (now, now.addingTimeInterval(Self.playbackAnchorHold), clamped)
         updateCurrentLyric(for: clamped)
     }
 
     /// The last position set ahead of the player's report, and until when
-    /// reports sampled before it are ignored.
-    private var playbackAnchor: (date: Date, holdUntil: Date)?
-    private static let playbackAnchorHold: TimeInterval = 1.5
+    /// reports sampled before it, or still far from it, are ignored.
+    private var playbackAnchor: (date: Date, holdUntil: Date, position: TimeInterval)?
+    /// As long as Music may take to play from a seek
+    /// (`AppleMusicController.confirmSeek`); a report that agrees with the
+    /// target ends it sooner.
+    private static let playbackAnchorHold: TimeInterval = 4
 
     func seek(by offset: TimeInterval) {
         guard !isLiveStream else { return }
