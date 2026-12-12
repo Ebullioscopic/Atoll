@@ -73,6 +73,10 @@ enum MediaSourceCapabilities {
                          favoriting: .none, shuffle: .none, repeatMode: .none,
                          note: String(localized: "Uses macOS Now Playing when the QQ Music desktop app is the active media source.")
                             + " " + String(localized: "Shuffle and repeat have not been verified with this app yet."))
+        case .yandexMusic:
+            return .init(name: type.localizedName,
+                         favoriting: .none, shuffle: .none, repeatMode: .none,
+                         note: type.description)
         case .appleMusic:
             return .init(name: String(localized: "Apple Music"),
                          favoriting: .full, shuffle: .full, repeatMode: .full,

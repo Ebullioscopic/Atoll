@@ -94150,6 +94150,26 @@
         }
       }
     },
+    "Yandex Music" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Яндекс Музыка"
+          }
+        }
+      }
+    },
+    "Uses macOS Now Playing when the Yandex Music desktop app is the active media source." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Получает данные о воспроизведении из macOS, когда приложение «Яндекс Музыка» является активным источником."
+          }
+        }
+      }
+    },
     "Uses macOS Now Playing when the NetEase Cloud Music desktop app is the active media source." : {
       "localizations" : {
         "zh-Hans" : {

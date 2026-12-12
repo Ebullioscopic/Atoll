@@ -1161,10 +1161,12 @@ private struct MinimalisticReminderDetailsView: View {
             controlButton(icon: "shuffle", isActive: musicManager.isShuffled) {
                 Task { await musicManager.toggleShuffle() }
             }
+            .disabled(!musicManager.activeSourceSupportsShuffleAndRepeat)
         case .repeatMode:
             controlButton(icon: repeatIcon, isActive: musicManager.repeatMode != .off, symbolEffect: .replace) {
                 Task { await musicManager.toggleRepeat() }
             }
+            .disabled(!musicManager.activeSourceSupportsShuffleAndRepeat)
         case .mediaOutput:
             MinimalisticMediaOutputButton()
         case .airPlay:
