@@ -217,6 +217,7 @@ class QuickShareService: ObservableObject {
     // MARK: - Sharing
     @MainActor
     func shareFilesOrText(_ items: [Any], using provider: QuickShareProvider, from view: NSView?) async {
+        let items: [Any] = items.map { ($0 as? URL).map { NSItemProvider.atollNormalized($0) } ?? $0 }
         let fileURLs = items.compactMap { $0 as? URL }.filter { $0.isFileURL }
         // Stop any previous sharing access
         stopSharingAccessingURLs()
