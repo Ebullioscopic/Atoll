@@ -60,8 +60,8 @@ struct FileShareView: View {
                 return true
             }
             // Drops forwarded by the background drag detector (see AtollNotchDropRouter)
-            .onReceive(NotificationCenter.default.publisher(for: .atollShareZoneDrop)) { note in
-                guard let providers = note.object as? [NSItemProvider] else { return }
+            .onReceive(NotificationCenter.default.publisher(for: .atollShareZoneDrop, object: vm)) { note in
+                guard let providers = note.userInfo?[AtollNotchDropRouter.providersKey] as? [NSItemProvider] else { return }
                 acceptDroppedProviders(providers)
             }
             .background(GeometryReader { geo in

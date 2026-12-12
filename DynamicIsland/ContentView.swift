@@ -3576,6 +3576,11 @@ struct FullScreenDropDelegate: DropDelegate {
 // AirDrop zone and the shelf that appear once the notch opens never received their drops (the
 // detector swallowed them). The detector now hands the drop to the zone under the cursor.
 struct AtollNotchDropRouter: DropDelegate {
+    /// userInfo key for the forwarded providers. The notification's object is the view model
+    /// of the notch that received the drop, so with "Show on all displays" only that notch's
+    /// AirDrop zone or shelf picks it up.
+    static let providersKey = "AtollNotchDropProviders"
+
     let vm: DynamicIslandViewModel
     let origin: CGPoint
 
@@ -3601,11 +3606,11 @@ struct AtollNotchDropRouter: DropDelegate {
         var handled = false
         if !providers.isEmpty, !shareFrame.isEmpty, shareFrame.insetBy(dx: -8, dy: -8).contains(point) {
             vm.dropEvent = true
-            NotificationCenter.default.post(name: .atollShareZoneDrop, object: providers)
+            NotificationCenter.default.post(name: .atollShareZoneDrop, object: vm, userInfo: [Self.providersKey: providers])
             handled = true
         } else if !providers.isEmpty, !shelfFrame.isEmpty, shelfFrame.insetBy(dx: -8, dy: -8).contains(point) {
             vm.dropEvent = true
-            NotificationCenter.default.post(name: .atollShelfPanelDrop, object: providers)
+            NotificationCenter.default.post(name: .atollShelfPanelDrop, object: vm, userInfo: [Self.providersKey: providers])
             handled = true
         }
         if vm.dragDetectorTargeting { vm.dragDetectorTargeting = false }

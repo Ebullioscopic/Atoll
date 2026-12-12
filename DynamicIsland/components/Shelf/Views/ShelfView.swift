@@ -69,8 +69,8 @@ struct ShelfView: View {
                     handleDrop(providers: providers)
                 }
                 // Drops forwarded by the background drag detector (see AtollNotchDropRouter)
-                .onReceive(NotificationCenter.default.publisher(for: .atollShelfPanelDrop)) { note in
-                    guard let providers = note.object as? [NSItemProvider] else { return }
+                .onReceive(NotificationCenter.default.publisher(for: .atollShelfPanelDrop, object: vm)) { note in
+                    guard let providers = note.userInfo?[AtollNotchDropRouter.providersKey] as? [NSItemProvider] else { return }
                     _ = handleDrop(providers: providers)
                 }
                 .background(GeometryReader { geo in
