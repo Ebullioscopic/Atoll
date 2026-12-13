@@ -8,6 +8,7 @@
  * (at your option) any later version.
  */
 
+import AppKit
 import XCTest
 @testable import Atoll
 
