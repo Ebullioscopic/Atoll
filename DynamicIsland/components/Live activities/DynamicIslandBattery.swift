@@ -541,6 +541,10 @@ private struct BatteryCompactStatusRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: title)
                     .font(.system(size: 14))
+                    // Longer localized titles (e.g. RU "Низкий заряд") must
+                    // shrink instead of running under the camera housing.
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 if let watts = chargingWatts {
                     Text("\(watts, specifier: "%.0f") W")
                         .font(.system(size: 11))
