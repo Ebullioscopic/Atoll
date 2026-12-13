@@ -531,6 +531,8 @@ private extension BatteryTemporaryHUDKind {
 
 private struct BatteryCompactStatusRow: View {
     let title: String
+    /// Width available on the leading side of the camera housing.
+    let titleMaxWidth: CGFloat
     let batteryLevel: Int
     let tint: Color
     var chargingWatts: Double? = nil
@@ -542,9 +544,11 @@ private struct BatteryCompactStatusRow: View {
                 Text(verbatim: title)
                     .font(.system(size: 14))
                     // Longer localized titles (e.g. RU "Низкий заряд") must
-                    // shrink instead of running under the camera housing.
+                    // shrink instead of running under the camera housing:
+                    // cap the width at the housing's edge, then shrink to fit.
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
+                    .frame(maxWidth: titleMaxWidth, alignment: .leading)
                 if let watts = chargingWatts {
                     Text("\(watts, specifier: "%.0f") W")
                         .font(.system(size: 11))
@@ -680,6 +684,10 @@ struct BatteryTemporaryActivityView: View {
         if style == .compact {
             BatteryCompactStatusRow(
                 title: compactTitle,
+                // The surface extends past the closed notch by equal wings;
+                // the leading wing minus the row's 16pt leading padding is
+                // all the title gets before the camera housing starts.
+                titleMaxWidth: max(0, (metrics.width - closedNotchWidth) / 2 - 16),
                 batteryLevel: batteryLevel,
                 tint: batteryTint,
                 chargingWatts: kind == .charging ? power.chargingWatts : nil,
