@@ -19,6 +19,7 @@
 import SwiftUI
 import Defaults
 import EventKit
+import AppKit
 
 // MARK: - Shared auto-scroll helpers
 
@@ -497,6 +498,9 @@ struct StandaloneCalendarView: View {
     @Default(.hideCompletedReminders) private var hideCompletedReminders
     @Default(.calendarViewMode) private var mode
     @Default(.showCalendarDatePicker) private var showDatePicker
+    @Default(.gestureSensitivity) private var gestureSensitivity
+    /// A swipe pages once; cleared when the fingers lift, as on the tab bar.
+    @State private var swipeHandled = false
 
     private let calendar = Calendar.current
 
@@ -761,6 +765,18 @@ struct StandaloneCalendarView: View {
                 }
                 .frame(height: pickerViewportHeight, alignment: .top)
                 .clipped()
+                // Two-finger swipe over the date grid pages the visible
+                // range, like the chevron buttons in the header (#979).
+                // Scoped to the grid, so swipes elsewhere keep their meaning.
+                .background {
+                    Color.clear
+                        .scrollPanGesture(direction: .left) { translation, phase in
+                            handleCalendarSwipe(direction: 1, translation: translation, phase: phase)
+                        }
+                        .scrollPanGesture(direction: .right) { translation, phase in
+                            handleCalendarSwipe(direction: -1, translation: translation, phase: phase)
+                        }
+                }
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
@@ -876,6 +892,19 @@ struct StandaloneCalendarView: View {
         .padding(2)
         .background(Capsule().fill(Color.white.opacity(0.06)))
         .fixedSize()
+    }
+
+    /// One page per swipe, using the same sensitivity as the other gestures.
+    /// Fingers moving left show the next range, right the previous, matching
+    /// the media skip gestures.
+    private func handleCalendarSwipe(direction: Int, translation: CGFloat, phase: NSEvent.Phase) {
+        if phase == .ended {
+            swipeHandled = false
+            return
+        }
+        guard !swipeHandled, translation > gestureSensitivity else { return }
+        swipeHandled = true
+        page(by: direction)
     }
 
     /// Step the visible range by the mode's own unit, so the buttons move a
