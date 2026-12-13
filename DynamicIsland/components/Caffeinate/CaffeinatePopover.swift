@@ -27,6 +27,13 @@ import SwiftUI
 struct CaffeinatePopover: View {
     @ObservedObject private var caffeinateManager = CaffeinateManager.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Yellow vanishes on the light window-background scrim, so the active
+    /// state uses orange there and yellow on dark.
+    private var activeTint: Color {
+        colorScheme == .dark ? .yellow : .orange
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -77,7 +84,7 @@ struct CaffeinatePopover: View {
     private var header: some View {
         HStack {
             Image(systemName: caffeinateManager.isActive ? "cup.and.saucer.fill" : "cup.and.saucer")
-                .foregroundStyle(caffeinateManager.isActive ? .yellow : Color.primary.opacity(0.75))
+                .foregroundStyle(caffeinateManager.isActive ? activeTint : Color.primary.opacity(0.75))
             VStack(alignment: .leading, spacing: 1) {
                 Text("Keep Awake")
                     .font(.system(size: 13, weight: .semibold))
@@ -119,7 +126,7 @@ struct CaffeinatePopover: View {
                 if isRunning {
                     Image(systemName: "checkmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.yellow)
+                        .foregroundStyle(activeTint)
                 }
             }
             .contentShape(Rectangle())
