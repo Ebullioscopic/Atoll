@@ -725,7 +725,7 @@ struct ScreenshotOptionsPopover: View {
 // MARK: - Screenshot Option Button
 struct ScreenshotOptionButton: View {
     let type: ScreenshotSnippingTool.ScreenshotType
-    let description: String
+    let description: LocalizedStringKey
     let onTap: (ScreenshotSnippingTool.ScreenshotType) -> Void
     
     var body: some View {

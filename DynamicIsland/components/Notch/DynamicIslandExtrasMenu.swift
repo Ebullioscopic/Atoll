@@ -21,7 +21,7 @@ import SwiftUI
 struct DynamicIslandLargeButtons: View {
     var action: () -> Void
     var icon: Image
-    var title: String
+    var title: LocalizedStringKey
     var body: some View {
         Button (
             action:action,

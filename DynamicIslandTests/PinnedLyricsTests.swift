@@ -310,6 +310,72 @@ final class LyricsProviderFallbackTests: XCTestCase {
         XCTAssertEqual(result.availability, .unavailable)
         XCTAssertTrue(result.lines.isEmpty)
     }
+
+    // MARK: Word timing
+
+    private let wordTimed = LyricsResolution(lines: [
+        LyricLine(timestamp: 1, text: "a b", words: [
+            LyricWord(text: "a ", start: 1, end: 1.5),
+            LyricWord(text: "b", start: 1.5, end: 2),
+        ]),
+    ])
+
+    func testWordTimingOffByDefaultDoesNotAskFallbackForLineTimedLyrics() async {
+        // With the setting off, a line-timed primary hit must not reach the
+        // fallback: that would be a NetEase request main never made.
+        var asked = false
+        let result = await LyricsProviderFallback.resolve(
+            primary: { self.sung },
+            fallback: {
+                asked = true
+                return self.wordTimed
+            }
+        )
+        XCTAssertFalse(asked)
+        XCTAssertFalse(result.hasWordTiming)
+    }
+
+    func testPreferringWordTimingTakesWordTimedFallback() async {
+        let result = await LyricsProviderFallback.resolve(
+            primary: { self.sung },
+            fallback: { self.wordTimed },
+            prefersWordTiming: true
+        )
+        XCTAssertTrue(result.hasWordTiming)
+    }
+
+    func testPreferringWordTimingKeepsPrimaryWhenFallbackOnlyTimesLines() async {
+        let lineTimed = LyricsResolution(lines: [LyricLine(timestamp: 1, text: "other")])
+        let result = await LyricsProviderFallback.resolve(
+            primary: { self.sung },
+            fallback: { lineTimed },
+            prefersWordTiming: true
+        )
+        XCTAssertEqual(result.lines.map(\.text), ["a"])
+    }
+
+    func testPreferringWordTimingKeepsPrimaryWhenFallbackFails() async {
+        let result = await LyricsProviderFallback.resolve(
+            primary: { self.sung },
+            fallback: { throw Transport() },
+            prefersWordTiming: true
+        )
+        XCTAssertEqual(result.lines.map(\.text), ["a"])
+    }
+
+    func testPreferringWordTimingDoesNotAskFallbackForInstrumental() async {
+        var asked = false
+        let result = await LyricsProviderFallback.resolve(
+            primary: { LyricsResolution(instrumental: true) },
+            fallback: {
+                asked = true
+                return self.wordTimed
+            },
+            prefersWordTiming: true
+        )
+        XCTAssertEqual(result.availability, .instrumental)
+        XCTAssertFalse(asked)
+    }
 }
 
 
@@ -360,6 +426,10 @@ final class LyricsRecordingIdentityTests: XCTestCase {
         // cached lyrics for the same title and length must not answer for it.
         XCTAssertNotEqual(key(214), key(214, source: "com.apple.Music"))
         XCTAssertNotEqual(key(0), key(0, source: "com.apple.Music"))
+    }
+
+    func testWordTimingIsOptIn() {
+        XCTAssertFalse(Defaults.Keys.preferWordTimedLyrics.defaultValue)
     }
 
     func testDurationOnlyChangeDoesNotReuseInstrumentalCache() {

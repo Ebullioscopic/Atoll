@@ -325,17 +325,17 @@ private enum SpotifyAuthError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidRequest:
-            return "Unable to build the Spotify token request."
+            return String(localized: "Unable to build the Spotify token request.")
         case .invalidServerResponse:
-            return "Spotify returned an invalid response."
+            return String(localized: "Spotify returned an invalid response.")
         case .invalidTokenResponse:
-            return "Spotify did not return a usable access token."
+            return String(localized: "Spotify did not return a usable access token.")
         case .invalidSecretMaterial:
-            return "The Spotify TOTP secret could not be decoded."
+            return String(localized: "The Spotify TOTP secret could not be decoded.")
         case .missingSecrets:
-            return "No valid Spotify TOTP secret was found."
+            return String(localized: "No valid Spotify TOTP secret was found.")
         case let .httpFailure(statusCode):
-            return "Spotify token request failed with HTTP \(statusCode)."
+            return String(localized: "Spotify token request failed with HTTP \(statusCode).")
         case let .serverError(message):
             return message
         }
