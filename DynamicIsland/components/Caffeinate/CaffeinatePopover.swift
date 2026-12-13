@@ -52,6 +52,7 @@ struct CaffeinatePopover: View {
                     dismiss()
                 } label: {
                     Text("Turn Off")
+                        .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity)
                 }
                 .controlSize(.large)
@@ -60,21 +61,30 @@ struct CaffeinatePopover: View {
         .padding(16)
         .frame(width: 240)
         .background(
-            VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
-                .cornerRadius(12)
+            ZStack {
+                VisualEffectView(material: .hudWindow, blendingMode: .behindWindow)
+                // hudWindow alone is translucent enough that legibility varies
+                // with whatever is behind the popover. An adaptive, mostly
+                // opaque scrim keeps primary/secondary label contrast stable
+                // in both light and dark mode regardless of the wallpaper.
+                Color(nsColor: .windowBackgroundColor)
+                    .opacity(0.82)
+            }
+            .cornerRadius(12)
         )
     }
 
     private var header: some View {
         HStack {
             Image(systemName: caffeinateManager.isActive ? "cup.and.saucer.fill" : "cup.and.saucer")
-                .foregroundStyle(caffeinateManager.isActive ? .yellow : .secondary)
+                .foregroundStyle(caffeinateManager.isActive ? .yellow : Color.primary.opacity(0.75))
             VStack(alignment: .leading, spacing: 1) {
                 Text("Keep Awake")
                     .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
                 Text(statusText)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary.opacity(0.75))
                     // A countdown that reflows the popover every second is
                     // distracting, so the row keeps a fixed baseline.
                     .monospacedDigit()
@@ -104,6 +114,7 @@ struct CaffeinatePopover: View {
         } label: {
             HStack {
                 Text(duration.displayName)
+                    .foregroundStyle(.primary)
                 Spacer()
                 if isRunning {
                     Image(systemName: "checkmark")
