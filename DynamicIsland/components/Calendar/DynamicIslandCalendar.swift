@@ -499,6 +499,7 @@ struct StandaloneCalendarView: View {
     @Default(.calendarViewMode) private var mode
     @Default(.showCalendarDatePicker) private var showDatePicker
     @Default(.gestureSensitivity) private var gestureSensitivity
+    @Default(.enableGestures) private var enableGestures
     /// A swipe pages once; cleared when the fingers lift, as on the tab bar.
     @State private var swipeHandled = false
 
@@ -902,7 +903,7 @@ struct StandaloneCalendarView: View {
             swipeHandled = false
             return
         }
-        guard !swipeHandled, translation > gestureSensitivity else { return }
+        guard enableGestures, !swipeHandled, translation > gestureSensitivity else { return }
         swipeHandled = true
         page(by: direction)
     }
