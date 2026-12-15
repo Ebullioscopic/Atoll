@@ -764,10 +764,10 @@
       "id": "openai/gpt-5.6-sol",
       "name": "OpenAI: GPT-5.6 Sol",
       "pricing": {
-        "prompt": "0.0000055",
-        "completion": "0.000033",
-        "cache_read": "0.00000055",
-        "cache_write": "0.000006875"
+        "prompt": "0.000005",
+        "completion": "0.00003",
+        "cache_read": "0.0000005",
+        "cache_write": "0.00000625"
       }
     },
     {
@@ -1011,5 +1011,5 @@
       }
     }
   ],
-  "last_updated": "2026-12-14T00:05:47Z"
+  "last_updated": "2026-12-15T00:04:56Z"
 }
