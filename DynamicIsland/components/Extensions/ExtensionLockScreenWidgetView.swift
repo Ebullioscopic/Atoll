@@ -289,17 +289,18 @@ struct ExtensionWidgetElementView: View {
 struct ExtensionWebContentView: NSViewRepresentable {
     let descriptor: AtollWidgetWebContentDescriptor
     let allowInteraction: Bool
-    /// Radius applied to the WKWebView's own layer. SwiftUI's clipShape only
-    /// clips the hosting layer; an embedded WKWebView is an AppKit subview and
-    /// can paint past the tab's rounded corners. A matching layer clip keeps
-    /// web content inside the same continuous corner as the surrounding tab.
+    /// Radius applied to the AppKit container that hosts the WKWebView.
+    /// SwiftUI's clipShape only clips the hosting layer; an embedded WKWebView
+    /// is an AppKit subview and can paint past the tab's rounded corners.
+    /// Masking the parent NSView layer clips the whole web view, including its
+    /// remote content layer.
     var clipRadius: CGFloat? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(descriptor: descriptor)
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> RoundedWebViewContainer {
         let configuration = WKWebViewConfiguration()
         configuration.suppressesIncrementalRendering = false
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -307,17 +308,19 @@ struct ExtensionWebContentView: NSViewRepresentable {
         webView.allowInteraction = allowInteraction
         webView.navigationDelegate = context.coordinator
         webView.wantsLayer = true
-        applyClip(to: webView)
         applyConfiguration(descriptor, to: webView)
         context.coordinator.lastHTML = descriptor.html
         webView.loadHTMLString(descriptor.html, baseURL: nil)
-        return webView
+        let container = RoundedWebViewContainer(webView: webView)
+        container.clipRadius = clipRadius ?? 0
+        return container
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ container: RoundedWebViewContainer, context: Context) {
+        let webView = container.webView
         context.coordinator.descriptor = descriptor
         webView.navigationDelegate = context.coordinator
-        applyClip(to: webView)
+        container.clipRadius = clipRadius ?? 0
         applyConfiguration(descriptor, to: webView)
         if let configurableView = webView as? ConfigurableWKWebView {
             configurableView.allowInteraction = allowInteraction
@@ -338,17 +341,6 @@ struct ExtensionWebContentView: NSViewRepresentable {
             let fallbackColor = descriptor.backgroundColor?.nsColor ?? NSColor.windowBackgroundColor
             webView.layer?.backgroundColor = fallbackColor.cgColor
         }
-    }
-
-    private func applyClip(to webView: WKWebView) {
-        guard let radius = clipRadius, radius > 0 else {
-            webView.layer?.masksToBounds = false
-            webView.layer?.cornerRadius = 0
-            return
-        }
-        webView.layer?.masksToBounds = true
-        webView.layer?.cornerRadius = radius
-        webView.layer?.cornerCurve = .continuous
     }
 
     private final class ConfigurableWKWebView: WKWebView {
@@ -410,6 +402,60 @@ struct ExtensionWebContentView: NSViewRepresentable {
                 return false
             }
             return value
+        }
+    }
+}
+
+/// AppKit-level clipping container for a WKWebView. SwiftUI clipShape does not
+/// reliably clip embedded NSViews, and WKWebView renders its content in a
+/// remote layer; masking the parent layer is what actually trims the web
+/// surface to the tab's rounded rectangle.
+final class RoundedWebViewContainer: NSView {
+    let webView: WKWebView
+    private let maskLayer = CAShapeLayer()
+
+    var clipRadius: CGFloat = 0 {
+        didSet {
+            guard clipRadius != oldValue else { return }
+            needsLayout = true
+            updateMask()
+        }
+    }
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+        wantsLayer = true
+        maskLayer.fillColor = NSColor.black.cgColor
+        maskLayer.fillRule = .nonZero
+        webView.autoresizingMask = [.width, .height]
+        addSubview(webView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        webView.frame = bounds
+        updateMask()
+    }
+
+    private func updateMask() {
+        guard clipRadius > 0, bounds.width > 0, bounds.height > 0 else {
+            layer?.mask = nil
+            return
+        }
+        maskLayer.frame = bounds
+        maskLayer.path = CGPath(
+            roundedRect: bounds,
+            cornerWidth: clipRadius,
+            cornerHeight: clipRadius,
+            transform: nil
+        )
+        if layer?.mask !== maskLayer {
+            layer?.mask = maskLayer
         }
     }
 }
