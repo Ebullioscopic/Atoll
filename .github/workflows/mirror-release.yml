@@ -68,11 +68,12 @@ jobs:
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           mkdir -p release-assets
 
           gh release download \
-            "${{ github.event.release.tag_name }}" \
+            "$RELEASE_TAG" \
             --repo "${{ github.repository }}" \
             --dir release-assets
 
@@ -82,10 +83,10 @@ jobs:
 
       - name: Save release notes
         if: github.event_name == 'release'
+        env:
+          RELEASE_BODY: ${{ github.event.release.body }}
         run: |
-          cat > release_notes.md <<'EOF'
-          ${{ github.event.release.body }}
-          EOF
+          printf '%s\n' "$RELEASE_BODY" > release_notes.md
 
       ####################################################################
       # Create or update release
@@ -95,12 +96,13 @@ jobs:
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.ORG_REPO_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
-          TAG="${{ github.event.release.tag_name }}"
-
           # Determine if this is a pre-release
           PRERELEASE_FLAG=""
-          if [ "${{ github.event.release.prerelease }}" = "true" ]; then
+          if [ "$RELEASE_PRERELEASE" = "true" ]; then
             PRERELEASE_FLAG="--prerelease"
           fi
 
@@ -113,7 +115,7 @@ jobs:
 
             gh release create "$TAG" \
               --repo Atoll-Labs/Atoll \
-              --title "${{ github.event.release.name }}" \
+              --title "$RELEASE_NAME" \
               --notes-file release_notes.md \
               $PRERELEASE_FLAG
 
@@ -123,11 +125,13 @@ jobs:
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.ORG_REPO_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_NAME: ${{ github.event.release.name }}
         run: |
           gh release edit \
-            "${{ github.event.release.tag_name }}" \
+            "$RELEASE_TAG" \
             --repo Atoll-Labs/Atoll \
-            --title "${{ github.event.release.name }}" \
+            --title "$RELEASE_NAME" \
             --notes-file release_notes.md
 
       ####################################################################
@@ -138,6 +142,7 @@ jobs:
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.ORG_REPO_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           shopt -s nullglob
 
@@ -145,7 +150,7 @@ jobs:
 
           if [ ${#files[@]} -gt 0 ]; then
             gh release upload \
-              "${{ github.event.release.tag_name }}" \
+              "$RELEASE_TAG" \
               release-assets/* \
               --repo Atoll-Labs/Atoll \
               --clobber
