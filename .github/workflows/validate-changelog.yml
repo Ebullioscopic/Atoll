@@ -6,6 +6,9 @@ on:
       - dev
     types: [opened, synchronize, reopened]
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     name: Validate CHANGELOG.md
@@ -16,6 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Check CHANGELOG.md was modified
         id: changelog_check
