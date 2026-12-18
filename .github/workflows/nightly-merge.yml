@@ -19,7 +19,7 @@ jobs:
 
     steps:
       - name: Checkout nightly branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           ref: nightly
           fetch-depth: 0

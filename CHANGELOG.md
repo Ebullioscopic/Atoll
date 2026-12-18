@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
 - **Notch:** The collapsed calendar date stays on one line in languages where it is longer, such as French, and the HUD label shrinks slightly before it is cut off. (#976)
 
+### Security
+- **CI:** The release mirror passes release names and notes to its scripts as data instead of shell text, the build and changelog checks run with a read-only token, and the workflow actions are locked to exact commits in `.github/workflows/actions.lock`.
+
 ## [3.0.1] - 2026-11-30
 
 ### Fixed
