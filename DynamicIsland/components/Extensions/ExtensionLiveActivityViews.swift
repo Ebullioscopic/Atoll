@@ -298,13 +298,15 @@ struct ExtensionNotchExperienceTabView: View {
                     if clipsWebContent {
                         ExtensionWebContentView(
                             descriptor: webDescriptor,
-                            allowInteraction: allowInteractiveWebViews
+                            allowInteraction: allowInteractiveWebViews,
+                            clipRadius: 16
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     } else {
                         ExtensionWebContentView(
                             descriptor: webDescriptor,
-                            allowInteraction: allowInteractiveWebViews
+                            allowInteraction: allowInteractiveWebViews,
+                            clipRadius: 22
                         )
                     }
                 }
@@ -465,7 +467,8 @@ struct ExtensionMinimalisticExperienceView: View {
                         if let webDescriptor = configuration.webContent {
                             ExtensionWebContentView(
                                 descriptor: webDescriptor,
-                                allowInteraction: interactiveWebViewsEnabled
+                                allowInteraction: interactiveWebViewsEnabled,
+                                clipRadius: 16
                             )
                             .frame(height: webDescriptor.preferredHeight)
                             .frame(maxWidth: webDescriptor.maximumContentWidth ?? .infinity)

@@ -289,6 +289,11 @@ struct ExtensionWidgetElementView: View {
 struct ExtensionWebContentView: NSViewRepresentable {
     let descriptor: AtollWidgetWebContentDescriptor
     let allowInteraction: Bool
+    /// Radius applied to the WKWebView's own layer. SwiftUI's clipShape only
+    /// clips the hosting layer; an embedded WKWebView is an AppKit subview and
+    /// can paint past the tab's rounded corners. A matching layer clip keeps
+    /// web content inside the same continuous corner as the surrounding tab.
+    var clipRadius: CGFloat? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(descriptor: descriptor)
@@ -302,6 +307,7 @@ struct ExtensionWebContentView: NSViewRepresentable {
         webView.allowInteraction = allowInteraction
         webView.navigationDelegate = context.coordinator
         webView.wantsLayer = true
+        applyClip(to: webView)
         applyConfiguration(descriptor, to: webView)
         context.coordinator.lastHTML = descriptor.html
         webView.loadHTMLString(descriptor.html, baseURL: nil)
@@ -311,6 +317,7 @@ struct ExtensionWebContentView: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.descriptor = descriptor
         webView.navigationDelegate = context.coordinator
+        applyClip(to: webView)
         applyConfiguration(descriptor, to: webView)
         if let configurableView = webView as? ConfigurableWKWebView {
             configurableView.allowInteraction = allowInteraction
@@ -331,6 +338,17 @@ struct ExtensionWebContentView: NSViewRepresentable {
             let fallbackColor = descriptor.backgroundColor?.nsColor ?? NSColor.windowBackgroundColor
             webView.layer?.backgroundColor = fallbackColor.cgColor
         }
+    }
+
+    private func applyClip(to webView: WKWebView) {
+        guard let radius = clipRadius, radius > 0 else {
+            webView.layer?.masksToBounds = false
+            webView.layer?.cornerRadius = 0
+            return
+        }
+        webView.layer?.masksToBounds = true
+        webView.layer?.cornerRadius = radius
+        webView.layer?.cornerCurve = .continuous
     }
 
     private final class ConfigurableWKWebView: WKWebView {
