@@ -861,7 +861,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .dropFirst()
             .sink { [weak self] _ in
                 DispatchQueue.main.async {
-                    guard let self, self.coordinator.currentView == .extensionExperience else { return }
+                    guard let self,
+                          self.coordinator.currentView == .extensionExperience
+                            || (self.coordinator.currentView == .home && Defaults[.enableMinimalisticUI])
+                    else { return }
                     self.updateWindowSizeForTabSwitch()
                 }
             }
@@ -876,7 +879,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .removeDuplicates()
             .sink { [weak self] _ in
                 DispatchQueue.main.async {
-                    guard let self, self.coordinator.currentView == .extensionExperience else { return }
+                    guard let self,
+                          self.coordinator.currentView == .extensionExperience
+                            || (self.coordinator.currentView == .home && Defaults[.enableMinimalisticUI])
+                    else { return }
                     self.updateWindowSizeForTabSwitch()
                 }
             }

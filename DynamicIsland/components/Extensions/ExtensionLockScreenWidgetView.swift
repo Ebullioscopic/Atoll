@@ -412,7 +412,7 @@ struct ExtensionWebContentView: NSViewRepresentable {
 /// surface to the tab's rounded rectangle.
 final class RoundedWebViewContainer: NSView {
     let webView: WKWebView
-    private let maskLayer = CAShapeLayer()
+    private let maskLayer = CALayer()
 
     var clipRadius: CGFloat = 0 {
         didSet {
@@ -426,8 +426,8 @@ final class RoundedWebViewContainer: NSView {
         self.webView = webView
         super.init(frame: .zero)
         wantsLayer = true
-        maskLayer.fillColor = NSColor.black.cgColor
-        maskLayer.fillRule = .nonZero
+        maskLayer.backgroundColor = NSColor.black.cgColor
+        maskLayer.isOpaque = false
         webView.autoresizingMask = [.width, .height]
         addSubview(webView)
     }
@@ -442,21 +442,42 @@ final class RoundedWebViewContainer: NSView {
         updateMask()
     }
 
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateMask()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateMask()
+    }
+
+    /// Keep the old `ConfigurableWKWebView.hitTest` contract: when interaction
+    /// is disabled the web view returns nil so the click falls through to
+    /// SwiftUI. `NSView.hitTest` would otherwise fall back to this container
+    /// itself and swallow the first click.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+
     private func updateMask() {
         guard clipRadius > 0, bounds.width > 0, bounds.height > 0 else {
             layer?.mask = nil
             return
         }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         maskLayer.frame = bounds
-        maskLayer.path = CGPath(
-            roundedRect: bounds,
-            cornerWidth: clipRadius,
-            cornerHeight: clipRadius,
-            transform: nil
-        )
+        maskLayer.cornerRadius = clipRadius
+        maskLayer.cornerCurve = .continuous
+        maskLayer.contentsScale = window?.backingScaleFactor
+            ?? NSScreen.main?.backingScaleFactor
+            ?? 2
         if layer?.mask !== maskLayer {
             layer?.mask = maskLayer
         }
+        CATransaction.commit()
     }
 }
 

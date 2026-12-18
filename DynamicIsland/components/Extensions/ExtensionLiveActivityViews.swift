@@ -294,19 +294,22 @@ struct ExtensionNotchExperienceTabView: View {
                 .accessibilityIdentifier("extension-notch-section-\(payload.descriptor.id)-\(index)")
             }
             if let webDescriptor = configuration.webContent {
+                let webClipRadius: CGFloat? = clipsWebContent
+                    ? 16
+                    : (configuration.sections.isEmpty && configuration.footnote == nil ? 22 : nil)
                 Group {
                     if clipsWebContent {
                         ExtensionWebContentView(
                             descriptor: webDescriptor,
                             allowInteraction: allowInteractiveWebViews,
-                            clipRadius: 16
+                            clipRadius: webClipRadius
                         )
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     } else {
                         ExtensionWebContentView(
                             descriptor: webDescriptor,
                             allowInteraction: allowInteractiveWebViews,
-                            clipRadius: 22
+                            clipRadius: webClipRadius
                         )
                     }
                 }
