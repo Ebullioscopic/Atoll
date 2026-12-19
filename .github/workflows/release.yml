@@ -48,13 +48,13 @@ jobs:
       # ─────────────────────────────────────────────────────────────────
       - name: Generate GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v2.2.2
         with:
           app-id: ${{ secrets.APP_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
@@ -162,7 +162,7 @@ jobs:
       # 4. Select Xcode
       # ─────────────────────────────────────────────────────────────────
       - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: maxim-lobanov/setup-xcode@v1.7.0
         with:
           xcode-version: latest-stable
 
