@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Timer:** The Timer tab is only as tall as its presets need, without the empty band under them.
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
 - **Notch:** The collapsed calendar date stays on one line in languages where it is longer, such as French, and the HUD label shrinks slightly before it is cut off. (#976)
+- **Calendar:** A two-finger swipe over the date grid pages to the previous or next week (or month, or three days, in those views), as the header arrows do. (#979)
 
 ## [3.0.1] - 2026-11-30
 
