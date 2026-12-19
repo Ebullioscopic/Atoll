@@ -202,6 +202,9 @@ struct ContentView: View {
     
 
     @State private var hoverTask: Task<Void, Never>?
+    /// A hover exit found an extension holding this notch open and left it open;
+    /// only then does the end of the hold get to close it.
+    @State private var hoverExitDeferredByExtension = false
     @State private var isHovering: Bool = false
     @State private var lastHapticTime: Date = Date()
     @State private var hoverClickMonitor: Any?
@@ -793,6 +796,7 @@ struct ContentView: View {
                 if newState == .closed {
                     removeStickyTerminalClickMonitor()
                     stopRetainedHoverExitWatchdog()
+                    hoverExitDeferredByExtension = false
                 } else {
                     // Install the outside-click monitor for terminal opens that don't
                     // change `currentView` (e.g. shortcut re-opening with the terminal
@@ -827,6 +831,11 @@ struct ContentView: View {
                     if vm.notchState == .open && !isHovering && !shouldPreventAutoClose() {
                         vm.close()
                     }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .extensionNotchAutoCloseHoldsDidEnd)) { _ in
+                runAfter(0.1) {
+                    recheckHoverAfterExtensionHold()
                 }
             }
             .onChange(of: coordinator.sneakPeek.show) { _, sneakPeekShowing in
@@ -2332,6 +2341,9 @@ struct ContentView: View {
         stopHiddenEdgeHoverPolling()
         stopFullscreenPointerMonitor()
         stopRetainedHoverExitWatchdog()
+        // The window can go away with the notch still open (toggling "show on all
+        // displays" does not close it first), which would leave it counted as open.
+        ExtensionNotchAutoCloseManager.shared.notchDidClose(vm)
         cancelMusicControlWindowSync()
         hideMusicControlWindow()
         cancelMusicControlVisibilityTimer()
@@ -2546,6 +2558,7 @@ struct ContentView: View {
 
         if hovering {
             stopRetainedHoverExitWatchdog()
+            hoverExitDeferredByExtension = false
             withAnimation(.bouncy.speed(1.2)) {
                 isHovering = true
             }
@@ -2594,6 +2607,29 @@ struct ContentView: View {
         }
     }
 
+    /// An extension stopped holding the notch open (say, its menu closed). The
+    /// hover exit it suppressed has already been handled, and AppKit may not
+    /// report the cursor coming back, so decide by where the cursor is now: off
+    /// the panel finishes the exit, on it hands over to the retained-exit
+    /// watchdog, which closes once the cursor really leaves.
+    ///
+    /// Only a notch whose exit the hold actually deferred is touched: another
+    /// display's notch, or one opened by shortcut that the cursor never left,
+    /// stays as it is.
+    private func recheckHoverAfterExtensionHold() {
+        guard hoverExitDeferredByExtension else { return }
+        guard vm.notchState == .open, !shouldPreventAutoClose() else { return }
+        hoverExitDeferredByExtension = false
+        if shouldRetainHoverExit() {
+            startRetainedHoverExitWatchdog()
+        } else {
+            hoverTask?.cancel()
+            stopRetainedHoverExitWatchdog()
+            stopHoverClickMonitor()
+            finishHoverExit()
+        }
+    }
+
     private func finishHoverExit() {
         withAnimation(.bouncy.speed(1.2)) {
             isHovering = false
@@ -2607,6 +2643,10 @@ struct ContentView: View {
             // Re-sync monitor state through one code path to avoid
             // monitor lifecycle races between hover and state updates.
             syncStickyTerminalOutsideClickMonitor()
+        }
+
+        if vm.notchState == .open && ExtensionNotchAutoCloseManager.shared.isSuppressingAutoClose {
+            hoverExitDeferredByExtension = true
         }
     }
 
@@ -2774,7 +2814,7 @@ struct ContentView: View {
         // Without this, the hover-exit timer closes the panel mid-drag, tearing
         // down the NSView that is acting as the drag source and cancelling the
         // session — an independent second cause of "drag-out doesn't work".
-        coordinator.firstLaunch || hasAnyActivePopovers() || vm.isAutoCloseSuppressed || ShelfSelectionModel.shared.isDragging || ClipboardManager.shared.isDraggingItem || SharingStateManager.shared.preventNotchClose || (Defaults[.terminalStickyMode] && coordinator.currentView == .terminal)
+        coordinator.firstLaunch || hasAnyActivePopovers() || vm.isAutoCloseSuppressed || ShelfSelectionModel.shared.isDragging || ClipboardManager.shared.isDraggingItem || SharingStateManager.shared.preventNotchClose || ExtensionNotchAutoCloseManager.shared.isSuppressingAutoClose || (Defaults[.terminalStickyMode] && coordinator.currentView == .terminal)
     }
     
     // Helper to prevent rapid haptic feedback

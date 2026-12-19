@@ -224,7 +224,7 @@ private struct FullScreenLyricsOverlayContent: View {
     let fontSize: CGFloat
 
     private var isPlaceholder: Bool {
-        text == "Loading lyrics..." || text == "No lyrics found"
+        text == String(localized: "Loading lyrics...") || text == String(localized: "No lyrics found")
     }
 
     var body: some View {

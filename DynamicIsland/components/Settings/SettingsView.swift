@@ -357,6 +357,11 @@ private enum SettingsSearchIndex {
         // scrolls to nothing for anyone who has not turned them on yet -- which
         // is everyone, by default.
         SettingsSearchEntry(tab: .media, title: "Lyric highlight", keywords: ["lyrics", "highlight", "sweep", "gradient", "solid", "karaoke", "animation"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+        // Targets the lyrics toggle: the timing toggle only exists while
+        // lyrics are on, so pointing at it would find nothing to scroll to.
+        SettingsSearchEntry(tab: .media, title: "Word-by-word timing", keywords: ["lyrics", "word", "syllable", "karaoke", "netease", "yrc", "timing"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+        // Same as above: the cache controls only exist while lyrics are on.
+        SettingsSearchEntry(tab: .media, title: "Lyrics cache", keywords: ["lyrics", "cache", "disk", "storage", "offline", "clear"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
         SettingsSearchEntry(tab: .media, title: "Side lyrics width", keywords: ["lyrics", "width", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics width")),
         SettingsSearchEntry(tab: .media, title: "Side lyrics horizontal offset", keywords: ["lyrics", "offset", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics horizontal offset")),
         SettingsSearchEntry(tab: .media, title: "Show live canvas in Dynamic Island", keywords: ["canvas", "live canvas", "album art", "dynamic island", "spotify canvas"], highlightID: SettingsTab.media.highlightID(for: "Show live canvas in Dynamic Island")),
@@ -3333,6 +3338,8 @@ struct Media: View {
     @Default(.showCalendar) private var showCalendar
     @Default(.enableLyrics) private var enableLyrics
     @Default(.pinLyricsWhenClosed) private var pinLyricsWhenClosed
+    @Default(.lyricsCacheLimitMB) private var lyricsCacheLimitMB
+    @State private var lyricsCacheUsage: Int64?
     @Default(.pinnedLyricContext) private var pinnedLyricContext
     @Default(.lyricHighlightStyle) private var lyricHighlightStyle
     @Default(.lyricsPanelWidth) private var lyricsPanelWidth
@@ -3596,6 +3603,71 @@ struct Media: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .settingsHighlight(id: highlightID("Lyric highlight"))
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Defaults.Toggle(key: .preferWordTimedLyrics) {
+                            Text("Word-by-word timing")
+                        }
+
+                        Text("When LRCLIB only times each line, also asks NetEase Cloud Music for lyrics timed word by word, so the Sweep highlight follows the singing. While this is on, the title and artist of those tracks are sent to NetEase. NetEase is always asked when LRCLIB has no lyrics.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .settingsHighlight(id: highlightID("Word-by-word timing"))
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Stepper(value: $lyricsCacheLimitMB, in: 0...2_000, step: 10) {
+                            HStack {
+                                Text("Lyrics cache")
+                                Spacer()
+                                Text(lyricsCacheLimitMB == 0 ? String(localized: "Off") : "\(lyricsCacheLimitMB) MB")
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+
+                        HStack {
+                            Text(lyricsCacheUsage.map {
+                                String(localized: "In use: \(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file))")
+                            } ?? " ")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Button("Clear") {
+                                Task {
+                                    await LyricsDiskCache.shared.removeAll()
+                                    lyricsCacheUsage = await LyricsDiskCache.shared.size()
+                                }
+                            }
+                            .disabled((lyricsCacheUsage ?? 0) == 0)
+                        }
+                        .task(id: lyricsCacheLimitMB) {
+                            // Read after the limit settles, so a lowered limit
+                            // shows what is left once the oldest lyrics are gone.
+                            try? await Task.sleep(for: .milliseconds(300))
+                            lyricsCacheUsage = await LyricsDiskCache.shared.size()
+                        }
+                        // Lyrics stored or trimmed while the pane is open change
+                        // the space in use, and whether there is anything to clear.
+                        .onReceive(
+                            NotificationCenter.default
+                                .publisher(for: LyricsDiskCache.didChangeNotification)
+                                .receive(on: RunLoop.main)
+                        ) { _ in
+                            Task {
+                                lyricsCacheUsage = await LyricsDiskCache.shared.size()
+                            }
+                        }
+
+                        Text("Keeps the lyrics of tracks already played on this Mac, so they show at once the next time, after a relaunch too, without being looked up again. When the cache is full, the lyrics used longest ago make room. Set to Off to keep none.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .settingsHighlight(id: highlightID("Lyrics cache"))
                 }
 
                 if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {

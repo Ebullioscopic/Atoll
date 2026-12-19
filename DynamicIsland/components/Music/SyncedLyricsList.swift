@@ -149,7 +149,7 @@ struct SyncedLyricsStyle {
     /// than the faded `unsung` the sweep leaves behind it.
     var tint: Color = .white
     /// Shown when the track has no synced lyrics at all.
-    var placeholder: String = "Show lyrics here"
+    var placeholder: String = String(localized: "Show lyrics here")
 }
 
 struct SyncedLyricsList: View {

@@ -276,6 +276,11 @@ struct LyricsResolution {
         }
     }
 
+    /// Whether any line carries its own word timing.
+    var hasWordTiming: Bool {
+        lines.contains { $0.words != nil }
+    }
+
     static func lrclib(_ result: [String: Any]) -> LyricsResolution {
         if result["instrumental"] as? Bool == true {
             return LyricsResolution(instrumental: true)
@@ -292,10 +297,14 @@ struct LyricsResolution {
 /// catalogue: neither produced words, so the fallback still has to run.
 /// Folding both calls into one `do` meant a transport failure skipped the
 /// only provider that had the track, and the catch showed "No lyrics found".
+///
+/// With `prefersWordTiming`, a primary result timed only by line also asks the
+/// fallback, and takes its lyrics when they are timed word by word.
 enum LyricsProviderFallback {
     static func resolve(
         primary: () async throws -> LyricsResolution,
-        fallback: () async throws -> LyricsResolution
+        fallback: () async throws -> LyricsResolution,
+        prefersWordTiming: Bool = false
     ) async -> LyricsResolution {
         let primaryResult: LyricsResolution
         do {
@@ -304,7 +313,16 @@ enum LyricsProviderFallback {
             print("Failed to fetch lyrics: \(error)")
             primaryResult = LyricsResolution()
         }
-        guard !Task.isCancelled, primaryResult.availability == .unavailable else {
+        guard !Task.isCancelled else { return primaryResult }
+
+        if prefersWordTiming, primaryResult.availability == .timed, !primaryResult.hasWordTiming {
+            if let secondary = try? await fallback(), secondary.hasWordTiming {
+                return secondary
+            }
+            return primaryResult
+        }
+
+        guard primaryResult.availability == .unavailable else {
             return primaryResult
         }
         do {

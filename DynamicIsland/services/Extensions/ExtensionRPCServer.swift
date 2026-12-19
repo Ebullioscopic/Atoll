@@ -169,8 +169,9 @@ final class ExtensionRPCServer {
             listener.cancel()
         }
         listeners.removeAll()
-        for (_, conn) in connections {
+        for (id, conn) in connections {
             conn.connection.cancel()
+            ExtensionNotchAutoCloseManager.shared.releaseHolds(connectionID: id)
         }
         connections.removeAll()
         shelfSubscribers.removeAll()
@@ -336,6 +337,7 @@ final class ExtensionRPCServer {
         switch state {
         case .failed, .cancelled:
             connections.removeValue(forKey: connID)
+            ExtensionNotchAutoCloseManager.shared.releaseHolds(connectionID: connID)
             logDiagnostics("RPC client disconnected (id: \(connID.uuidString.prefix(8)))")
         default:
             break
@@ -353,6 +355,7 @@ final class ExtensionRPCServer {
                 Task { @MainActor in
                     self.logDiagnostics("RPC receive error for \(connID.uuidString.prefix(8)): \(error.localizedDescription)")
                     self.connections.removeValue(forKey: connID)
+                    ExtensionNotchAutoCloseManager.shared.releaseHolds(connectionID: connID)
                 }
                 return
             }
@@ -393,6 +396,7 @@ final class ExtensionRPCServer {
 
         let service = ExtensionRPCService(
             bundleIdentifier: clientConn.bundleIdentifier ?? "unknown",
+            connectionID: connID,
             server: self
         )
 
