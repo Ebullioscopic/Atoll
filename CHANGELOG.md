@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Localization:** More of Atoll shows up in French: status and error messages, menu titles and several labels that were always in English now go through the string catalog, with French text for them and for strings added since #935. (#976)
 
 ### Fixed
+- **Lyrics:** When LRCLIB has the same song in several cuts, a cut as long as the playing track is now preferred over one known to be longer or shorter, so a longer video cut filed under the same album no longer wins and leaves every line late. Synced lyrics still come first, and lengths only count when both are known. (#963)
 - **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#957)
 - **Media:** Seeking or pressing back moves the progress bar and lyrics straight away, and a late report from the player no longer pulls them back to the old position. (#957)
 - **Media:** Refreshing the Apple Music track already showing keeps its catalog artwork instead of clearing it and looking it up again. (#957)
