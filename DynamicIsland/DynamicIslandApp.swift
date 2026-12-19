@@ -853,6 +853,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }.store(in: &cancellables)
 
+        // Extension tab payloads often arrive one run-loop turn after the tab
+        // becomes current. The first resize therefore resolves the base notch
+        // height, leaving the window shorter than the extension web surface.
+        // Resize again whenever the active extension payload changes.
+        ExtensionNotchExperienceManager.shared.$activeExperiences
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self,
+                          self.coordinator.currentView == .extensionExperience
+                            || (self.coordinator.currentView == .home && Defaults[.enableMinimalisticUI])
+                    else { return }
+                    self.updateWindowSizeForTabSwitch()
+                }
+            }
+            .store(in: &cancellables)
+
+        // Switching between two extension tabs keeps currentView on
+        // `.extensionExperience`, so its observer cannot see the change. The
+        // selected experience ID is the only signal that the requested notch
+        // shape height changed; resize the window for the new payload.
+        coordinator.$selectedExtensionExperienceID
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self,
+                          self.coordinator.currentView == .extensionExperience
+                            || (self.coordinator.currentView == .home && Defaults[.enableMinimalisticUI])
+                    else { return }
+                    self.updateWindowSizeForTabSwitch()
+                }
+            }
+            .store(in: &cancellables)
+
         networkConnectivityManager.$hudState
             .removeDuplicates()
             .sink { [weak self] _ in

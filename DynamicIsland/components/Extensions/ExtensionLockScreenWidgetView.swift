@@ -289,12 +289,18 @@ struct ExtensionWidgetElementView: View {
 struct ExtensionWebContentView: NSViewRepresentable {
     let descriptor: AtollWidgetWebContentDescriptor
     let allowInteraction: Bool
+    /// Radius applied to the AppKit container that hosts the WKWebView.
+    /// SwiftUI's clipShape only clips the hosting layer; an embedded WKWebView
+    /// is an AppKit subview and can paint past the tab's rounded corners.
+    /// Masking the parent NSView layer clips the whole web view, including its
+    /// remote content layer.
+    var clipRadius: CGFloat? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator(descriptor: descriptor)
     }
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeNSView(context: Context) -> RoundedWebViewContainer {
         let configuration = WKWebViewConfiguration()
         configuration.suppressesIncrementalRendering = false
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -305,12 +311,16 @@ struct ExtensionWebContentView: NSViewRepresentable {
         applyConfiguration(descriptor, to: webView)
         context.coordinator.lastHTML = descriptor.html
         webView.loadHTMLString(descriptor.html, baseURL: nil)
-        return webView
+        let container = RoundedWebViewContainer(webView: webView)
+        container.clipRadius = clipRadius ?? 0
+        return container
     }
 
-    func updateNSView(_ webView: WKWebView, context: Context) {
+    func updateNSView(_ container: RoundedWebViewContainer, context: Context) {
+        let webView = container.webView
         context.coordinator.descriptor = descriptor
         webView.navigationDelegate = context.coordinator
+        container.clipRadius = clipRadius ?? 0
         applyConfiguration(descriptor, to: webView)
         if let configurableView = webView as? ConfigurableWKWebView {
             configurableView.allowInteraction = allowInteraction
@@ -393,6 +403,81 @@ struct ExtensionWebContentView: NSViewRepresentable {
             }
             return value
         }
+    }
+}
+
+/// AppKit-level clipping container for a WKWebView. SwiftUI clipShape does not
+/// reliably clip embedded NSViews, and WKWebView renders its content in a
+/// remote layer; masking the parent layer is what actually trims the web
+/// surface to the tab's rounded rectangle.
+final class RoundedWebViewContainer: NSView {
+    let webView: WKWebView
+    private let maskLayer = CALayer()
+
+    var clipRadius: CGFloat = 0 {
+        didSet {
+            guard clipRadius != oldValue else { return }
+            needsLayout = true
+            updateMask()
+        }
+    }
+
+    init(webView: WKWebView) {
+        self.webView = webView
+        super.init(frame: .zero)
+        wantsLayer = true
+        maskLayer.backgroundColor = NSColor.black.cgColor
+        maskLayer.isOpaque = false
+        webView.autoresizingMask = [.width, .height]
+        addSubview(webView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        webView.frame = bounds
+        updateMask()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        updateMask()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateMask()
+    }
+
+    /// Keep the old `ConfigurableWKWebView.hitTest` contract: when interaction
+    /// is disabled the web view returns nil so the click falls through to
+    /// SwiftUI. `NSView.hitTest` would otherwise fall back to this container
+    /// itself and swallow the first click.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+
+    private func updateMask() {
+        guard clipRadius > 0, bounds.width > 0, bounds.height > 0 else {
+            layer?.mask = nil
+            return
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        maskLayer.frame = bounds
+        maskLayer.cornerRadius = clipRadius
+        maskLayer.cornerCurve = .continuous
+        maskLayer.contentsScale = window?.backingScaleFactor
+            ?? NSScreen.main?.backingScaleFactor
+            ?? 2
+        if layer?.mask !== maskLayer {
+            layer?.mask = maskLayer
+        }
+        CATransaction.commit()
     }
 }
 
