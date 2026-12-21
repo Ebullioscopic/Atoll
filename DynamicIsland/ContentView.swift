@@ -806,31 +806,27 @@ struct ContentView: View {
             }
             .onChange(of: vm.isBatteryPopoverActive) { _, newPopoverState in
                 runAfter(0.1) {
-                    if !newPopoverState && !isHovering && vm.notchState == .open && !shouldPreventAutoClose() {
-                        vm.close()
+                    if !newPopoverState {
+                        closeIfCursorLeftAfterSuppressorEnded()
                     }
                 }
             }
             .onChange(of: vm.isStatsPopoverActive) { _, newPopoverState in
                 runAfter(0.1) {
-                    if !newPopoverState && !isHovering && vm.notchState == .open && !shouldPreventAutoClose() {
-                        vm.close()
+                    if !newPopoverState {
+                        closeIfCursorLeftAfterSuppressorEnded()
                     }
                 }
             }
             .onChange(of: vm.shouldRecheckHover) { _, _ in
                 // Recheck hover state when popovers are closed
                 runAfter(0.1) {
-                    if vm.notchState == .open && !shouldPreventAutoClose() && !isHovering {
-                        vm.close()
-                    }
+                    closeIfCursorLeftAfterSuppressorEnded()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in
                 runAfter(0.1) {
-                    if vm.notchState == .open && !isHovering && !shouldPreventAutoClose() {
-                        vm.close()
-                    }
+                    closeIfCursorLeftAfterSuppressorEnded()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .extensionNotchAutoCloseHoldsDidEnd)) { _ in
@@ -2639,6 +2635,18 @@ struct ContentView: View {
             stopRetainedHoverExitWatchdog()
             stopHoverClickMonitor()
             finishHoverExit()
+        }
+    }
+
+    /// A suppressor (popover, drag, share sheet) ended with the cursor already off
+    /// the notch: close now, or, if an extension hold is what still blocks it,
+    /// leave the close to the end of that hold.
+    private func closeIfCursorLeftAfterSuppressorEnded() {
+        guard vm.notchState == .open, !isHovering else { return }
+        if !shouldPreventAutoClose() {
+            vm.close()
+        } else if ExtensionNotchAutoCloseManager.shared.isSuppressingAutoClose {
+            hoverExitDeferredByExtension = true
         }
     }
 
