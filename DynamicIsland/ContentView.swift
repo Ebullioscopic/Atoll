@@ -205,6 +205,8 @@ struct ContentView: View {
     /// A hover exit found an extension holding this notch open and left it open;
     /// only then does the end of the hold get to close it.
     @State private var hoverExitDeferredByExtension = false
+    /// The same for a clipboard drag, whose end is shared by every display's view.
+    @State private var hoverExitDeferredByClipboardDrag = false
     @State private var isHovering: Bool = false
     @State private var lastHapticTime: Date = Date()
     @State private var hoverClickMonitor: Any?
@@ -797,6 +799,7 @@ struct ContentView: View {
                     removeStickyTerminalClickMonitor()
                     stopRetainedHoverExitWatchdog()
                     hoverExitDeferredByExtension = false
+                    hoverExitDeferredByClipboardDrag = false
                 } else {
                     // Install the outside-click monitor for terminal opens that don't
                     // change `currentView` (e.g. shortcut re-opening with the terminal
@@ -828,10 +831,14 @@ struct ContentView: View {
                 // `.onDrag` has no end callback, so the flag drops on a timer and
                 // nothing else re-runs the close it was blocking. A button still
                 // held means the drag outlived the timer: closing now would tear
-                // down its source, so leave the notch open as before.
+                // down its source, so leave the notch open as before. Only the
+                // view whose exit the drag deferred acts: another display's notch,
+                // say one opened by shortcut, stays open.
                 guard !dragging else { return }
                 runAfter(0.1) {
+                    guard hoverExitDeferredByClipboardDrag else { return }
                     guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                    hoverExitDeferredByClipboardDrag = false
                     closeIfCursorLeftAfterSuppressorEnded()
                 }
             }
@@ -2572,6 +2579,7 @@ struct ContentView: View {
         if hovering {
             stopRetainedHoverExitWatchdog()
             hoverExitDeferredByExtension = false
+            hoverExitDeferredByClipboardDrag = false
             withAnimation(.bouncy.speed(1.2)) {
                 isHovering = true
             }
@@ -2678,6 +2686,9 @@ struct ContentView: View {
 
         if vm.notchState == .open && ExtensionNotchAutoCloseManager.shared.isSuppressingAutoClose {
             hoverExitDeferredByExtension = true
+        }
+        if vm.notchState == .open && ClipboardManager.shared.isDraggingItem {
+            hoverExitDeferredByClipboardDrag = true
         }
     }
 
