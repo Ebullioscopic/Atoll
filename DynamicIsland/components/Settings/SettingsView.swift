@@ -267,6 +267,7 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .general, title: "Extend hover area", keywords: ["hover", "cursor"], highlightID: SettingsTab.general.highlightID(for: "Extend hover area")),
         SettingsSearchEntry(tab: .general, title: "Enable haptics", keywords: ["haptic", "feedback"], highlightID: SettingsTab.general.highlightID(for: "Enable haptics")),
         SettingsSearchEntry(tab: .general, title: "Open to", keywords: ["default tab", "remember last tab", "startup"], highlightID: SettingsTab.general.highlightID(for: "Open to")),
+        SettingsSearchEntry(tab: .general, title: "Return to Home after", keywords: ["remember last tab", "timeout", "delay", "home"], highlightID: SettingsTab.general.highlightID(for: "Return to Home after")),
         SettingsSearchEntry(tab: .general, title: "Open notch on hover", keywords: ["hover to open", "auto open"], highlightID: SettingsTab.general.highlightID(for: "Open notch on hover")),
         SettingsSearchEntry(tab: .general, title: "Notch animation speed", keywords: ["animation", "speed", "notch"], highlightID: SettingsTab.general.highlightID(for: "Notch animation speed")),
         SettingsSearchEntry(tab: .general, title: "External display style", keywords: ["dynamic island", "pill", "external display", "non-notch", "floating", "capsule"], highlightID: SettingsTab.general.highlightID(for: "External display style")),
@@ -1124,6 +1125,7 @@ struct GeneralSettings: View {
     @Default(.showEmojis) var showEmojis
     @Default(.gestureSensitivity) var gestureSensitivity
     @Default(.minimumHoverDuration) var minimumHoverDuration
+    @Default(.rememberedTabTimeout) var rememberedTabTimeout
     @Default(.notchAnimationSpeed) var notchAnimationSpeed
     @Default(.nonNotchHeight) var nonNotchHeight
     @Default(.nonNotchHeightMode) var nonNotchHeightMode
@@ -1504,6 +1506,21 @@ struct GeneralSettings: View {
             }
             .disabled(enableMinimalisticUI)
             .settingsHighlight(id: highlightID("Open to"))
+            if coordinator.selectedOpenDestination == .lastUsed && !enableMinimalisticUI {
+                Picker("Return to Home after", selection: $rememberedTabTimeout) {
+                    Text("Never").tag(RememberedTabTimeout.never)
+                    ForEach(RememberedTabTimeout.presets, id: \.self) { timeout in
+                        Text(RememberedTabTimeout.label(for: timeout)).tag(timeout)
+                    }
+                    if rememberedTabTimeout > 0 && !RememberedTabTimeout.presets.contains(rememberedTabTimeout) {
+                        Text(RememberedTabTimeout.label(for: rememberedTabTimeout)).tag(rememberedTabTimeout)
+                    }
+                }
+                .settingsHighlight(id: highlightID("Return to Home after"))
+                Text("How long the notch can stay closed before it opens to Home instead of the last tab.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if enableMinimalisticUI {
                 Text("Minimalistic mode always opens Home.")
                     .font(.caption)

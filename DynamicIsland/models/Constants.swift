@@ -1095,6 +1095,8 @@ extension Defaults.Keys {
     static let closedNotchWidth = Key<CGFloat>("closedNotchWidth", default: 150)
     static let customizePhysicalNotchWidth = Key<Bool>("customizePhysicalNotchWidth", default: false)
         //static let openLastTabByDefault = Key<Bool>("openLastTabByDefault", default: false)
+    /// With "Remember last tab", seconds the notch stays closed before it opens to Home again. 0 keeps the last tab.
+    static let rememberedTabTimeout = Key<TimeInterval>("rememberedTabTimeout", default: RememberedTabTimeout.never)
     
         // MARK: Appearance
     static let showEmojis = Key<Bool>("showEmojis", default: false)

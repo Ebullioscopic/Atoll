@@ -177,6 +177,23 @@ class DynamicIslandViewCoordinator: ObservableObject {
         ).available
     }
 
+    /// When an open notch last closed. "Remember last tab" measures its timeout from here.
+    private(set) var lastNotchCloseDate: Date?
+
+    func noteNotchClosed(at date: Date = Date()) {
+        lastNotchCloseDate = date
+    }
+
+    /// True when "Remember last tab" is on and the notch has stayed closed
+    /// for the chosen time, so it should open as "Automatic" would.
+    func rememberedTabHasExpired(now: Date = Date()) -> Bool {
+        selectedOpenDestination == .lastUsed && RememberedTabTimeout.hasExpired(
+            closedAt: lastNotchCloseDate,
+            now: now,
+            timeout: Defaults[.rememberedTabTimeout]
+        )
+    }
+
     func selectOpenDestination() {
         guard !Defaults[.enableMinimalisticUI] else { currentView = .home; return }
         let destination = selectedOpenDestination
