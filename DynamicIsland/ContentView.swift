@@ -824,6 +824,17 @@ struct ContentView: View {
                     closeIfCursorLeftAfterSuppressorEnded()
                 }
             }
+            .onReceive(ClipboardManager.shared.$isDraggingItem.removeDuplicates().dropFirst()) { dragging in
+                // `.onDrag` has no end callback, so the flag drops on a timer and
+                // nothing else re-runs the close it was blocking. A button still
+                // held means the drag outlived the timer: closing now would tear
+                // down its source, so leave the notch open as before.
+                guard !dragging else { return }
+                runAfter(0.1) {
+                    guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                    closeIfCursorLeftAfterSuppressorEnded()
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in
                 runAfter(0.1) {
                     closeIfCursorLeftAfterSuppressorEnded()
