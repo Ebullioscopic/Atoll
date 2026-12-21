@@ -917,6 +917,12 @@ struct ContentView: View {
                 // Deterministic teardown for borderless panels (`.onDisappear` is
                 // unreliable); the window-cleanup path calls this before closing.
                 vm.onViewTeardown = { performViewTeardown() }
+                // A display change rebuilds the window around a view model that is
+                // still open without reopening it, and the old window's teardown has
+                // just reported that notch closed.
+                if vm.notchState == .open {
+                    ExtensionNotchAutoCloseManager.shared.notchDidOpen(vm)
+                }
             }
             .onChange(of: terminalStickyMode) { _, _ in
                 syncStickyTerminalOutsideClickMonitor()
@@ -2616,10 +2622,16 @@ struct ContentView: View {
     /// Only a notch whose exit the hold actually deferred is touched: another
     /// display's notch, or one opened by shortcut that the cursor never left,
     /// stays as it is.
+    ///
+    /// If another suppressor (a drag, a popover) still blocks the close, the
+    /// deferral is dropped rather than kept: that suppressor handles its own end,
+    /// and a stale flag would let a later, unrelated hold release close the notch.
     private func recheckHoverAfterExtensionHold() {
         guard hoverExitDeferredByExtension else { return }
-        guard vm.notchState == .open, !shouldPreventAutoClose() else { return }
+        // A new hold was taken in the meantime: its release rechecks again.
+        guard !ExtensionNotchAutoCloseManager.shared.isSuppressingAutoClose else { return }
         hoverExitDeferredByExtension = false
+        guard vm.notchState == .open, !shouldPreventAutoClose() else { return }
         if shouldRetainHoverExit() {
             startRetainedHoverExitWatchdog()
         } else {
