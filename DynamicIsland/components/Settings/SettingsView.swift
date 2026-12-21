@@ -316,6 +316,7 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .devices, title: "Reset all app volumes", keywords: ["per app volume", "reset", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Reset all app volumes")),
 
         // HUDs
+        SettingsSearchEntry(tab: .devices, title: "Monitor Bluetooth devices", keywords: ["bluetooth", "monitoring", "polling", "battery"], highlightID: SettingsTab.devices.highlightID(for: "Monitor Bluetooth devices")),
         SettingsSearchEntry(tab: .devices, title: "Show Bluetooth device connections", keywords: ["bluetooth", "hud"], highlightID: SettingsTab.devices.highlightID(for: "Show Bluetooth device connections")),
         SettingsSearchEntry(tab: .devices, title: "Use circular battery indicator", keywords: ["battery", "circular"], highlightID: SettingsTab.devices.highlightID(for: "Use circular battery indicator")),
         SettingsSearchEntry(tab: .devices, title: "Show battery percentage text in HUD", keywords: ["battery text"], highlightID: SettingsTab.devices.highlightID(for: "Show battery percentage text in HUD")),
@@ -2907,6 +2908,10 @@ private struct DevicesSettingsView: View {
             }
 
             Section {
+                Defaults.Toggle(key: .enableBluetoothDeviceMonitoring) {
+                    Text("Monitor Bluetooth devices")
+                }
+                .settingsHighlight(id: highlightID("Monitor Bluetooth devices"))
                 Defaults.Toggle(key: .showBluetoothDeviceConnections) {
                     Text("Show Bluetooth device connections")
                 }
@@ -2954,7 +2959,7 @@ private struct DevicesSettingsView: View {
             } header: {
                 Text("Bluetooth audio devices")
             } footer: {
-                Text("Displays a HUD notification when Bluetooth audio devices (headphones, AirPods, speakers) connect, showing device name and battery level.")
+                Text("Displays a HUD notification when Bluetooth audio devices (headphones, AirPods, speakers) connect, showing device name and battery level. Turn off \"Monitor Bluetooth devices\" to stop all background Bluetooth activity, including connection polling.")
                     .foregroundStyle(.secondary)
                     .font(.caption)
             }
