@@ -356,6 +356,37 @@ final class DownloadScanSequenceTests: XCTestCase {
         XCTAssertTrue(manager.isDownloadCompleted, "the animation was cut short")
         XCTAssertTrue(manager.isDownloading, "the activity was closed mid-animation")
     }
+
+    /// Scans key files by full path once more than one folder is watched. A
+    /// download is judged by the destination beside it, not by a same-named
+    /// file that happens to have been written in another watched folder.
+    func testSameNameInAnotherFolderIsNotTheDestination() {
+        let manager = makeManager()
+        manager.processScanForTesting([])
+        manager.processScanForTesting(["/Volumes/Data/Incoming/a.zip.crdownload"])
+        XCTAssertTrue(manager.isDownloading)
+
+        // Cancelled, while a file of the same name was written in Downloads.
+        manager.processScanForTesting([], stamps: ["/Users/test/Downloads/a.zip": written])
+        XCTAssertFalse(manager.isDownloadCompleted)
+        XCTAssertFalse(manager.isDownloading)
+    }
+
+    func testCompletionInACustomFolderIsReported() {
+        let manager = makeManager()
+        manager.processScanForTesting([], stamps: ["/Users/test/Downloads/a.zip": started])
+        manager.processScanForTesting(
+            ["/Volumes/Data/Incoming/a.zip.crdownload"],
+            stamps: ["/Users/test/Downloads/a.zip": started]
+        )
+        XCTAssertTrue(manager.isDownloading)
+
+        manager.processScanForTesting([], stamps: [
+            "/Users/test/Downloads/a.zip": started,
+            "/Volumes/Data/Incoming/a.zip": written
+        ])
+        XCTAssertTrue(manager.isDownloadCompleted)
+    }
 }
 
 /// Speed is read from how much the in-progress files are holding, and the
@@ -418,6 +449,164 @@ final class DownloadBytesInProgressTests: XCTestCase {
 
     func testAnEmptyFolderMeasuresNothing() {
         XCTAssertEqual(DownloadManager.bytesInProgress(in: directory), 0)
+    }
+
+    /// The same name in two watched folders is two downloads, and both count
+    /// towards the rate.
+    func testSeveralFoldersAreMeasuredWithFilesKeyedByPath() throws {
+        let other = directory.appendingPathComponent("Other", isDirectory: true)
+        try write(4_096, to: directory.appendingPathComponent("archive.zip.crdownload"))
+        try write(4_096, to: other.appendingPathComponent("archive.zip.crdownload"))
+
+        let reading = DownloadManager.sample(in: [directory, other], at: Date())
+
+        XCTAssertEqual(reading.files.count, 2)
+        XCTAssertEqual(Set(reading.sizes.keys), reading.files)
+        XCTAssertGreaterThanOrEqual(reading.bytes, 8_192)
+    }
+
+    /// A custom folder that has gone away contributes nothing, and does not
+    /// stop the others being read.
+    func testAMissingFolderDoesNotHideTheOthers() throws {
+        try write(4_096, to: directory.appendingPathComponent("archive.zip.part"))
+        let missing = directory.appendingPathComponent("gone", isDirectory: true)
+
+        XCTAssertGreaterThanOrEqual(DownloadManager.sample(in: [missing, directory], at: Date()).bytes, 4_096)
+    }
+}
+
+/// The directory watchers themselves, on throwaway folders: a download that
+/// starts and finishes in the second of two watched folders is seen.
+@MainActor
+final class WatchedFolderMonitoringTests: XCTestCase {
+    private var root: URL!
+    private var manager: DownloadManager!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        manager = DownloadManager(monitoringDisabledForTesting: true)
+    }
+
+    override func tearDown() async throws {
+        manager.stopMonitoringForTesting()
+        manager = nil
+        try? FileManager.default.removeItem(at: root)
+        root = nil
+        try await super.tearDown()
+    }
+
+    private func waitUntil(
+        _ description: String,
+        timeout: TimeInterval = 5,
+        _ condition: () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() {
+            guard Date() < deadline else {
+                XCTFail("Timed out waiting until \(description)")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    func testADownloadInASecondFolderIsSeenToStartAndFinish() async throws {
+        let first = root.appendingPathComponent("Downloads", isDirectory: true)
+        let second = root.appendingPathComponent("Incoming", isDirectory: true)
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+
+        manager.startMonitoringForTesting([first, second])
+        try await waitUntil("the baseline scan ran") { manager.hasPerformedInitialScanForTesting }
+        XCTAssertFalse(manager.isDownloading)
+
+        let partial = second.appendingPathComponent("archive.zip.crdownload")
+        try Data(repeating: 0xAB, count: 4_096).write(to: partial)
+        try await waitUntil("the download was noticed") { manager.isDownloading }
+
+        try Data(repeating: 0xAB, count: 8_192).write(to: second.appendingPathComponent("archive.zip"))
+        try FileManager.default.removeItem(at: partial)
+        try await waitUntil("the download was seen to finish") { manager.isDownloadCompleted }
+    }
+
+    /// A folder that does not exist gets no watcher, and the rest still work.
+    func testAMissingFolderDoesNotStopTheOthers() async throws {
+        let missing = root.appendingPathComponent("Gone", isDirectory: true)
+        let present = root.appendingPathComponent("Incoming", isDirectory: true)
+        try FileManager.default.createDirectory(at: present, withIntermediateDirectories: true)
+
+        manager.startMonitoringForTesting([missing, present])
+        try await waitUntil("the baseline scan ran") { manager.hasPerformedInitialScanForTesting }
+
+        try Data(repeating: 0xAB, count: 4_096).write(to: present.appendingPathComponent("archive.zip.part"))
+        try await waitUntil("the download was noticed") { manager.isDownloading }
+    }
+}
+
+/// Which folders a run of monitoring covers, from the Downloads folder and
+/// the paths saved in Settings.
+final class WatchedDownloadFoldersTests: XCTestCase {
+    private let downloads = URL(fileURLWithPath: "/Users/test/Downloads", isDirectory: true)
+
+    func testDownloadsComesFirstThenTheCustomFolders() {
+        let directories = DownloadManager.watchedDirectories(
+            downloads: downloads,
+            customPaths: ["/Volumes/Data/Incoming", "/Volumes/Data/Torrents"]
+        )
+
+        XCTAssertEqual(directories.map(\.path), [
+            "/Users/test/Downloads",
+            "/Volumes/Data/Incoming",
+            "/Volumes/Data/Torrents"
+        ])
+    }
+
+    /// Downloads added by hand, a folder added twice under another spelling,
+    /// and blank entries are all dropped.
+    func testDuplicatesAndBlankEntriesAreDropped() {
+        let directories = DownloadManager.watchedDirectories(
+            downloads: downloads,
+            customPaths: [
+                "/Users/test/Downloads/",
+                "/Volumes/Data/Incoming",
+                "/Volumes/Data/./Incoming",
+                "/Volumes/Data/Other/../Incoming/",
+                "   ",
+                ""
+            ]
+        )
+
+        XCTAssertEqual(directories.map(\.path), ["/Users/test/Downloads", "/Volumes/Data/Incoming"])
+    }
+
+    func testWithoutADownloadsFolderOnlyCustomFoldersAreWatched() {
+        let directories = DownloadManager.watchedDirectories(downloads: nil, customPaths: ["/Volumes/Data/Incoming"])
+
+        XCTAssertEqual(directories.map(\.path), ["/Volumes/Data/Incoming"])
+    }
+
+    func testATildeIsExpanded() {
+        XCTAssertEqual(
+            DownloadManager.normalizedFolderPath("~/Incoming"),
+            URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Incoming").resolvingSymlinksInPath().path
+        )
+    }
+
+    /// A folder reached through a symlink is the folder it points at.
+    func testASymlinkedFolderIsTheSameFolder() throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let real = root.appendingPathComponent("Real", isDirectory: true)
+        let link = root.appendingPathComponent("Link")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+
+        let directories = DownloadManager.watchedDirectories(downloads: nil, customPaths: [real.path, link.path])
+
+        XCTAssertEqual(directories.count, 1)
     }
 }
 

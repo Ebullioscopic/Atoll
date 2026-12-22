@@ -1294,7 +1294,11 @@ extension Defaults.Keys {
     static let selectedDownloadIndicatorStyle = Key<DownloadIndicatorStyle>("selectedDownloadIndicatorStyle", default: DownloadIndicatorStyle.progress)
     static let showDownloadSpeed = Key<Bool>("showDownloadSpeed", default: false)
     static let selectedDownloadIconStyle = Key<DownloadIconStyle>("selectedDownloadIconStyle", default: DownloadIconStyle.onlyAppIcon)
-    
+    /// Folders watched for downloads in addition to the Downloads folder, as
+    /// absolute paths. The app is not sandboxed, so a plain path is enough to
+    /// reopen one on the next launch.
+    static let customDownloadFolders = Key<[String]>("customDownloadFolders", default: [])
+
         // MARK: HUD
     static let inlineHUD = Key<Bool>("inlineHUD", default: true)
     static let progressBarStyle = Key<ProgressBarStyle>("progressBarStyle", default: .hierarchical)
