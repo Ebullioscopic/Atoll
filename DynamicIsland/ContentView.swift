@@ -3574,11 +3574,12 @@ struct FullScreenDropDelegate: DropDelegate {
 // SwiftUI keeps a drag on the drop target that was under the cursor when the drag entered the
 // notch. The notch was still closed then, so that target is this background detector, and the
 // AirDrop zone and the shelf that appear once the notch opens never received their drops (the
-// detector swallowed them). The detector now hands the drop to the zone under the cursor.
+// detector swallowed them). The detector now takes the drop itself: on the AirDrop zone it is
+// shared, anywhere else, even while the notch is still opening, it goes to the shelf.
 struct AtollNotchDropRouter: DropDelegate {
     /// userInfo key for the forwarded providers. The notification's object is the view model
     /// of the notch that received the drop, so with "Show on all displays" only that notch's
-    /// AirDrop zone or shelf picks it up.
+    /// AirDrop zone picks it up.
     static let providersKey = "AtollNotchDropProviders"
 
     let vm: DynamicIslandViewModel
@@ -3587,38 +3588,49 @@ struct AtollNotchDropRouter: DropDelegate {
     func validateDrop(info: DropInfo) -> Bool { true }
 
     func dropEntered(info: DropInfo) {
-        if !vm.dragDetectorTargeting { vm.dragDetectorTargeting = true }
+        setTargeting(info)
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: .copy)
+        setTargeting(info)
+        return DropProposal(operation: .copy)
     }
 
     func dropExited(info: DropInfo) {
-        if vm.dragDetectorTargeting { vm.dragDetectorTargeting = false }
+        setTargeting(nil)
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        let point = CGPoint(x: origin.x + info.location.x, y: origin.y + info.location.y)
+        defer { setTargeting(nil) }
         let providers = info.itemProviders(for: [.fileURL, .url, .utf8PlainText, .plainText, .data])
-        let shareFrame = vm.shareZoneGlobalFrame
-        let shelfFrame = vm.shelfPanelGlobalFrame
-        var handled = false
-        if !providers.isEmpty, !shareFrame.isEmpty, shareFrame.insetBy(dx: -8, dy: -8).contains(point) {
+        guard !providers.isEmpty else { return false }
+        if isOverShareZone(info) {
             vm.dropEvent = true
             NotificationCenter.default.post(name: .atollShareZoneDrop, object: vm, userInfo: [Self.providersKey: providers])
-            handled = true
-        } else if !providers.isEmpty, !shelfFrame.isEmpty, shelfFrame.insetBy(dx: -8, dy: -8).contains(point) {
+        } else {
+            // An item dragged out of the notch and released over it is not a new one.
+            guard !ShelfSelectionModel.shared.isDragging, !ClipboardManager.shared.isDraggingItem else { return false }
             vm.dropEvent = true
-            NotificationCenter.default.post(name: .atollShelfPanelDrop, object: vm, userInfo: [Self.providersKey: providers])
-            handled = true
+            ShelfStateViewModel.shared.load(providers)
+            vm.open(target: .shelf)
         }
-        if vm.dragDetectorTargeting { vm.dragDetectorTargeting = false }
-        return handled
+        return true
+    }
+
+    private func isOverShareZone(_ info: DropInfo) -> Bool {
+        let point = CGPoint(x: origin.x + info.location.x, y: origin.y + info.location.y)
+        return vm.shareZoneGlobalFrame.contains(point)
+    }
+
+    /// Highlights the zone that would take the drop, or neither when the drag is gone.
+    private func setTargeting(_ info: DropInfo?) {
+        let share = info.map(isOverShareZone) ?? false
+        let shelf = info != nil && !share
+        if vm.dropZoneTargeting != share { vm.dropZoneTargeting = share }
+        if vm.dragDetectorTargeting != shelf { vm.dragDetectorTargeting = shelf }
     }
 }
 
 extension Notification.Name {
     static let atollShareZoneDrop = Notification.Name("AtollShareZoneDrop")
-    static let atollShelfPanelDrop = Notification.Name("AtollShelfPanelDrop")
 }
