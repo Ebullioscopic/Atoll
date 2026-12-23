@@ -182,6 +182,10 @@ struct AntigravityUsageProvider: UsageProvider {
 
             for discovery in discoveries {
                 var endpoints: [(scheme: String, port: Int)] = []
+                // Known to be plain HTTP, so don't spend the time limit on TLS attempts first.
+                if let httpPort = discovery.httpPort {
+                    endpoints.append(("http", httpPort))
+                }
                 for port in discovery.ports {
                     endpoints.append(("https", port))
                     endpoints.append(("http", port))
@@ -216,10 +220,42 @@ struct AntigravityUsageProvider: UsageProvider {
         }
     }
 
-    private struct LSDiscovery {
+    struct LSDiscovery: Equatable {
         let ports: [Int]
         let csrf: String
         let extensionPort: Int?
+        let httpPort: Int?
+    }
+
+    /// Runtime values newer Antigravity versions write to `daemon/hub_<port>.json`
+    /// instead of passing them on the language server's command line.
+    struct HubManifest: Decodable, Equatable {
+        let httpPort: Int
+        let csrfToken: String
+    }
+
+    private static let hubManifestDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".gemini/antigravity/daemon")
+
+    /// The most recently written manifest whose port is one of `listeningPorts`. Manifests
+    /// left behind by a server that has since exited name a port it no longer owns.
+    static func hubManifest(in directory: URL, listeningPorts: [Int]) -> HubManifest? {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        func modified(_ url: URL) -> Date {
+            (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        }
+        return files
+            .filter { $0.lastPathComponent.hasPrefix("hub_") && $0.pathExtension == "json" }
+            .compactMap { url -> (manifest: HubManifest, modified: Date)? in
+                guard let data = try? Data(contentsOf: url),
+                      let manifest = try? JSONDecoder().decode(HubManifest.self, from: data),
+                      !manifest.csrfToken.isEmpty,
+                      listeningPorts.contains(manifest.httpPort) else { return nil }
+                return (manifest, modified(url))
+            }
+            .max { $0.modified < $1.modified }?
+            .manifest
     }
 
     private func discoverLanguageServers() async throws -> [LSDiscovery] {
@@ -279,7 +315,7 @@ struct AntigravityUsageProvider: UsageProvider {
                     // ask lsof which ports that PID is actually listening on.
                     let listening = pid.map { Self.listeningPorts(pid: $0) } ?? []
                     Self.log.debug("Antigravity LS: candidate pid \(pid ?? -1, privacy: .public) listening on \(listening, privacy: .public)")
-                    if let discovery = parseLanguageServerCommand(String(command), fallbackPorts: listening) {
+                    if let discovery = Self.parseLanguageServerCommand(String(command), fallbackPorts: listening, hubManifestDirectory: Self.hubManifestDirectory) {
                         discoveries.append(discovery)
                     }
                 }
@@ -290,7 +326,7 @@ struct AntigravityUsageProvider: UsageProvider {
         }
     }
 
-    private func parseLanguageServerCommand(_ command: String, fallbackPorts: [Int] = []) -> LSDiscovery? {
+    static func parseLanguageServerCommand(_ command: String, fallbackPorts: [Int] = [], hubManifestDirectory: URL) -> LSDiscovery? {
         var ports: [Int] = []
         var csrf: String?
         var extensionPort: Int?
@@ -322,9 +358,16 @@ struct AntigravityUsageProvider: UsageProvider {
         for p in fallbackPorts where !ports.contains(p) { ports.append(p) }
         csrf = flags["csrf_token"]
 
-        guard !ports.isEmpty, let csrf, !csrf.isEmpty else { return nil }
+        var httpPort: Int?
+        if csrf?.isEmpty ?? true, let manifest = hubManifest(in: hubManifestDirectory, listeningPorts: fallbackPorts) {
+            csrf = manifest.csrfToken
+            httpPort = manifest.httpPort
+            ports.removeAll { $0 == manifest.httpPort }
+        }
 
-        return LSDiscovery(ports: ports, csrf: csrf, extensionPort: extensionPort)
+        guard !ports.isEmpty || httpPort != nil, let csrf, !csrf.isEmpty else { return nil }
+
+        return LSDiscovery(ports: ports, csrf: csrf, extensionPort: extensionPort, httpPort: httpPort)
     }
 
     /// TCP ports `pid` is listening on, via `lsof -Fn` (one "n<addr>:<port>" line per socket).
