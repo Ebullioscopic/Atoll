@@ -93,13 +93,9 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     }
 }
 
-extension AppDelegate {
-    static var shared: AppDelegate? {
-        NSApplication.shared.delegate as? AppDelegate
-    }
-}
-
 class AppDelegate: NSObject, NSApplicationDelegate {
+    private(set) static weak var shared: AppDelegate?
+
     var statusItem: NSStatusItem?
     var windows: [NSScreen: NSWindow] = [:]
     var viewModels: [NSScreen: DynamicIslandViewModel] = [:]
@@ -135,6 +131,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Block-based AudioTap observers, kept with their center so they can be removed by token
     private var audioTapObserverTokens: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+
+    override init() {
+        super.init()
+        Self.shared = self
+    }
 //    let calendarManager = CalendarManager.shared
 //    let webcamManager = WebcamManager.shared
 //    var closeNotchWorkItem: DispatchWorkItem?
