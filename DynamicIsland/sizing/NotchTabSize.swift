@@ -219,9 +219,10 @@ func extensionTabPreferredHeight(baseSize: CGSize) -> CGFloat? {
 /// Extension tabs used to share the stats tab's second-row budget
 /// (`base + statsAdditionalRowHeight` = 332pt on the standard 200pt notch),
 /// leaving ~272pt for a page under the 48pt tab bar and 12pt bottom inset.
-/// 480pt leaves 420pt for a web page, so a 460pt shape can carry a 400pt
-/// page, and the ceiling no longer moves when the stats layout changes.
-let extensionTabMaxPreferredHeight: CGFloat = 480
+/// 420pt is the largest height `AtollExtensionKit`'s tab descriptor accepts
+/// (`preferredHeight <= 420`); it leaves 360pt for a page under the 48pt tab
+/// bar and 12pt bottom inset, instead of the old 272pt from the stats budget.
+let extensionTabMaxPreferredHeight: CGFloat = 420
 
 /// Clamps an extension tab's requested shape height between the standard open
 /// notch and the lower of ``extensionTabMaxPreferredHeight`` and the tallest

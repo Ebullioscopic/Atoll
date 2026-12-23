@@ -86,15 +86,15 @@ final class NotchSizingTests: XCTestCase {
     func testExtensionTabHasItsOwnTallerHeightCeiling() {
         // The old shared stats budget stopped at base + 132 = 332.
         XCTAssertEqual(extensionTabClampedPreferredHeight(320, baseHeight: base.height, screenHeight: 900, topInset: 6), 320)
-        XCTAssertEqual(extensionTabClampedPreferredHeight(460, baseHeight: base.height, screenHeight: 900, topInset: 6), 460)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 900, topInset: 6), 420)
         XCTAssertEqual(extensionTabClampedPreferredHeight(600, baseHeight: base.height, screenHeight: 900, topInset: 6), extensionTabMaxPreferredHeight)
         XCTAssertEqual(extensionTabClampedPreferredHeight(100, baseHeight: base.height, screenHeight: 900, topInset: 6), base.height)
     }
 
     func testExtensionTabHeightLeavesRoomForWindowChromeAndTheScreen() {
-        // 500 - 18pt shadow - 6pt top inset = 476, below the 480 ceiling.
-        XCTAssertEqual(extensionTabClampedPreferredHeight(480, baseHeight: base.height, screenHeight: 500, topInset: 6), 476)
+        // 400 - 18pt shadow - 6pt top inset = 376, below the 420 ceiling.
+        XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 400, topInset: 6), 376)
         // A screen too short for even the base keeps the base as its floor.
-        XCTAssertEqual(extensionTabClampedPreferredHeight(480, baseHeight: base.height, screenHeight: 180, topInset: 6), base.height)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 180, topInset: 6), base.height)
     }
 }
