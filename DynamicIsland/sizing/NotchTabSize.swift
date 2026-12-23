@@ -199,8 +199,42 @@ func extensionTabPreferredHeight(baseSize: CGSize) -> CGFloat? {
     guard let preferred = currentExtensionTabPayload()?.descriptor.tab?.preferredHeight else {
         return nil
     }
-    let minHeight = baseSize.height
-    let maxHeight = baseSize.height + statsAdditionalRowHeight
+    // One window size serves every display, so stay within the shortest
+    // screen. The window adds its shadow padding and top inset (or screen
+    // bleed) outside the shape; the shape must fit in what remains below the
+    // screen's top edge.
+    let screenHeight = NSScreen.screens.map(\.frame.height).min()
+        ?? NSScreen.main?.frame.height
+        ?? 800
+    return extensionTabClampedPreferredHeight(
+        preferred,
+        baseHeight: baseSize.height,
+        screenHeight: screenHeight,
+        topInset: max(notchTopScreenBleedAmount, dynamicIslandTopOffset)
+    )
+}
+
+/// Tallest shape an extension tab may request.
+///
+/// Extension tabs used to share the stats tab's second-row budget
+/// (`base + statsAdditionalRowHeight` = 332pt on the standard 200pt notch),
+/// leaving ~272pt for a page under the 48pt tab bar and 12pt bottom inset.
+/// 480pt leaves 420pt for a web page, so a 460pt shape can carry a 400pt
+/// page, and the ceiling no longer moves when the stats layout changes.
+let extensionTabMaxPreferredHeight: CGFloat = 480
+
+/// Clamps an extension tab's requested shape height between the standard open
+/// notch and the lower of ``extensionTabMaxPreferredHeight`` and the tallest
+/// shape the screen can show after the window's shadow and top inset.
+func extensionTabClampedPreferredHeight(
+    _ preferred: CGFloat,
+    baseHeight: CGFloat,
+    screenHeight: CGFloat,
+    topInset: CGFloat
+) -> CGFloat {
+    let minHeight = baseHeight
+    let screenHeightLimit = screenHeight - notchShadowPaddingStandard - topInset
+    let maxHeight = max(minHeight, min(extensionTabMaxPreferredHeight, screenHeightLimit))
     return min(max(preferred, minHeight), maxHeight)
 }
 
