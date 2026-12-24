@@ -699,7 +699,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         if Defaults[.showOnAllDisplays] {
             for (screen, window) in windows {
-                let screenSize = adjustedSizeForScreen(size, screen: screen)
+                // One size is broadcast to every display, but each display's
+                // view model sizes its notch for its own screen (a Dynamic
+                // Island pill is narrower and shorter than a physical notch).
+                // Never shrink a window below what its own view model
+                // currently needs, or a resize from a smaller display could
+                // clip an open notch -- e.g. its timer -- on a larger one.
+                var broadcastSize = size
+                if let viewModel = viewModels[screen] {
+                    let ownSize = addShadowPadding(
+                        to: viewModel.notchSize,
+                        isMinimalistic: Defaults[.enableMinimalisticUI]
+                    )
+                    broadcastSize = CGSize(
+                        width: max(broadcastSize.width, ownSize.width),
+                        height: max(broadcastSize.height, ownSize.height)
+                    )
+                }
+                let screenSize = adjustedSizeForScreen(broadcastSize, screen: screen)
                 if force || window.frame.size != screenSize {
                     resizeWindow(window, on: screen, to: screenSize, animated: animated)
                 }
