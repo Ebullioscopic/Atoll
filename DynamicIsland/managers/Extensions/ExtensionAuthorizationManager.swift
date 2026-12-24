@@ -16,6 +16,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+import AppKit
 import Foundation
 import Defaults
 import AtollExtensionKit
@@ -209,8 +210,54 @@ final class ExtensionAuthorizationManager: ObservableObject {
         return timestamps.filter { $0 >= threshold }
     }
 
+    /// Prompts the user before authorizing a `.pending` extension.
+    /// Returns the resulting entry after any user decision; previously
+    /// authorized, denied, or revoked entries are returned unchanged.
+    @discardableResult
+    func requestUserAuthorization(
+        bundleIdentifier: String,
+        appName: String?,
+        promptHandler: ((_ appName: String, _ bundleIdentifier: String) -> Bool)? = nil
+    ) -> ExtensionAuthorizationEntry {
+        let entry = ensureEntryExists(bundleIdentifier: bundleIdentifier, appName: appName)
+        guard entry.status == .pending else {
+            return entry
+        }
+
+        let resolvedName = entry.appName.isEmpty ? bundleIdentifier : entry.appName
+        let granted: Bool
+        if let promptHandler {
+            granted = promptHandler(resolvedName, bundleIdentifier)
+        } else if AppRuntimeEnvironment.isUITesting {
+            granted = false
+        } else {
+            granted = Self.presentAuthorizationPrompt(appName: resolvedName, bundleIdentifier: bundleIdentifier)
+        }
+
+        if granted {
+            authorize(bundleIdentifier: bundleIdentifier, appName: resolvedName)
+        } else {
+            deny(bundleIdentifier: bundleIdentifier, reason: "Denied by user")
+        }
+
+        return authorizationEntry(for: bundleIdentifier) ?? entry
+    }
+
+    private static func presentAuthorizationPrompt(appName: String, bundleIdentifier: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Allow Extension Access?")
+        alert.informativeText = String(
+            localized: "\"\(appName)\" (\(bundleIdentifier)) wants to display Live Activities, Lock Screen Widgets, and Notch Experiences in Atoll. File sharing remains off unless you enable it in Settings."
+        )
+        alert.addButton(withTitle: String(localized: "Allow"))
+        alert.addButton(withTitle: String(localized: "Deny"))
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     private func defaultScopes() -> Set<ExtensionPermissionScope> {
-        Set(ExtensionPermissionScope.allCases)
+        [.liveActivities, .lockScreenWidgets, .notchExperiences]
     }
 
     private func persistEntries() {

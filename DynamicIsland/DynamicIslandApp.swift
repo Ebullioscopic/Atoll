@@ -762,6 +762,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Defaults.Keys.migrateCapsLockTintMode()
         Defaults.Keys.migrateThirdPartyDDCIntegration()
         Defaults.Keys.migrateAIProviderKeysToKeychain()
+        SpotifyAuthManager.migrateLegacyCredentialsIfNeeded()
         Defaults.Keys.migrateClipboardShortcutToV()
 
         Defaults.publisher(.enableThirdPartyDDCIntegration, options: [])

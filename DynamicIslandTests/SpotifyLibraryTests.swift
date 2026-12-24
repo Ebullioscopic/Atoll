@@ -272,4 +272,67 @@ final class SpotifyLibraryTests: XCTestCase {
                        "A confirmed write should clear the legacy Defaults copy")
         XCTAssertEqual(Defaults[.spotifyLibraryRefreshToken], "")
     }
+
+    // MARK: - Spotify Canvas credential Keychain migration
+
+    private final class FakeCanvasCredentialStore: SpotifyCanvasCredentialStoring, @unchecked Sendable {
+        var storage: [SpotifyCanvasAccount: String] = [:]
+        var writeFailure: OSStatus?
+
+        func read(_ account: SpotifyCanvasAccount) -> String? { storage[account] }
+
+        @discardableResult
+        func write(_ value: String, account: SpotifyCanvasAccount) -> OSStatus {
+            if let writeFailure { return writeFailure }
+            storage[account] = value
+            return errSecSuccess
+        }
+
+        @discardableResult
+        func delete(_ account: SpotifyCanvasAccount) -> OSStatus {
+            storage[account] = nil
+            return errSecSuccess
+        }
+    }
+
+    func testCanvasCredentialMigrationMovesDefaultsToKeychainAndClearsDefaults() {
+        let savedCookie = Defaults[.spotifySPDCCookie]
+        let savedToken = Defaults[.spotifyAuthAccessToken]
+        defer {
+            Defaults[.spotifySPDCCookie] = savedCookie
+            Defaults[.spotifyAuthAccessToken] = savedToken
+        }
+
+        Defaults[.spotifySPDCCookie] = "sp_dc=secret-cookie-value; Path=/"
+        Defaults[.spotifyAuthAccessToken] = "secret-web-token"
+        let store = FakeCanvasCredentialStore()
+
+        SpotifyAuthManager.migrateLegacyCredentialsIfNeeded(store: store)
+
+        XCTAssertEqual(store.read(.spDCCookie), "secret-cookie-value")
+        XCTAssertEqual(store.read(.webPlayerAccessToken), "secret-web-token")
+        XCTAssertEqual(Defaults[.spotifySPDCCookie], "")
+        XCTAssertEqual(Defaults[.spotifyAuthAccessToken], "")
+    }
+
+    func testCanvasCredentialMigrationKeepsDefaultsWhenKeychainWriteFails() {
+        let savedCookie = Defaults[.spotifySPDCCookie]
+        let savedToken = Defaults[.spotifyAuthAccessToken]
+        defer {
+            Defaults[.spotifySPDCCookie] = savedCookie
+            Defaults[.spotifyAuthAccessToken] = savedToken
+        }
+
+        Defaults[.spotifySPDCCookie] = "secret-cookie-value"
+        Defaults[.spotifyAuthAccessToken] = "secret-web-token"
+        let store = FakeCanvasCredentialStore()
+        store.writeFailure = errSecIO
+
+        SpotifyAuthManager.migrateLegacyCredentialsIfNeeded(store: store)
+
+        XCTAssertNil(store.read(.spDCCookie))
+        XCTAssertNil(store.read(.webPlayerAccessToken))
+        XCTAssertEqual(Defaults[.spotifySPDCCookie], "secret-cookie-value")
+        XCTAssertEqual(Defaults[.spotifyAuthAccessToken], "secret-web-token")
+    }
 }

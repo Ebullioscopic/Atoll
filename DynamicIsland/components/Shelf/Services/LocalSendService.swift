@@ -10,6 +10,7 @@
 
 import Foundation
 import Network
+import Security
 import Defaults
 import UniformTypeIdentifiers
 import Darwin
@@ -21,6 +22,7 @@ struct LocalSendDeviceInfo: Identifiable, Hashable, Sendable {
     let port: Int
     let https: Bool
     let model: String?
+    var tlsFingerprint: String? = nil
 
     var displayName: String {
         if let model, !model.isEmpty {
@@ -312,6 +314,10 @@ final class LocalSendService: NSObject, ObservableObject {
     }
 
     private nonisolated static func probeDeviceInfo(at ip: String, port: Int, timeout: TimeInterval) async -> LocalSendDeviceInfo? {
+        guard isAllowedLocalPeerIP(ip), (1 ... 65535).contains(port) else {
+            return nil
+        }
+
         let schemes = ["http", "https"]
         let paths = ["/api/localsend/v2/info"]
 
@@ -327,8 +333,20 @@ final class LocalSendService: NSObject, ObservableObject {
                 request.timeoutInterval = timeout
                 request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
 
+                let config = URLSessionConfiguration.ephemeral
+                config.timeoutIntervalForRequest = timeout
+                config.timeoutIntervalForResource = timeout
+                config.waitsForConnectivity = false
+                let delegate = LocalSendTLSDelegate(
+                    expectedHost: ip,
+                    expectedFingerprint: nil,
+                    allowSelfSignedDiscovery: true
+                )
+                let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+                defer { session.finishTasksAndInvalidate() }
+
                 do {
-                    let (data, response) = try await probeSession.data(for: request)
+                    let (data, response) = try await session.data(for: request)
                     guard let http = response as? HTTPURLResponse,
                           (200 ... 299).contains(http.statusCode),
                           let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -339,8 +357,17 @@ final class LocalSendService: NSObject, ObservableObject {
                         continue
                     }
 
+                    let observedFingerprint = delegate.observedLeafFingerprint
+                    if scheme == "https",
+                       isSHA256Hex(fingerprint),
+                       let observedFingerprint,
+                       observedFingerprint.caseInsensitiveCompare(fingerprint) != .orderedSame {
+                        continue
+                    }
+
                     let model = json["deviceModel"] as? String
                     let usesHTTPS = (json["protocol"] as? String) == "https" || scheme == "https"
+                    let pinnedFingerprint = observedFingerprint ?? (isSHA256Hex(fingerprint) ? fingerprint : nil)
 
                     return LocalSendDeviceInfo(
                         id: fingerprint,
@@ -348,7 +375,8 @@ final class LocalSendService: NSObject, ObservableObject {
                         ip: ip,
                         port: port,
                         https: usesHTTPS,
-                        model: model
+                        model: model,
+                        tlsFingerprint: pinnedFingerprint
                     )
                 } catch {
                     continue
@@ -358,14 +386,6 @@ final class LocalSendService: NSObject, ObservableObject {
 
         return nil
     }
-
-    private nonisolated static let probeSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 0.2
-        config.timeoutIntervalForResource = 0.2
-        config.waitsForConnectivity = false
-        return URLSession(configuration: config, delegate: LocalSendTLSDelegate(), delegateQueue: nil)
-    }()
 
     private func rememberRecentProbeIP(_ ip: String) {
         guard isValidIPv4(ip) else { return }
@@ -490,12 +510,41 @@ final class LocalSendService: NSObject, ObservableObject {
     }
 
     private func isValidIPv4(_ ip: String) -> Bool {
+        Self.isValidIPv4Address(ip)
+    }
+
+    nonisolated static func isValidIPv4Address(_ ip: String) -> Bool {
         let parts = ip.split(separator: ".")
         guard parts.count == 4 else { return false }
         for p in parts {
             guard let v = Int(p), (0 ... 255).contains(v) else { return false }
         }
         return true
+    }
+
+    /// Restricts LocalSend peer connections to local network / loopback IPv4 ranges
+    /// (RFC1918 private networks, link-local 169.254/16, and loopback 127/8).
+    nonisolated static func isAllowedLocalPeerIP(_ ip: String) -> Bool {
+        let parts = ip.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4, parts.allSatisfy({ (0 ... 255).contains($0) }) else {
+            return false
+        }
+        let (a, b) = (parts[0], parts[1])
+        if a == 10 { return true }
+        if a == 127 { return true }
+        if a == 169 && b == 254 { return true }
+        if a == 172 && (16 ... 31).contains(b) { return true }
+        if a == 192 && b == 168 { return true }
+        return false
+    }
+
+    nonisolated static func isSHA256Hex(_ value: String) -> Bool {
+        guard value.count == 64 else { return false }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (48 ... 57).contains(scalar.value)
+                || (65 ... 70).contains(scalar.value)
+                || (97 ... 102).contains(scalar.value)
+        }
     }
 
     func send(items: [Any]) async throws {
@@ -704,14 +753,20 @@ final class LocalSendService: NSObject, ObservableObject {
                let fingerprint = json["fingerprint"] as? String,
                let alias = json["alias"] as? String,
                let callerIP,
+               Self.isAllowedLocalPeerIP(callerIP),
                fingerprint != "atoll.localsend.bridge" {
+                let port = (json["port"] as? Int) ?? defaultPort
+                guard (1 ... 65535).contains(port) else {
+                    return httpResponse(status: 400, json: ["error": "invalid-port"])
+                }
                 let device = LocalSendDeviceInfo(
                     id: fingerprint,
                     alias: alias,
                     ip: callerIP,
-                    port: (json["port"] as? Int) ?? defaultPort,
+                    port: port,
                     https: (json["protocol"] as? String) == "https",
-                    model: json["deviceModel"] as? String
+                    model: json["deviceModel"] as? String,
+                    tlsFingerprint: Self.isSHA256Hex(fingerprint) ? fingerprint : nil
                 )
                 discoveredByID[fingerprint] = (device, Date())
                 rememberKnownPeerIP(callerIP)
@@ -800,6 +855,9 @@ final class LocalSendService: NSObject, ObservableObject {
         }
 
         let port = (json["port"] as? Int) ?? defaultPort
+        guard Self.isAllowedLocalPeerIP(ip), (1 ... 65535).contains(port) else {
+            return
+        }
         let https = (json["protocol"] as? String) == "https"
         let model = json["deviceModel"] as? String
 
@@ -809,7 +867,8 @@ final class LocalSendService: NSObject, ObservableObject {
             ip: ip,
             port: port,
             https: https,
-            model: model
+            model: model,
+            tlsFingerprint: Self.isSHA256Hex(fingerprint) ? fingerprint : nil
         )
 
         discoveredByID[fingerprint] = (device, Date())
@@ -905,10 +964,14 @@ final class LocalSendService: NSObject, ObservableObject {
             "files": filesMap,
         ]
 
+        guard Self.isAllowedLocalPeerIP(device.ip), (1 ... 65535).contains(device.port) else {
+            throw LocalSendServiceError.invalidTarget
+        }
+
         var lastError: Error?
         for baseURL in candidateBaseURLs(for: device) {
             do {
-                return try await prepareUpload(payload: payload, baseURL: baseURL)
+                return try await prepareUpload(payload: payload, device: device, baseURL: baseURL)
             } catch {
                 lastError = error
                 Logger.log("LocalSend prepare-upload failed via \(baseURL): \(error.localizedDescription)", category: .extensions)
@@ -921,7 +984,7 @@ final class LocalSendService: NSObject, ObservableObject {
         throw lastError ?? LocalSendServiceError.invalidResponse
     }
 
-    private func prepareUpload(payload: [String: Any], baseURL: String) async throws -> (sessionID: String, fileTokens: [String: String]) {
+    private func prepareUpload(payload: [String: Any], device: LocalSendDeviceInfo, baseURL: String) async throws -> (sessionID: String, fileTokens: [String: String]) {
         guard let url = URL(string: "\(baseURL)/api/localsend/v2/prepare-upload") else {
             throw LocalSendServiceError.invalidTarget
         }
@@ -931,7 +994,16 @@ final class LocalSendService: NSObject, ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
-        let (data, response) = try await trustedSession.data(for: request)
+        let pinnedFingerprint = device.tlsFingerprint ?? (Self.isSHA256Hex(device.id) ? device.id : nil)
+        let delegate = LocalSendTLSDelegate(
+            expectedHost: device.ip,
+            expectedFingerprint: pinnedFingerprint,
+            allowSelfSignedDiscovery: false
+        )
+        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw LocalSendServiceError.invalidResponse }
 
         if http.statusCode == 204 {
@@ -962,10 +1034,14 @@ final class LocalSendService: NSObject, ObservableObject {
     }
 
     private func upload(file: TransferFile, sessionID: String, token: String, to device: LocalSendDeviceInfo, progress: @escaping (Double) -> Void) async throws {
+        guard Self.isAllowedLocalPeerIP(device.ip), (1 ... 65535).contains(device.port) else {
+            throw LocalSendServiceError.invalidTarget
+        }
+
         var lastError: Error?
         for baseURL in candidateBaseURLs(for: device) {
             do {
-                try await upload(file: file, sessionID: sessionID, token: token, baseURL: baseURL, progress: progress)
+                try await upload(file: file, sessionID: sessionID, token: token, device: device, baseURL: baseURL, progress: progress)
                 return
             } catch {
                 lastError = error
@@ -978,7 +1054,7 @@ final class LocalSendService: NSObject, ObservableObject {
         throw lastError ?? LocalSendServiceError.invalidResponse
     }
 
-    private func upload(file: TransferFile, sessionID: String, token: String, baseURL: String, progress: @escaping (Double) -> Void) async throws {
+    private func upload(file: TransferFile, sessionID: String, token: String, device: LocalSendDeviceInfo, baseURL: String, progress: @escaping (Double) -> Void) async throws {
         var components = URLComponents(string: "\(baseURL)/api/localsend/v2/upload")
         components?.queryItems = [
             URLQueryItem(name: "sessionId", value: sessionID),
@@ -994,7 +1070,11 @@ final class LocalSendService: NSObject, ObservableObject {
         request.setValue("\(file.data.count)", forHTTPHeaderField: "Content-Length")
 
         // Use uploadTask to receive per-byte progress via delegate
-        let delegate = UploadProgressDelegate { sent, expected in
+        let pinnedFingerprint = device.tlsFingerprint ?? (Self.isSHA256Hex(device.id) ? device.id : nil)
+        let delegate = UploadProgressDelegate(
+            expectedHost: device.ip,
+            expectedFingerprint: pinnedFingerprint
+        ) { sent, expected in
             guard expected > 0 else { return }
             let fraction = Double(sent) / Double(expected)
             progress(fraction)
@@ -1055,31 +1135,110 @@ final class LocalSendService: NSObject, ObservableObject {
         return false
     }
 
-    private lazy var trustedSession: URLSession = {
-        URLSession(configuration: .default, delegate: LocalSendTLSDelegate(), delegateQueue: nil)
-    }()
 }
 
-private class LocalSendTLSDelegate: NSObject, URLSessionDelegate {
+class LocalSendTLSDelegate: NSObject, URLSessionDelegate {
+    private let expectedHost: String?
+    private let expectedFingerprint: String?
+    private let allowSelfSignedDiscovery: Bool
+    private let lock = NSLock()
+    private var _observedLeafFingerprint: String?
+
+    var observedLeafFingerprint: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return _observedLeafFingerprint
+    }
+
+    init(expectedHost: String? = nil, expectedFingerprint: String? = nil, allowSelfSignedDiscovery: Bool = false) {
+        self.expectedHost = expectedHost
+        self.expectedFingerprint = expectedFingerprint
+        self.allowSelfSignedDiscovery = allowSelfSignedDiscovery
+    }
+
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let host = challenge.protectionSpace.host
+        guard LocalSendService.isAllowedLocalPeerIP(host),
+              expectedHost == nil || host == expectedHost else {
+            return (.cancelAuthenticationChallenge, nil)
+        }
+
         if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodClientCertificate {
             guard let identity = LocalSendClientIdentity.shared.current?.identity else {
                 return (.performDefaultHandling, nil)
             }
             return (.useCredential, URLCredential(identity: identity, certificates: nil, persistence: .forSession))
         }
-        if let trust = challenge.protectionSpace.serverTrust {
-            return (.useCredential, URLCredential(trust: trust))
+
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+           let trust = challenge.protectionSpace.serverTrust {
+            let leafFingerprint = Self.leafCertificateFingerprint(of: trust)
+            if let leafFingerprint {
+                lock.lock()
+                _observedLeafFingerprint = leafFingerprint
+                lock.unlock()
+            }
+
+            if Self.shouldAcceptServerTrust(
+                trust,
+                host: host,
+                expectedHost: expectedHost,
+                expectedFingerprint: expectedFingerprint,
+                allowSelfSignedDiscovery: allowSelfSignedDiscovery,
+                observedLeafFingerprint: leafFingerprint
+            ) {
+                return (.useCredential, URLCredential(trust: trust))
+            }
+            return (.cancelAuthenticationChallenge, nil)
         }
+
         return (.performDefaultHandling, nil)
+    }
+
+    static func leafCertificateFingerprint(of trust: SecTrust) -> String? {
+        guard let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first else {
+            return nil
+        }
+        let der = SecCertificateCopyData(leaf) as Data
+        return LocalSendCertificateBuilder.fingerprint(ofDER: der)
+    }
+
+    static func shouldAcceptServerTrust(
+        _ trust: SecTrust,
+        host: String,
+        expectedHost: String?,
+        expectedFingerprint: String?,
+        allowSelfSignedDiscovery: Bool,
+        observedLeafFingerprint: String? = nil
+    ) -> Bool {
+        guard LocalSendService.isAllowedLocalPeerIP(host),
+              expectedHost == nil || host == expectedHost else {
+            return false
+        }
+
+        let leafFingerprint = observedLeafFingerprint ?? leafCertificateFingerprint(of: trust)
+
+        if let expectedFingerprint,
+           LocalSendService.isSHA256Hex(expectedFingerprint) {
+            guard let leafFingerprint else { return false }
+            return leafFingerprint.caseInsensitiveCompare(expectedFingerprint) == .orderedSame
+        }
+
+        if allowSelfSignedDiscovery {
+            return leafFingerprint != nil
+        }
+
+        return SecTrustEvaluateWithError(trust, nil)
     }
 }
 
 private final class UploadProgressDelegate: LocalSendTLSDelegate, URLSessionTaskDelegate {
     private let onProgress: (Int64, Int64) -> Void
 
-    init(onProgress: @escaping (Int64, Int64) -> Void) {
+    init(expectedHost: String?, expectedFingerprint: String?, onProgress: @escaping (Int64, Int64) -> Void) {
         self.onProgress = onProgress
+        super.init(expectedHost: expectedHost, expectedFingerprint: expectedFingerprint, allowSelfSignedDiscovery: false)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {

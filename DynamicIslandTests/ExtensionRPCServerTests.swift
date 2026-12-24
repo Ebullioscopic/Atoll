@@ -104,4 +104,49 @@ final class ExtensionRPCServerTests: XCTestCase {
         XCTAssertFalse(ExtensionRPCServer.isLoopback(endpoint(.name("localhost.evil.example", nil))))
         XCTAssertFalse(ExtensionRPCServer.isLoopback(endpoint(.name("notlocalhost", nil))))
     }
+
+    func testWebSocketHandshakeRejectsBrowserOriginHeader() {
+        XCTAssertTrue(ExtensionRPCServer.shouldAcceptHandshake(headers: []))
+        XCTAssertTrue(ExtensionRPCServer.shouldAcceptHandshake(headers: [(name: "User-Agent", value: "AtollClient/1.0")]))
+        XCTAssertFalse(ExtensionRPCServer.shouldAcceptHandshake(headers: [(name: "Origin", value: "https://evil.example")]))
+        XCTAssertFalse(ExtensionRPCServer.shouldAcceptHandshake(headers: [(name: "origin", value: "http://localhost:3000")]))
+        XCTAssertFalse(ExtensionRPCServer.shouldAcceptHandshake(headers: [(name: "Origin", value: "null")]))
+    }
+
+    func testSanitizedUploadFileNameRejectsPathTraversal() {
+        XCTAssertEqual(ExtensionRPCService.sanitizedUploadFileName("report.pdf"), "report.pdf")
+        XCTAssertNil(ExtensionRPCService.sanitizedUploadFileName("../secret.txt"))
+        XCTAssertNil(ExtensionRPCService.sanitizedUploadFileName("../../.ssh/authorized_keys"))
+        XCTAssertNil(ExtensionRPCService.sanitizedUploadFileName("subdir/file.txt"))
+        XCTAssertNil(ExtensionRPCService.sanitizedUploadFileName("..\\file.txt"))
+        XCTAssertNil(ExtensionRPCService.sanitizedUploadFileName("."))
+        XCTAssertNil(ExtensionRPCService.sanitizedUploadFileName(".."))
+        XCTAssertNil(ExtensionRPCService.sanitizedUploadFileName("bad\0name.txt"))
+        XCTAssertNil(ExtensionRPCService.sanitizedUploadFileName("   "))
+    }
+
+    func testRequestUserAuthorizationRequiresConsentAndExcludesFileSharingScope() {
+        let testBundleID = "com.ebullioscopic.atoll.test.auth.\(UUID().uuidString)"
+        let manager = ExtensionAuthorizationManager.shared
+        defer { manager.removeEntry(bundleIdentifier: testBundleID) }
+
+        let deniedEntry = manager.requestUserAuthorization(
+            bundleIdentifier: testBundleID,
+            appName: "Test Extension",
+            promptHandler: { _, _ in false }
+        )
+        XCTAssertEqual(deniedEntry.status, .denied)
+        XCTAssertFalse(deniedEntry.isAuthorized)
+
+        manager.removeEntry(bundleIdentifier: testBundleID)
+        let allowedEntry = manager.requestUserAuthorization(
+            bundleIdentifier: testBundleID,
+            appName: "Test Extension",
+            promptHandler: { _, _ in true }
+        )
+        XCTAssertEqual(allowedEntry.status, .authorized)
+        XCTAssertTrue(allowedEntry.isAuthorized)
+        XCTAssertFalse(allowedEntry.allowedScopes.contains(.fileSharing))
+        XCTAssertTrue(allowedEntry.allowedScopes.contains(.liveActivities))
+    }
 }

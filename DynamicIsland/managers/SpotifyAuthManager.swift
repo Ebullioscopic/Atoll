@@ -19,6 +19,64 @@
 import CryptoKit
 import Defaults
 import Foundation
+import Security
+
+enum SpotifyCanvasAccount: String, CaseIterable {
+    case spDCCookie = "spotify-sp-dc-cookie"
+    case webPlayerAccessToken = "spotify-web-player-access-token"
+}
+
+protocol SpotifyCanvasCredentialStoring: Sendable {
+    func read(_ account: SpotifyCanvasAccount) -> String?
+    @discardableResult func write(_ value: String, account: SpotifyCanvasAccount) -> OSStatus
+    @discardableResult func delete(_ account: SpotifyCanvasAccount) -> OSStatus
+}
+
+struct KeychainSpotifyCanvasCredentialStore: SpotifyCanvasCredentialStoring {
+    static let shared = KeychainSpotifyCanvasCredentialStore()
+
+    private static let service = "com.Ebullioscopic.Atoll.SpotifyCanvas"
+
+    private func baseQuery(for account: SpotifyCanvasAccount) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.service,
+            kSecAttrAccount as String: account.rawValue
+        ]
+    }
+
+    func read(_ account: SpotifyCanvasAccount) -> String? {
+        var query = baseQuery(for: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data
+        else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    @discardableResult
+    func write(_ value: String, account: SpotifyCanvasAccount) -> OSStatus {
+        let data = Data(value.utf8)
+        let update = [kSecValueData as String: data]
+        let status = SecItemUpdate(baseQuery(for: account) as CFDictionary, update as CFDictionary)
+        guard status == errSecItemNotFound else {
+            return status
+        }
+        var attributes = baseQuery(for: account)
+        attributes[kSecValueData as String] = data
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        return SecItemAdd(attributes as CFDictionary, nil)
+    }
+
+    @discardableResult
+    func delete(_ account: SpotifyCanvasAccount) -> OSStatus {
+        let status = SecItemDelete(baseQuery(for: account) as CFDictionary)
+        return status == errSecItemNotFound ? errSecSuccess : status
+    }
+}
 
 extension Notification.Name {
     static let spotifyCanvasSessionDidChange = Notification.Name("SpotifyCanvasSessionDidChange")
@@ -36,22 +94,63 @@ final class SpotifyAuthManager: ObservableObject {
     private let secretsURL = URL(string: "https://raw.githubusercontent.com/xyloflake/spot-secrets-go/main/secrets/secretDict.json")!
     private let tokenURL = URL(string: "https://open.spotify.com/api/token")!
     private let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    private let credentialStore: SpotifyCanvasCredentialStoring
 
-    private init() {
+    init(credentialStore: SpotifyCanvasCredentialStoring = KeychainSpotifyCanvasCredentialStore.shared) {
+        self.credentialStore = credentialStore
+        Self.migrateLegacyCredentialsIfNeeded(store: credentialStore)
         restorePersistedState()
     }
 
+    static func migrateLegacyCredentialsIfNeeded(store: SpotifyCanvasCredentialStoring = KeychainSpotifyCanvasCredentialStore.shared) {
+        let legacyCookie = sanitizeCookie(Defaults[.spotifySPDCCookie])
+        if !legacyCookie.isEmpty {
+            if let existing = store.read(.spDCCookie), !existing.isEmpty {
+                Defaults[.spotifySPDCCookie] = ""
+            } else if store.write(legacyCookie, account: .spDCCookie) == errSecSuccess {
+                Defaults[.spotifySPDCCookie] = ""
+            }
+        } else if !Defaults[.spotifySPDCCookie].isEmpty {
+            Defaults[.spotifySPDCCookie] = ""
+        }
+
+        let legacyToken = Defaults[.spotifyAuthAccessToken].trimmingCharacters(in: .whitespacesAndNewlines)
+        if !legacyToken.isEmpty {
+            if let existing = store.read(.webPlayerAccessToken), !existing.isEmpty {
+                Defaults[.spotifyAuthAccessToken] = ""
+            } else if store.write(legacyToken, account: .webPlayerAccessToken) == errSecSuccess {
+                Defaults[.spotifyAuthAccessToken] = ""
+            }
+        } else if !Defaults[.spotifyAuthAccessToken].isEmpty {
+            Defaults[.spotifyAuthAccessToken] = ""
+        }
+    }
+
     var configuredCookie: String {
-        Self.sanitizeCookie(Defaults[.spotifySPDCCookie])
+        Self.migrateLegacyCredentialsIfNeeded(store: credentialStore)
+        return Self.sanitizeCookie(credentialStore.read(.spDCCookie) ?? "")
     }
 
     var hasConfiguredCookie: Bool {
         !configuredCookie.isEmpty
     }
 
-    func validateSession() async {
+    func saveCookie(_ rawValue: String) {
+        let sanitizedCookie = Self.sanitizeCookie(rawValue)
+        if sanitizedCookie.isEmpty {
+            credentialStore.delete(.spDCCookie)
+        } else {
+            credentialStore.write(sanitizedCookie, account: .spDCCookie)
+        }
+        Defaults[.spotifySPDCCookie] = ""
+        restorePersistedState()
+    }
+
+    func validateSession(cookie rawValue: String? = nil) async {
+        if let rawValue {
+            saveCookie(rawValue)
+        }
         let sanitizedCookie = configuredCookie
-        Defaults[.spotifySPDCCookie] = sanitizedCookie
         clearCachedToken()
         Defaults[.spotifyAuthLastValidatedAt] = 0
         authErrorMessage = nil
@@ -80,6 +179,7 @@ final class SpotifyAuthManager: ObservableObject {
     }
 
     func clearSession() {
+        credentialStore.delete(.spDCCookie)
         Defaults[.spotifySPDCCookie] = ""
         clearCachedToken()
         Defaults[.spotifyAuthLastValidatedAt] = 0
@@ -95,16 +195,13 @@ final class SpotifyAuthManager: ObservableObject {
 
     func validAccessToken(forceRefresh: Bool = false) async -> String? {
         let sanitizedCookie = configuredCookie
-        if sanitizedCookie != Defaults[.spotifySPDCCookie] {
-            Defaults[.spotifySPDCCookie] = sanitizedCookie
-        }
 
         guard !sanitizedCookie.isEmpty else {
             restorePersistedState()
             return nil
         }
 
-        let cachedToken = Defaults[.spotifyAuthAccessToken]
+        let cachedToken = credentialStore.read(.webPlayerAccessToken) ?? ""
         let cachedExpiration = Defaults[.spotifyAuthAccessTokenExpiration]
         if !forceRefresh, !cachedToken.isEmpty, cachedExpiration > Date().timeIntervalSince1970 + 60 {
             restorePersistedState()
@@ -113,7 +210,8 @@ final class SpotifyAuthManager: ObservableObject {
 
         do {
             let response = try await fetchWebPlayerToken(spDC: sanitizedCookie)
-            Defaults[.spotifyAuthAccessToken] = response.accessToken
+            credentialStore.write(response.accessToken, account: .webPlayerAccessToken)
+            Defaults[.spotifyAuthAccessToken] = ""
             Defaults[.spotifyAuthAccessTokenExpiration] = response.expirationDate.timeIntervalSince1970
             Defaults[.spotifyAuthLastValidatedAt] = Date().timeIntervalSince1970
             authErrorMessage = nil
@@ -198,13 +296,15 @@ final class SpotifyAuthManager: ObservableObject {
     }
 
     private func clearCachedToken() {
+        credentialStore.delete(.webPlayerAccessToken)
         Defaults[.spotifyAuthAccessToken] = ""
         Defaults[.spotifyAuthAccessTokenExpiration] = 0
     }
 
     private func restorePersistedState() {
         let cookie = configuredCookie
-        let hasToken = !Defaults[.spotifyAuthAccessToken].isEmpty
+        let token = credentialStore.read(.webPlayerAccessToken) ?? ""
+        let hasToken = !token.isEmpty
             && Defaults[.spotifyAuthAccessTokenExpiration] > Date().timeIntervalSince1970 + 60
         let hasValidatedCookie = Defaults[.spotifyAuthLastValidatedAt] > 0
 
