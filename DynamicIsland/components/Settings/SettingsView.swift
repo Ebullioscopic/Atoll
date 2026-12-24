@@ -5410,16 +5410,15 @@ struct Appearance: View {
                 
                 if webcamManager.cameraAvailable {
                     Picker("Mirror Camera", selection: $selectedCameraID) {
+                        Text("None")
+                            .tag(WebcamSessionLifecycle.noneCameraID)
                         ForEach(webcamManager.availableCameras, id: \.uniqueID) { device in
                             Text(device.localizedName)
                                 .tag(device.uniqueID)
                         }
                     }
-                    .onChange(of: selectedCameraID) { _, _ in
-                        if Defaults[.showMirror] {
-                            webcamManager.stopSession()
-                            webcamManager.startSession()
-                        }
+                    .onChange(of: selectedCameraID) { _, newValue in
+                        webcamManager.handleCameraSelectionChange(to: newValue)
                     }
                     .settingsHighlight(id: highlightID("Mirror Camera"))
                 }
@@ -5512,7 +5511,13 @@ struct Appearance: View {
                 }
             }
         }
-        .onAppear(perform: enforceLockScreenGlassConsistency)
+        .onAppear {
+            enforceLockScreenGlassConsistency()
+            webcamManager.checkCameraAvailability()
+        }
+        .onDisappear {
+            webcamManager.stopSessionIfPreviewHidden()
+        }
         .onChange(of: lockScreenGlassStyle) { _, _ in enforceLockScreenGlassConsistency() }
         .onChange(of: lockScreenGlassCustomizationMode) { _, _ in enforceLockScreenGlassConsistency() }
         .fileImporter(

@@ -136,6 +136,7 @@ class SettingsWindowController: NSWindowController {
     }
     
     private func relinquishFocus() {
+        WebcamManager.shared.handleSettingsWindowClosed()
         window?.orderOut(nil)
         
         // Set app back to accessory mode immediately

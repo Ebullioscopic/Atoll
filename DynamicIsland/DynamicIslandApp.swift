@@ -311,8 +311,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         extensionRPCServer.stop()
         networkConnectivityManager.stopMonitoring()
         
-        // Stop AudioTap capture
+        // Stop AudioTap capture and any mirror camera session
         AudioTap.shared.stopCapture()
+        WebcamManager.shared.stopSession()
 
         // Restore Lunar's native OSD if integration was active
         LunarManager.shared.appWillTerminate()
