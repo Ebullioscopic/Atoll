@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Timer:** The Timer tab is only as tall as its presets need, without the empty band under them.
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
 - **Notch:** The collapsed calendar date stays on one line in languages where it is longer, such as French, and the HUD label shrinks slightly before it is cut off. (#976)
+- **Mirror:** The Mirror Camera picker can be set back to "None" to disable the camera, and the capture session now only runs while the mirror preview is visible, releasing the camera when it closes. (#1010)
 
 ## [3.0.1] - 2026-11-30
 
