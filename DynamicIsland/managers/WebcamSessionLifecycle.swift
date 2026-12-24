@@ -48,12 +48,23 @@ struct WebcamSessionLifecycle {
     /// in-flight async work from earlier sessions.
     private(set) var generation: UInt64 = 0
 
+    /// Camera ID currently running or being configured for the active session.
+    private(set) var activeCameraID: String?
+
     var hasVisiblePreview: Bool {
         !visiblePreviewTokens.isEmpty
     }
 
     static func isNoneSelection(_ cameraID: String) -> Bool {
         cameraID.isEmpty
+    }
+
+    /// Returns `true` when an existing capture session created at `sessionGeneration`
+    /// is owned by (or older than) a stop recorded at `stopGeneration`, ensuring a
+    /// stale queued stop never tears down a session started by a newer generation.
+    static func shouldTearDownSession(sessionGeneration: UInt64?, stopGeneration: UInt64) -> Bool {
+        guard let sessionGeneration else { return false }
+        return Int64(bitPattern: stopGeneration &- sessionGeneration) >= 0
     }
 
     /// Picks the configured camera if connected, otherwise falls back to the first
@@ -96,6 +107,7 @@ struct WebcamSessionLifecycle {
 
         generation &+= 1
         isSessionActive = true
+        activeCameraID = nil
         return .start(generation: generation)
     }
 
@@ -105,6 +117,7 @@ struct WebcamSessionLifecycle {
         let wasActive = isSessionActive
         generation &+= 1
         isSessionActive = false
+        activeCameraID = nil
         return wasActive ? .stop : .none
     }
 
@@ -150,7 +163,12 @@ struct WebcamSessionLifecycle {
             return .none
         }
 
+        if activeCameraID == selectedCameraID {
+            return .none
+        }
+
         generation &+= 1
+        activeCameraID = selectedCameraID
         return .restart(generation: generation)
     }
 
@@ -178,10 +196,18 @@ struct WebcamSessionLifecycle {
         isSessionActive && generation == candidate
     }
 
+    /// Records the resolved camera ID once `candidate` enters the running state,
+    /// ignoring stale completions from superseded generations.
+    mutating func markSessionDidStart(generation candidate: UInt64, cameraID: String) {
+        guard isCurrentGeneration(candidate) else { return }
+        activeCameraID = cameraID
+    }
+
     /// Clears `isSessionActive` when hardware setup fails or disconnects, while
     /// ignoring stale notifications from superseded generations.
     mutating func markSessionDidStop(generation candidate: UInt64) {
         guard generation == candidate else { return }
         isSessionActive = false
+        activeCameraID = nil
     }
 }

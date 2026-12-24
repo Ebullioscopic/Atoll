@@ -361,11 +361,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         windowsHiddenForLock = true
 
         if Defaults[.showOnAllDisplays] {
+            for screenViewModel in viewModels.values {
+                screenViewModel.closeForLockScreen()
+            }
             for window in windows.values {
                 window.alphaValue = 0
                 window.orderOut(nil)
             }
         } else if let window = window {
+            vm.closeForLockScreen()
             window.alphaValue = 0
             window.orderOut(nil)
         }
@@ -389,16 +393,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func cleanupWindows(shouldInvert: Bool = false) {
         if shouldInvert ? !Defaults[.showOnAllDisplays] : Defaults[.showOnAllDisplays] {
             for (screen, window) in windows {
-                // Tear down the hosted ContentView before dropping the window
+                // Tear down the hosted ContentView and view model before dropping the window
                 // (`.onDisappear` is unreliable for borderless panels).
-                viewModels[screen]?.onViewTeardown?()
-                viewModels[screen]?.onViewTeardown = nil
+                viewModels[screen]?.destroy()
                 NotchSpaceManager.shared.notchSpace.windows.remove(window)
                 window.close()
             }
             windows.removeAll()
             viewModels.removeAll()
         } else if let window = window {
+            vm.releaseMirrorPreview()
             vm.onViewTeardown?()
             vm.onViewTeardown = nil
             NotchSpaceManager.shared.notchSpace.windows.remove(window)
@@ -1669,8 +1673,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             
             for screen in windows.keys where !currentScreens.contains(screen) {
                 if let window = windows[screen] {
-                    viewModels[screen]?.onViewTeardown?()
-                    viewModels[screen]?.onViewTeardown = nil
+                    viewModels[screen]?.destroy()
                     window.close()
                     windows.removeValue(forKey: screen)
                     viewModels.removeValue(forKey: screen)

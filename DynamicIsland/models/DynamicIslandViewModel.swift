@@ -171,9 +171,13 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         destroy()
     }
 
-    func destroy() {
+    func releaseMirrorPreview() {
         isCameraExpanded = false
         webcamManager.setPreviewVisible(false, token: mirrorPreviewToken)
+    }
+
+    func destroy() {
+        releaseMirrorPreview()
         onViewTeardown?()
         onViewTeardown = nil
         cancellables.forEach { $0.cancel() }
@@ -193,7 +197,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             .map { value1, value2 in
                 value1 || value2
             }
-            .assign(to: \.anyDropZoneTargeting, on: self)
+            .sink { [weak self] isTargeting in
+                self?.anyDropZoneTargeting = isTargeting
+            }
             .store(in: &cancellables)
         
         setupDetectorObserver()
@@ -431,11 +437,12 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             .map(\.newValue)
 
         // 2) For each non‑nil screen name, map to a Bool publisher for that screen's status
+        let detector = self.detector
         let statusPublisher = $screen
             .compactMap { $0 }
             .removeDuplicates()
             .map { screenName in
-                self.detector.$fullscreenStatus
+                detector.$fullscreenStatus
                     .map { $0[screenName] ?? false }
                     .removeDuplicates()
             }

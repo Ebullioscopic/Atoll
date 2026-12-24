@@ -133,20 +133,26 @@ struct CameraPreviewView: View {
 struct CameraPreviewLayerView: NSViewRepresentable {
     let previewLayer: AVCaptureVideoPreviewLayer
 
+    static func attach(_ previewLayer: AVCaptureVideoPreviewLayer, to nsView: NSView) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if nsView.layer !== previewLayer {
+            previewLayer.videoGravity = .resizeAspectFill
+            nsView.layer = previewLayer
+            nsView.wantsLayer = true
+        }
+        previewLayer.frame = nsView.bounds
+        CATransaction.commit()
+    }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
-        previewLayer.frame = view.bounds
-        previewLayer.videoGravity = .resizeAspectFill
-        view.layer = previewLayer
-        view.wantsLayer = true
+        Self.attach(previewLayer, to: view)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        previewLayer.frame = nsView.bounds
-        CATransaction.commit()
+        Self.attach(previewLayer, to: nsView)
     }
 }
 

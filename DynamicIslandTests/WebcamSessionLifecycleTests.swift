@@ -16,6 +16,8 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+import AppKit
+import AVFoundation
 import XCTest
 @testable import Atoll
 
@@ -279,6 +281,173 @@ final class WebcamSessionLifecycleTests: XCTestCase {
         lifecycle.markSessionDidStop(generation: secondGen)
         XCTAssertFalse(lifecycle.isSessionActive)
         XCTAssertFalse(lifecycle.isCurrentGeneration(secondGen))
+    }
+
+    func testMarkSessionDidStartAvoidsRedundantRestartWhenPickerSynchronizesFallbackCamera() {
+        var lifecycle = WebcamSessionLifecycle()
+        let previewToken = UUID()
+        _ = lifecycle.setPreviewVisible(true, token: previewToken)
+
+        guard case .start(let firstGen) = lifecycle.requestStart(
+            isMirrorEnabled: true,
+            isMinimalisticUIEnabled: false,
+            isCameraAvailable: true
+        ) else {
+            return XCTFail("Expected initial session start")
+        }
+
+        // Simulate fallback camera startup synchronizing Defaults[.selectedCameraID] to "builtin-cam".
+        lifecycle.markSessionDidStart(generation: firstGen, cameraID: "builtin-cam")
+        XCTAssertEqual(lifecycle.activeCameraID, "builtin-cam")
+
+        // Synchronizing the picker to the already-running camera must not trigger a redundant restart.
+        let syncAction = lifecycle.handleCameraSelectionChange(
+            selectedCameraID: "builtin-cam",
+            isMirrorEnabled: true,
+            isMinimalisticUIEnabled: false,
+            isCameraAvailable: true
+        )
+        XCTAssertEqual(syncAction, .none)
+        XCTAssertTrue(lifecycle.isCurrentGeneration(firstGen))
+
+        // Switching to a different camera must still restart cleanly.
+        guard case .restart(let secondGen) = lifecycle.handleCameraSelectionChange(
+            selectedCameraID: "external-cam",
+            isMirrorEnabled: true,
+            isMinimalisticUIEnabled: false,
+            isCameraAvailable: true
+        ) else {
+            return XCTFail("Expected restart when switching to a different camera")
+        }
+        XCTAssertNotEqual(firstGen, secondGen)
+        XCTAssertEqual(lifecycle.activeCameraID, "external-cam")
+
+        // Choosing "None" after fallback synchronization must stop and clear active camera state.
+        let stopAction = lifecycle.handleCameraSelectionChange(
+            selectedCameraID: WebcamSessionLifecycle.noneCameraID,
+            isMirrorEnabled: true,
+            isMinimalisticUIEnabled: false,
+            isCameraAvailable: true
+        )
+        XCTAssertEqual(stopAction, .stop)
+        XCTAssertFalse(lifecycle.isSessionActive)
+        XCTAssertNil(lifecycle.activeCameraID)
+    }
+
+    func testFailedRestartClearsActiveStateAndAllowsSubsequentStart() {
+        var lifecycle = WebcamSessionLifecycle()
+        let previewToken = UUID()
+        _ = lifecycle.setPreviewVisible(true, token: previewToken)
+
+        guard case .start(let firstGen) = lifecycle.requestStart(
+            isMirrorEnabled: true,
+            isMinimalisticUIEnabled: false,
+            isCameraAvailable: true
+        ) else {
+            return XCTFail("Expected initial start")
+        }
+        lifecycle.markSessionDidStart(generation: firstGen, cameraID: "camera-a")
+
+        guard case .restart(let secondGen) = lifecycle.handleCameraSelectionChange(
+            selectedCameraID: "camera-b",
+            isMirrorEnabled: true,
+            isMinimalisticUIEnabled: false,
+            isCameraAvailable: true
+        ) else {
+            return XCTFail("Expected restart for camera-b")
+        }
+
+        // Simulate camera-b startRunning() failing without throwing.
+        lifecycle.markSessionDidStop(generation: secondGen)
+        XCTAssertFalse(lifecycle.isSessionActive)
+        XCTAssertFalse(lifecycle.isCurrentGeneration(secondGen))
+        XCTAssertNil(lifecycle.activeCameraID)
+
+        // A later start request must succeed cleanly.
+        guard case .start(let thirdGen) = lifecycle.requestStart(
+            isMirrorEnabled: true,
+            isMinimalisticUIEnabled: false,
+            isCameraAvailable: true
+        ) else {
+            return XCTFail("Expected fresh start after failed restart")
+        }
+        XCTAssertNotEqual(secondGen, thirdGen)
+        XCTAssertTrue(lifecycle.isCurrentGeneration(thirdGen))
+    }
+
+    func testShouldTearDownSessionProtectsNewerGenerationFromStaleStop() {
+        XCTAssertFalse(
+            WebcamSessionLifecycle.shouldTearDownSession(sessionGeneration: nil, stopGeneration: 1)
+        )
+        XCTAssertTrue(
+            WebcamSessionLifecycle.shouldTearDownSession(sessionGeneration: 1, stopGeneration: 2)
+        )
+        XCTAssertTrue(
+            WebcamSessionLifecycle.shouldTearDownSession(sessionGeneration: 2, stopGeneration: 2)
+        )
+        XCTAssertFalse(
+            WebcamSessionLifecycle.shouldTearDownSession(sessionGeneration: 3, stopGeneration: 2)
+        )
+    }
+
+    // MARK: - AppKit preview layer replacement & multi-display teardown
+
+    @MainActor
+    func testCameraPreviewLayerViewAttachReplacesLayerIdentityOnRestart() {
+        let hostView = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 120))
+        let firstLayer = AVCaptureVideoPreviewLayer()
+        let replacementLayer = AVCaptureVideoPreviewLayer()
+
+        CameraPreviewLayerView.attach(firstLayer, to: hostView)
+        XCTAssertTrue(hostView.wantsLayer)
+        XCTAssertTrue(hostView.layer === firstLayer)
+        XCTAssertEqual(firstLayer.frame, hostView.bounds)
+
+        hostView.frame = NSRect(x: 0, y: 0, width: 160, height: 160)
+        CameraPreviewLayerView.attach(replacementLayer, to: hostView)
+        XCTAssertTrue(hostView.wantsLayer)
+        XCTAssertTrue(hostView.layer === replacementLayer)
+        XCTAssertEqual(replacementLayer.videoGravity, .resizeAspectFill)
+        XCTAssertEqual(replacementLayer.frame, hostView.bounds)
+    }
+
+    @MainActor
+    func testDynamicIslandViewModelDeallocatesAndReleasesMirrorPreviewToken() {
+        let manager = WebcamManager.shared
+        weak var weakVM: DynamicIslandViewModel?
+
+        autoreleasepool {
+            let vm = DynamicIslandViewModel(screen: nil)
+            weakVM = vm
+            manager.setPreviewVisible(true, token: vm.mirrorPreviewToken)
+            XCTAssertTrue(manager.hasVisiblePreview)
+        }
+
+        XCTAssertNil(weakVM, "DynamicIslandViewModel must not be kept alive by a Combine retain cycle")
+        XCTAssertFalse(manager.hasVisiblePreview)
+    }
+
+    @MainActor
+    func testMultiDisplayTeardownAndLockScreenReleaseAllMirrorPreviewTokens() {
+        let manager = WebcamManager.shared
+        let primaryVM = DynamicIslandViewModel(screen: nil)
+        let externalVM = DynamicIslandViewModel(screen: nil)
+        defer {
+            primaryVM.destroy()
+            externalVM.destroy()
+        }
+
+        manager.setPreviewVisible(true, token: primaryVM.mirrorPreviewToken)
+        manager.setPreviewVisible(true, token: externalVM.mirrorPreviewToken)
+        XCTAssertTrue(manager.hasVisiblePreview)
+
+        // Removing the external display destroys its view model and withdraws its token.
+        externalVM.destroy()
+        XCTAssertTrue(manager.hasVisiblePreview)
+
+        // Locking the screen closes the remaining display's view model and releases the last token.
+        primaryVM.closeForLockScreen()
+        XCTAssertFalse(manager.hasVisiblePreview)
     }
 
     // MARK: - WebcamManager guardrails (no hardware activation when preview hidden)

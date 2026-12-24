@@ -2338,6 +2338,7 @@ struct ContentView: View {
         clearMusicControlVisibilityDeadline()
         musicControlSuppressionTask?.cancel()
         isHoveringClosedMusicWaveformControl = false
+        vm.releaseMirrorPreview()
     }
 
     private func startHiddenEdgeHoverPolling() {
