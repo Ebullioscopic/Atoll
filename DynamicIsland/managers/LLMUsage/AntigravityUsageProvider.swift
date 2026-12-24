@@ -196,22 +196,38 @@ struct AntigravityUsageProvider: UsageProvider {
 
                 for endpoint in endpoints {
                     let ep = LSEndpoint(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf)
-                    if let summary = try await callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "RetrieveUserQuotaSummary") {
+
+                    // Stop probing this endpoint on transport errors (e.g. a stalled port timing
+                    // out) so remaining methods don't burn the 8s budget before trying later ports.
+                    switch await callLSOutcome(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "RetrieveUserQuotaSummary") {
+                    case .data(let summary):
                         if let snapshot = parseQuotaSummary(summary, now: now) {
                             return (snapshot, ep)
                         }
+                    case .httpFailure:
+                        break
+                    case .transportFailure:
+                        continue
                     }
 
-                    if let status = try await callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "GetUserStatus") {
+                    switch await callLSOutcome(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "GetUserStatus") {
+                    case .data(let status):
                         if let snapshot = parseUserStatus(status, now: now) {
                             return (snapshot, ep)
                         }
+                    case .httpFailure:
+                        break
+                    case .transportFailure:
+                        continue
                     }
 
-                    if let fallback = try await callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "GetCommandModelConfigs") {
+                    switch await callLSOutcome(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "GetCommandModelConfigs") {
+                    case .data(let fallback):
                         if let snapshot = parseCommandModelConfigs(fallback, now: now) {
                             return (snapshot, ep)
                         }
+                    case .httpFailure, .transportFailure:
+                        break
                     }
                 }
             }
@@ -396,11 +412,17 @@ struct AntigravityUsageProvider: UsageProvider {
         return ports
     }
 
-    private func callLS(scheme: String, port: Int, csrf: String, method: String, params: [String: Any] = [:]) async throws -> Data? {
+    private enum LSCallOutcome {
+        case data(Data)
+        case httpFailure
+        case transportFailure
+    }
+
+    private func callLSOutcome(scheme: String, port: Int, csrf: String, method: String, params: [String: Any] = [:]) async -> LSCallOutcome {
         let baseURL = "\(scheme)://127.0.0.1:\(port)/exa.language_server_pb.LanguageServerService"
         let metadata = ["ideName": "antigravity", "extensionName": "antigravity", "ideVersion": "unknown", "locale": "en"]
 
-        guard let url = URL(string: "\(baseURL)/\(method)") else { return nil }
+        guard let url = URL(string: "\(baseURL)/\(method)") else { return .transportFailure }
 
         var payload: [String: Any] = ["metadata": metadata]
         for (k, v) in params { payload[k] = v }
@@ -420,15 +442,22 @@ struct AntigravityUsageProvider: UsageProvider {
             (data, response) = try await session.data(for: request)
         } catch {
             Self.log.debug("Antigravity LS: \(scheme, privacy: .public):\(port, privacy: .public)/\(method, privacy: .public) transport error: \(error.localizedDescription, privacy: .public)")
-            return nil
+            return .transportFailure
         }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             Self.log.debug("Antigravity LS: \(scheme, privacy: .public):\(port, privacy: .public)/\(method, privacy: .public) HTTP \(code, privacy: .public)")
-            return nil
+            return .httpFailure
         }
 
-        return data
+        return .data(data)
+    }
+
+    private func callLS(scheme: String, port: Int, csrf: String, method: String, params: [String: Any] = [:]) async throws -> Data? {
+        if case .data(let data) = await callLSOutcome(scheme: scheme, port: port, csrf: csrf, method: method, params: params) {
+            return data
+        }
+        return nil
     }
 
     // MARK: - Token usage from conversation history
