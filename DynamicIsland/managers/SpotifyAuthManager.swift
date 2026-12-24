@@ -87,6 +87,7 @@ final class SpotifyAuthManager: ObservableObject {
     static let shared = SpotifyAuthManager()
 
     @Published private(set) var isAuthenticated = false
+    @Published private(set) var hasStoredCookie = false
     @Published private(set) var isAuthorizing = false
     @Published private(set) var authErrorMessage: String?
     @Published private(set) var sessionStatusText = "Spotify cookie not configured."
@@ -135,23 +136,34 @@ final class SpotifyAuthManager: ObservableObject {
         !configuredCookie.isEmpty
     }
 
-    func saveCookie(_ rawValue: String) {
+    @discardableResult
+    func saveCookie(_ rawValue: String) -> Bool {
         let sanitizedCookie = Self.sanitizeCookie(rawValue)
-        if sanitizedCookie.isEmpty {
-            credentialStore.delete(.spDCCookie)
-        } else {
-            credentialStore.write(sanitizedCookie, account: .spDCCookie)
+        guard !sanitizedCookie.isEmpty else {
+            return clearSession()
         }
+
+        let status = credentialStore.write(sanitizedCookie, account: .spDCCookie)
+        guard status == errSecSuccess else {
+            authErrorMessage = "Failed to save the Spotify cookie to Keychain (error \(status))."
+            restorePersistedState()
+            return false
+        }
+
         Defaults[.spotifySPDCCookie] = ""
+        authErrorMessage = nil
         restorePersistedState()
+        return true
     }
 
     func validateSession(cookie rawValue: String? = nil) async {
         if let rawValue {
-            saveCookie(rawValue)
+            guard saveCookie(rawValue) else {
+                return
+            }
         }
         let sanitizedCookie = configuredCookie
-        clearCachedToken()
+        _ = clearCachedToken()
         Defaults[.spotifyAuthLastValidatedAt] = 0
         authErrorMessage = nil
         restorePersistedState()
@@ -178,18 +190,29 @@ final class SpotifyAuthManager: ObservableObject {
         NotificationCenter.default.post(name: .spotifyCanvasSessionDidChange, object: nil)
     }
 
-    func clearSession() {
-        credentialStore.delete(.spDCCookie)
+    @discardableResult
+    func clearSession() -> Bool {
+        let cookieStatus = credentialStore.delete(.spDCCookie)
+        let tokenCleared = clearCachedToken()
+
+        guard cookieStatus == errSecSuccess && tokenCleared else {
+            if cookieStatus != errSecSuccess {
+                authErrorMessage = "Failed to remove the Spotify cookie from Keychain (error \(cookieStatus))."
+            }
+            restorePersistedState()
+            return false
+        }
+
         Defaults[.spotifySPDCCookie] = ""
-        clearCachedToken()
         Defaults[.spotifyAuthLastValidatedAt] = 0
         authErrorMessage = nil
         restorePersistedState()
         NotificationCenter.default.post(name: .spotifyCanvasSessionDidChange, object: nil)
+        return true
     }
 
     func invalidateAccessToken() {
-        clearCachedToken()
+        _ = clearCachedToken()
         restorePersistedState()
     }
 
@@ -210,15 +233,20 @@ final class SpotifyAuthManager: ObservableObject {
 
         do {
             let response = try await fetchWebPlayerToken(spDC: sanitizedCookie)
-            credentialStore.write(response.accessToken, account: .webPlayerAccessToken)
-            Defaults[.spotifyAuthAccessToken] = ""
-            Defaults[.spotifyAuthAccessTokenExpiration] = response.expirationDate.timeIntervalSince1970
+            let writeStatus = credentialStore.write(response.accessToken, account: .webPlayerAccessToken)
+            if writeStatus == errSecSuccess {
+                Defaults[.spotifyAuthAccessToken] = ""
+                Defaults[.spotifyAuthAccessTokenExpiration] = response.expirationDate.timeIntervalSince1970
+                authErrorMessage = nil
+            } else {
+                Defaults[.spotifyAuthAccessTokenExpiration] = 0
+                authErrorMessage = "Failed to cache the Spotify access token in Keychain (error \(writeStatus))."
+            }
             Defaults[.spotifyAuthLastValidatedAt] = Date().timeIntervalSince1970
-            authErrorMessage = nil
             restorePersistedState()
             return response.accessToken
         } catch {
-            clearCachedToken()
+            _ = clearCachedToken()
             Defaults[.spotifyAuthLastValidatedAt] = 0
             authErrorMessage = error.localizedDescription
             restorePersistedState()
@@ -295,14 +323,21 @@ final class SpotifyAuthManager: ObservableObject {
         return (latestVersion, latestCipher)
     }
 
-    private func clearCachedToken() {
-        credentialStore.delete(.webPlayerAccessToken)
-        Defaults[.spotifyAuthAccessToken] = ""
+    @discardableResult
+    private func clearCachedToken() -> Bool {
+        let status = credentialStore.delete(.webPlayerAccessToken)
         Defaults[.spotifyAuthAccessTokenExpiration] = 0
+        guard status == errSecSuccess else {
+            authErrorMessage = "Failed to remove the cached Spotify access token from Keychain (error \(status))."
+            return false
+        }
+        Defaults[.spotifyAuthAccessToken] = ""
+        return true
     }
 
     private func restorePersistedState() {
         let cookie = configuredCookie
+        hasStoredCookie = !cookie.isEmpty
         let token = credentialStore.read(.webPlayerAccessToken) ?? ""
         let hasToken = !token.isEmpty
             && Defaults[.spotifyAuthAccessTokenExpiration] > Date().timeIntervalSince1970 + 60

@@ -278,6 +278,7 @@ final class SpotifyLibraryTests: XCTestCase {
     private final class FakeCanvasCredentialStore: SpotifyCanvasCredentialStoring, @unchecked Sendable {
         var storage: [SpotifyCanvasAccount: String] = [:]
         var writeFailure: OSStatus?
+        var deleteFailure: OSStatus?
 
         func read(_ account: SpotifyCanvasAccount) -> String? { storage[account] }
 
@@ -290,9 +291,50 @@ final class SpotifyLibraryTests: XCTestCase {
 
         @discardableResult
         func delete(_ account: SpotifyCanvasAccount) -> OSStatus {
+            if let deleteFailure { return deleteFailure }
             storage[account] = nil
             return errSecSuccess
         }
+    }
+
+    func testSaveCookieFailurePreservesLegacyDefaultsAndReportsError() {
+        let savedCookie = Defaults[.spotifySPDCCookie]
+        let savedToken = Defaults[.spotifyAuthAccessToken]
+        defer {
+            Defaults[.spotifySPDCCookie] = savedCookie
+            Defaults[.spotifyAuthAccessToken] = savedToken
+        }
+
+        Defaults[.spotifySPDCCookie] = "legacy-cookie"
+        Defaults[.spotifyAuthAccessToken] = ""
+        let store = FakeCanvasCredentialStore()
+        let manager = SpotifyAuthManager(credentialStore: store)
+        store.writeFailure = errSecIO
+        Defaults[.spotifySPDCCookie] = "unsaved-legacy"
+
+        XCTAssertFalse(manager.saveCookie("new-cookie"))
+        XCTAssertEqual(Defaults[.spotifySPDCCookie], "unsaved-legacy")
+        XCTAssertNotNil(manager.authErrorMessage)
+    }
+
+    func testClearSessionFailureRetainsCookieStateForRetry() {
+        let savedCookie = Defaults[.spotifySPDCCookie]
+        let savedToken = Defaults[.spotifyAuthAccessToken]
+        defer {
+            Defaults[.spotifySPDCCookie] = savedCookie
+            Defaults[.spotifyAuthAccessToken] = savedToken
+        }
+
+        Defaults[.spotifySPDCCookie] = ""
+        Defaults[.spotifyAuthAccessToken] = ""
+        let store = FakeCanvasCredentialStore()
+        store.storage[.spDCCookie] = "stored-cookie"
+        let manager = SpotifyAuthManager(credentialStore: store)
+        store.deleteFailure = errSecIO
+
+        XCTAssertFalse(manager.clearSession())
+        XCTAssertTrue(manager.hasStoredCookie)
+        XCTAssertNotNil(manager.authErrorMessage)
     }
 
     func testCanvasCredentialMigrationMovesDefaultsToKeychainAndClearsDefaults() {

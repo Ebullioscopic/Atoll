@@ -78,10 +78,11 @@ struct SpotifyAuthSettingsSection: View {
                 .disabled(!hasCookie || spotifyAuthManager.isAuthorizing)
 
                 Button("Clear") {
-                    cookieInput = ""
-                    spotifyAuthManager.clearSession()
+                    if spotifyAuthManager.clearSession() {
+                        cookieInput = ""
+                    }
                 }
-                .disabled(!hasCookie && !spotifyAuthManager.isAuthenticated)
+                .disabled(!hasCookie && !spotifyAuthManager.hasStoredCookie && !spotifyAuthManager.isAuthenticated)
             }
 
             DisclosureGroup("Get the cookie manually") {
@@ -128,6 +129,6 @@ struct SpotifyAuthSettingsSection: View {
         guard let clipboardText = NSPasteboard.general.string(forType: .string) else { return }
         let sanitized = SpotifyAuthManager.sanitizeCookie(clipboardText)
         cookieInput = sanitized
-        spotifyAuthManager.saveCookie(sanitized)
+        _ = spotifyAuthManager.saveCookie(sanitized)
     }
 }

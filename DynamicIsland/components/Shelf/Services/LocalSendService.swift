@@ -514,28 +514,39 @@ final class LocalSendService: NSObject, ObservableObject {
     }
 
     nonisolated static func isValidIPv4Address(_ ip: String) -> Bool {
-        let parts = ip.split(separator: ".")
-        guard parts.count == 4 else { return false }
-        for p in parts {
-            guard let v = Int(p), (0 ... 255).contains(v) else { return false }
-        }
-        return true
+        parseIPv4Octets(ip) != nil
     }
 
     /// Restricts LocalSend peer connections to local network / loopback IPv4 ranges
     /// (RFC1918 private networks, link-local 169.254/16, and loopback 127/8).
     nonisolated static func isAllowedLocalPeerIP(_ ip: String) -> Bool {
-        let parts = ip.split(separator: ".").compactMap { Int($0) }
-        guard parts.count == 4, parts.allSatisfy({ (0 ... 255).contains($0) }) else {
+        guard let octets = parseIPv4Octets(ip) else {
             return false
         }
-        let (a, b) = (parts[0], parts[1])
+        let (a, b) = (octets[0], octets[1])
         if a == 10 { return true }
         if a == 127 { return true }
         if a == 169 && b == 254 { return true }
         if a == 172 && (16 ... 31).contains(b) { return true }
         if a == 192 && b == 168 { return true }
         return false
+    }
+
+    private nonisolated static func parseIPv4Octets(_ ip: String) -> [Int]? {
+        let parts = ip.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        var octets: [Int] = []
+        octets.reserveCapacity(4)
+        for part in parts {
+            guard !part.isEmpty,
+                  part.allSatisfy({ $0.isASCII && $0.isNumber }),
+                  let value = Int(part),
+                  (0 ... 255).contains(value) else {
+                return nil
+            }
+            octets.append(value)
+        }
+        return octets
     }
 
     nonisolated static func isSHA256Hex(_ value: String) -> Bool {
@@ -1081,6 +1092,7 @@ final class LocalSendService: NSObject, ObservableObject {
         }
 
         let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
 
         let (data, response) = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, URLResponse), Error>) in
             let task = session.uploadTask(with: request, from: file.data) { data, response, error in
@@ -1096,8 +1108,6 @@ final class LocalSendService: NSObject, ObservableObject {
             }
             task.resume()
         }
-
-        session.finishTasksAndInvalidate()
 
         guard let http = response as? HTTPURLResponse, (200 ... 299).contains(http.statusCode) else {
             let status = (response as? HTTPURLResponse)?.statusCode ?? -1

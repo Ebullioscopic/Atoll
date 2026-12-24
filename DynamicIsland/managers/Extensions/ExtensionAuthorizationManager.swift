@@ -235,7 +235,10 @@ final class ExtensionAuthorizationManager: ObservableObject {
         }
 
         if granted {
-            authorize(bundleIdentifier: bundleIdentifier, appName: resolvedName)
+            // Strip `.fileSharing` even if a legacy `.pending` entry retained it from
+            // before file sharing was excluded from default scopes.
+            let grantedScopes = entry.allowedScopes.subtracting([.fileSharing])
+            authorize(bundleIdentifier: bundleIdentifier, appName: resolvedName, scopes: grantedScopes)
         } else {
             deny(bundleIdentifier: bundleIdentifier, reason: "Denied by user")
         }

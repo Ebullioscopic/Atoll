@@ -148,5 +148,21 @@ final class ExtensionRPCServerTests: XCTestCase {
         XCTAssertTrue(allowedEntry.isAuthorized)
         XCTAssertFalse(allowedEntry.allowedScopes.contains(.fileSharing))
         XCTAssertTrue(allowedEntry.allowedScopes.contains(.liveActivities))
+
+        // A persisted .pending entry that previously held .fileSharing must have it stripped on approval.
+        let legacyPendingID = "com.ebullioscopic.atoll.test.legacy.\(UUID().uuidString)"
+        defer { manager.removeEntry(bundleIdentifier: legacyPendingID) }
+        _ = manager.ensureEntryExists(bundleIdentifier: legacyPendingID, appName: "Legacy Pending")
+        manager.updateAllowedScopes(
+            bundleIdentifier: legacyPendingID,
+            allowedScopes: Set(ExtensionPermissionScope.allCases)
+        )
+        let approvedLegacy = manager.requestUserAuthorization(
+            bundleIdentifier: legacyPendingID,
+            appName: "Legacy Pending",
+            promptHandler: { _, _ in true }
+        )
+        XCTAssertEqual(approvedLegacy.status, .authorized)
+        XCTAssertFalse(approvedLegacy.allowedScopes.contains(.fileSharing))
     }
 }

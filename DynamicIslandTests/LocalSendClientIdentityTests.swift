@@ -79,6 +79,9 @@ final class LocalSendClientIdentityTests: XCTestCase {
         XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("172.15.255.254"))
         XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("224.0.0.167"))
         XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("evil.example"))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("192.168.1.1.attacker.example"))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("192.168.1."))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("+10.0.0.1"))
     }
 
     func testTLSDelegateRequiresPinnedFingerprintAndLocalHost() throws {
