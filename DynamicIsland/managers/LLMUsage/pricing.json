@@ -151,6 +151,16 @@
       }
     },
     {
+      "id": "anthropic/claude-opus-5.6",
+      "name": "Anthropic: Claude Opus 5.6",
+      "pricing": {
+        "prompt": "0.000004",
+        "completion": "0.00002",
+        "cache_read": "0.0000002",
+        "cache_write": "0.000005"
+      }
+    },
+    {
       "id": "anthropic/claude-sonnet-4.5",
       "name": "Anthropic: Claude Sonnet 4.5",
       "pricing": {
@@ -183,6 +193,16 @@
     {
       "id": "anthropic/claude-sonnet-5.5",
       "name": "Anthropic: Claude Sonnet 5.5",
+      "pricing": {
+        "prompt": "0.000002",
+        "completion": "0.00001",
+        "cache_read": "0.0000001",
+        "cache_write": "0.0000025"
+      }
+    },
+    {
+      "id": "anthropic/claude-sonnet-5.6",
+      "name": "Anthropic: Claude Sonnet 5.6",
       "pricing": {
         "prompt": "0.000002",
         "completion": "0.00001",
@@ -377,7 +397,7 @@
         "prompt": "0.000004",
         "completion": "0.00002",
         "cache_read": "0.0000002",
-        "cache_write": "0.000000375"
+        "cache_write": ""
       }
     },
     {
@@ -387,7 +407,7 @@
         "prompt": "0.000004",
         "completion": "0.00002",
         "cache_read": "0.0000002",
-        "cache_write": "0.000000375"
+        "cache_write": ""
       }
     },
     {
@@ -397,7 +417,7 @@
         "prompt": "0.0000015",
         "completion": "0.0000075",
         "cache_read": "0.000000075",
-        "cache_write": "0.0000000833333333333333"
+        "cache_write": ""
       }
     },
     {
@@ -407,7 +427,17 @@
         "prompt": "0.000003",
         "completion": "0.000015",
         "cache_read": "0.00000015",
-        "cache_write": "0.0000000833333333333333"
+        "cache_write": ""
+      }
+    },
+    {
+      "id": "google/gemini-helium",
+      "name": "Google: Gemini Helium",
+      "pricing": {
+        "prompt": "0.0000015",
+        "completion": "0.0000075",
+        "cache_read": "0.000000075",
+        "cache_write": ""
       }
     },
     {
@@ -921,6 +951,16 @@
       }
     },
     {
+      "id": "openai/gpt-6.2-cyber",
+      "name": "OpenAI: GPT-6.2 Cyber",
+      "pricing": {
+        "prompt": "0.00004",
+        "completion": "0.0002",
+        "cache_read": "0.000002",
+        "cache_write": "0.00005"
+      }
+    },
+    {
       "id": "openai/gpt-6.2-sol",
       "name": "OpenAI: GPT-6.2 Sol",
       "pricing": {
@@ -1011,5 +1051,5 @@
       }
     }
   ],
-  "last_updated": "2026-12-13T00:05:56Z"
+  "last_updated": "2026-12-25T00:03:46Z"
 }
