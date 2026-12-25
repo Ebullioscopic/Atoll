@@ -2239,10 +2239,12 @@ struct ContentView: View {
         if lockScreenManager.isLocked {
             EmptyView()
         } else if Defaults[.dynamicShelf] && !Defaults[.enableMinimalisticUI] {
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .onDrop(of: [.data], isTargeted: $vm.dragDetectorTargeting) { _ in true }
+            GeometryReader { geo in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onDrop(of: [.data], delegate: AtollNotchDropRouter(vm: vm, origin: geo.frame(in: .global).origin))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onChange(of: vm.anyDropZoneTargeting) { _, isTargeted in
                     if isTargeted, vm.notchState == .closed {
                         openNotch(target: .shelf)
@@ -3566,4 +3568,69 @@ struct FullScreenDropDelegate: DropDelegate {
         onDrop()
         return true
     }
+}
+
+// MARK: - Notch drop routing (macOS 27)
+// SwiftUI keeps a drag on the drop target that was under the cursor when the drag entered the
+// notch. The notch was still closed then, so that target is this background detector, and the
+// AirDrop zone and the shelf that appear once the notch opens never received their drops (the
+// detector swallowed them). The detector now takes the drop itself: on the AirDrop zone it is
+// shared, anywhere else, even while the notch is still opening, it goes to the shelf.
+struct AtollNotchDropRouter: DropDelegate {
+    /// userInfo key for the forwarded providers. The notification's object is the view model
+    /// of the notch that received the drop, so with "Show on all displays" only that notch's
+    /// AirDrop zone picks it up.
+    static let providersKey = "AtollNotchDropProviders"
+
+    let vm: DynamicIslandViewModel
+    let origin: CGPoint
+
+    func validateDrop(info: DropInfo) -> Bool { true }
+
+    func dropEntered(info: DropInfo) {
+        setTargeting(info)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        setTargeting(info)
+        return DropProposal(operation: .copy)
+    }
+
+    func dropExited(info: DropInfo) {
+        setTargeting(nil)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer { setTargeting(nil) }
+        let providers = info.itemProviders(for: [.fileURL, .url, .utf8PlainText, .plainText, .data])
+        guard !providers.isEmpty else { return false }
+        if isOverShareZone(info) {
+            vm.dropEvent = true
+            NotificationCenter.default.post(name: .atollShareZoneDrop, object: vm, userInfo: [Self.providersKey: providers])
+        } else {
+            // An item dragged out of the notch and released over it is not a new one.
+            guard !ShelfSelectionModel.shared.isDragging, !ClipboardManager.shared.isDraggingItem else { return false }
+            vm.dropEvent = true
+            ShelfStateViewModel.shared.load(providers)
+            vm.open(target: .shelf)
+        }
+        return true
+    }
+
+    private func isOverShareZone(_ info: DropInfo) -> Bool {
+        let point = CGPoint(x: origin.x + info.location.x, y: origin.y + info.location.y)
+        return vm.shareZoneGlobalFrame.contains(point)
+    }
+
+    /// Highlights the zone that would take the drop, or neither when the drag is gone.
+    private func setTargeting(_ info: DropInfo?) {
+        let share = info.map(isOverShareZone) ?? false
+        let shelf = info != nil && !share
+        if vm.dropZoneTargeting != share { vm.dropZoneTargeting = share }
+        if vm.dragDetectorTargeting != shelf { vm.dragDetectorTargeting = shelf }
+    }
+}
+
+extension Notification.Name {
+    static let atollShareZoneDrop = Notification.Name("AtollShareZoneDrop")
 }

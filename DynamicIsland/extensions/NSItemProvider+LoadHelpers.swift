@@ -113,10 +113,10 @@ extension NSItemProvider {
                 }
                 var resolvedURL: URL?
                 if let url = item as? URL {
-                    resolvedURL = url
+                    resolvedURL = NSItemProvider.atollNormalized(url)
                 } else if let data = item as? Data {
                     if let string = String(data: data, encoding: .utf8) {
-                        if let url = URL(string: string) {
+                        if let url = NSItemProvider.atollURL(from: string) {
                             resolvedURL = url
                         } else if string.hasPrefix("/") {
                             resolvedURL = URL(fileURLWithPath: string)
@@ -127,7 +127,7 @@ extension NSItemProvider {
                         resolvedURL = bookmark.resolveURL()
                     }
                 } else if let string = item as? String {
-                    if let url = URL(string: string) {
+                    if let url = NSItemProvider.atollURL(from: string) {
                         resolvedURL = url
                     } else if string.hasPrefix("/") {
                         resolvedURL = URL(fileURLWithPath: string)
@@ -147,10 +147,10 @@ extension NSItemProvider {
                     return
                 }
                 if let url = item as? URL {
-                    cont.resume(returning: url)
+                    cont.resume(returning: NSItemProvider.atollNormalized(url))
                 } else if let data = item as? Data {
                     if let string = String(data: data, encoding: .utf8) {
-                        if let url = URL(string: string) {
+                        if let url = NSItemProvider.atollURL(from: string) {
                             cont.resume(returning: url)
                             return
                         } else if string.hasPrefix("/") {
@@ -160,7 +160,7 @@ extension NSItemProvider {
                     }
                     cont.resume(returning: nil)
                 } else if let string = item as? String {
-                    if let url = URL(string: string) {
+                    if let url = NSItemProvider.atollURL(from: string) {
                         cont.resume(returning: url)
                     } else if string.hasPrefix("/") {
                         cont.resume(returning: URL(fileURLWithPath: string))
@@ -192,5 +192,45 @@ extension NSItemProvider {
                 }
             }
         }
+    }
+}
+
+// MARK: - File reference URLs (macOS 27)
+// Finder puts file *reference* URLs (file:///.file/id=<volume>.<file>) on the drag pasteboard.
+// On macOS 27, URL(string:) turns them into "com-apple-unresolvable-file-reference-url" URLs that
+// AirDrop and the shelf cannot use, so a file dropped on the notch silently did nothing.
+// These helpers resolve them back to a normal path URL.
+extension NSItemProvider {
+    static func atollResolveFileReference(_ raw: String) -> URL? {
+        let s = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0")))
+        let prefix = "file:///.file/id="
+        guard s.hasPrefix(prefix) else { return nil }
+        if let ns = NSURL(string: s), let pathURL = ns.filePathURL { return pathURL }
+        let idPart = s.dropFirst(prefix.count).split(separator: "/").first.map(String.init) ?? ""
+        let comps = idPart.split(separator: ".")
+        guard comps.count == 2, let dev = Int32(comps[0]), let ino = UInt64(comps[1]) else { return nil }
+        var fsid = fsid_t(val: (dev, 0))
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fsgetpath(&buffer, buffer.count, &fsid, ino) > 0 else { return nil }
+        return URL(fileURLWithPath: String(cString: buffer))
+    }
+
+    /// URL(string:) that understands file reference URLs.
+    static func atollURL(from raw: String) -> URL? {
+        if let resolved = atollResolveFileReference(raw) { return resolved }
+        let s = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0")))
+        if s.hasPrefix("/") { return URL(fileURLWithPath: s) }
+        return URL(string: s)
+    }
+
+    /// Turns a file reference URL (or an unresolvable one) into a path URL; other URLs pass through.
+    static func atollNormalized(_ url: URL) -> URL {
+        let ns = url as NSURL
+        if url.scheme == "com-apple-unresolvable-file-reference-url" || ns.isFileReferenceURL() {
+            if let pathURL = ns.filePathURL { return pathURL }
+            if let resolved = atollResolveFileReference(url.absoluteString) { return resolved }
+            if let resolved = atollResolveFileReference("file://" + url.path) { return resolved }
+        }
+        return url
     }
 }
