@@ -1866,6 +1866,7 @@ struct Downloads: View {
     @Default(.selectedDownloadIndicatorStyle) var selectedDownloadIndicatorStyle
     @Default(.selectedDownloadIconStyle) var selectedDownloadIconStyle
     @Default(.enableDownloadListener) var enableDownloadListener
+    @Default(.customDownloadFolders) var customDownloadFolders
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.downloads.highlightID(for: title)
@@ -1915,7 +1916,7 @@ struct Downloads: View {
                     }
                     .disabled(!enableDownloadListener)
 
-                    Text("Adds the current rate beside the indicator, measured from how fast the files in your Downloads folder are growing.")
+                    Text("Adds the current rate beside the indicator, measured from how fast the files in your watched folders are growing.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -1923,10 +1924,139 @@ struct Downloads: View {
             } header: {
                 Text("Download detection")
             } footer: {
-                Text("Shows a live activity in the Dynamic Island while a file is downloading. Works with Safari, Firefox, and Chrome and the browsers built on it — Edge, Brave, Arc, Vivaldi and Opera. Only your Downloads folder is watched, so a file saved anywhere else will not appear.")
+                Text("Shows a live activity in the Dynamic Island while a file is downloading. Works with Safari, Firefox, and Chrome and the browsers built on it — Edge, Brave, Arc, Vivaldi and Opera. Only your Downloads folder and the folders added below are watched, so a file saved anywhere else will not appear.")
             }
+
+            Section {
+                WatchedFolderRow(
+                    path: FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first?.path,
+                    fallbackName: String(localized: "Downloads"),
+                    detail: String(localized: "Always watched")
+                )
+
+                ForEach(customDownloadFolders, id: \.self) { path in
+                    HStack(spacing: 10) {
+                        WatchedFolderRow(path: path)
+
+                        Button(role: .destructive) {
+                            removeCustomDownloadFolder(path)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Stop watching this folder")
+                    }
+                }
+
+                Button {
+                    addCustomDownloadFolders()
+                } label: {
+                    Label("Add Folder…", systemImage: "plus")
+                }
+                .buttonStyle(.bordered)
+                .settingsHighlight(id: highlightID("Watched folders"))
+            } header: {
+                Text("Watched folders")
+            } footer: {
+                Text("Add the folder a browser or download manager saves to when it isn't Downloads. Only files directly inside each folder are checked, not its subfolders.")
+            }
+            .disabled(!enableDownloadListener)
         }
         .navigationTitle("Downloads")
+    }
+
+    private func addCustomDownloadFolders() {
+        let panel = NSOpenPanel()
+        panel.title = String(localized: "Choose Folders to Watch for Downloads")
+        panel.prompt = String(localized: "Watch")
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = true
+
+        guard panel.runModal() == .OK else { return }
+
+        // Run through the same normalising the manager does, so a folder
+        // already on the list -- or Downloads itself, which is always watched
+        // -- is not added again under another spelling of its path.
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        var known = Set(DownloadManager.watchedDirectories(downloads: downloads, customPaths: customDownloadFolders).map(\.path))
+        var folders = customDownloadFolders
+        for url in panel.urls {
+            guard let path = DownloadManager.normalizedFolderPath(url.path),
+                  known.insert(path).inserted else { continue }
+            folders.append(path)
+        }
+        if folders != customDownloadFolders {
+            customDownloadFolders = folders
+        }
+    }
+
+    private func removeCustomDownloadFolder(_ path: String) {
+        customDownloadFolders.removeAll { $0 == path }
+    }
+
+    /// A folder's Finder icon and name, with its location underneath.
+    struct WatchedFolderRow: View {
+        let path: String?
+        var fallbackName: String? = nil
+        var detail: String? = nil
+
+        private var exists: Bool {
+            guard let path else { return false }
+            var isDirectory: ObjCBool = false
+            return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+        }
+
+        private var name: String {
+            if let fallbackName { return fallbackName }
+            guard let path else { return "" }
+            return FileManager.default.displayName(atPath: path)
+        }
+
+        private var location: String {
+            guard let path else { return "" }
+            return (path as NSString).abbreviatingWithTildeInPath
+        }
+
+        var body: some View {
+            HStack(spacing: 10) {
+                Group {
+                    if let path, exists {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                            .resizable()
+                    } else {
+                        Image(systemName: "folder.badge.questionmark")
+                            .resizable()
+                            .scaledToFit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: 20, height: 20)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name)
+                    Text(location)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer()
+
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if path != nil, !exists {
+                    Text("Folder not found")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .help("Nothing is at this location, so it is not being watched.")
+                }
+            }
+        }
     }
 
     struct DownloadStyleButton: View {

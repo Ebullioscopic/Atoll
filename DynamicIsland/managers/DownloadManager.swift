@@ -19,6 +19,7 @@
 import Foundation
 import SwiftUI
 import Observation
+import Combine
 import Defaults
 
 /// The half-finished files browsers leave in the Downloads folder, and the
@@ -32,6 +33,11 @@ import Defaults
 /// `archive.zip.fdmdownload`.
 /// Stripping that extension therefore names the file the download is aiming at,
 /// whichever browser produced it.
+///
+/// Every function here takes either a bare name or a full path: the extension
+/// is the last component's either way, so `/a/archive.zip.part` points at
+/// `/a/archive.zip`. The manager passes full paths, which keeps a download in
+/// one watched folder apart from a same-named one in another.
 enum PartialDownload {
     /// Extensions that mark a file as still being written, lowercased.
     static let extensions: Set<String> = ["crdownload", "download", "fdmdownload", "opdownload", "part"]
@@ -164,7 +170,7 @@ class DownloadManager {
     /// Partial files already present at launch may be paused downloads, so
     /// they are checked for growth on a slow timer -- and given up on after a
     /// run of unchanged readings, so a stale leftover does not keep Atoll
-    /// polling the Downloads folder forever.
+    /// polling the watched folders forever.
     private var ignoredWatchTimer: Timer?
     private var lastIgnoredSample: DownloadsSample?
     private var unchangedIgnoredSamples = 0
@@ -173,7 +179,14 @@ class DownloadManager {
     private static let ignoredWatchLimit = 8
 
     private let coordinator = DynamicIslandViewCoordinator.shared
-    private var source: DispatchSourceFileSystemObject?
+    /// One watcher per folder that could be opened. A folder that is missing
+    /// or unreadable gets none, and the rest are watched regardless.
+    private var sources: [DispatchSourceFileSystemObject] = []
+    /// The folders the current run of monitoring covers: Downloads, then the
+    /// custom folders. Scans and speed samples read exactly these, so every
+    /// file is keyed by the same path whichever of them saw it.
+    private var monitoredDirectories: [URL] = []
+    @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     /// Which run of monitoring a scan belongs to. A scan reads the folder on
     /// `queue` and delivers on the main actor, so one that was already reading
     /// when monitoring stopped lands *after* the state it describes has been
@@ -208,30 +221,108 @@ class DownloadManager {
         requestDownloadsPermissionIfNeeded()
         startMonitoringIfNeeded()
         
-        Defaults.publisher(.enableDownloadListener)
+        // Both subscriptions are stored. A `sink` whose cancellable is dropped
+        // is cancelled as soon as the statement ends, which is how switching
+        // detection on or off used to wait for the next launch.
+        Defaults.publisher(.enableDownloadListener, options: [])
             .sink { [weak self] _ in
                 guard let self else { return }
                 Task { @MainActor in
                     self.startMonitoringIfNeeded()
                 }
             }
+            .store(in: &cancellables)
+
+        Defaults.publisher(.customDownloadFolders, options: [])
+            .sink { [weak self] _ in
+                guard let self else { return }
+                Task { @MainActor in
+                    self.reloadWatchedFoldersIfNeeded()
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    /// The folders to watch right now, from the settings.
+    private var watchedDirectories: [URL] {
+        Self.watchedDirectories(downloads: downloadsDirectory, customPaths: Defaults[.customDownloadFolders])
+    }
+
+    /// Downloads first, then each custom folder that names somewhere not
+    /// already on the list -- a folder added twice, or Downloads added by
+    /// hand, would otherwise be scanned twice under two spellings of one path.
+    nonisolated static func watchedDirectories(downloads: URL?, customPaths: [String]) -> [URL] {
+        var seen: Set<String> = []
+        var directories: [URL] = []
+        let candidates = [downloads?.path].compactMap { $0 } + customPaths
+        for candidate in candidates {
+            guard let path = normalizedFolderPath(candidate), seen.insert(path).inserted else { continue }
+            directories.append(URL(fileURLWithPath: path, isDirectory: true))
+        }
+        return directories
+    }
+
+    /// One spelling per folder: tilde expanded, `.` and `..` resolved,
+    /// symlinks followed, no trailing slash. `nil` for a blank entry.
+    nonisolated static func normalizedFolderPath(_ path: String) -> String? {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        return URL(fileURLWithPath: expanded, isDirectory: true)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .path
+    }
+
+    /// Picks up a change to the custom folders by starting monitoring over.
+    ///
+    /// Starting over makes the next scan a fresh baseline, so any download
+    /// running at that moment is treated like one found at launch: it goes
+    /// quiet and comes back once the slow check on such files sees it grow,
+    /// within about fifteen seconds. That gap only follows a change made in
+    /// Settings, and buys never having to reconcile one folder list's
+    /// bookkeeping with another's.
+    private func reloadWatchedFoldersIfNeeded() {
+        guard Defaults[.enableDownloadListener] else { return }
+        guard watchedDirectories != monitoredDirectories else { return }
+
+        // Read before stopMonitoring clears it. Only a download view that is
+        // actually up gets closed: closing hides whatever expanding view is
+        // showing, which may well belong to something else.
+        let wasShowingDownload = isDownloading
+        stopMonitoring()
+        if wasShowingDownload {
+            closeDownloadViewImmediately()
+        }
+        startMonitoring()
     }
     
     private func startMonitoringIfNeeded() {
         if Defaults[.enableDownloadListener] {
             startMonitoring()
         } else {
+            let wasShowingDownload = isDownloading
             stopMonitoring()
             // Not updateDownloadingState: stopMonitoring has already cleared
             // isDownloading, which is the flag that call checks before doing
             // anything, so switching the listener off mid-download left the
             // live activity on screen with nothing left to close it.
-            closeDownloadViewImmediately()
+            //
+            // And only when one was up: closing hides whichever expanding view
+            // is showing, so switching detection off in Settings would
+            // otherwise dismiss, say, a battery alert.
+            if wasShowingDownload {
+                closeDownloadViewImmediately()
+            }
         }
     }
     
     private func startMonitoring() {
-        guard source == nil, let downloadsDirectory else { return }
+        startMonitoring(directories: watchedDirectories)
+    }
+
+    private func startMonitoring(directories: [URL]) {
+        guard sources.isEmpty, !directories.isEmpty else { return }
         
         monitorSession &+= 1
         let session = monitorSession
@@ -242,26 +333,33 @@ class DownloadManager {
         destinationStampsWhenStarted.removeAll()
         isDownloading = false
         resetStall()
+        monitoredDirectories = directories
 
-        let path = downloadsDirectory.path
-        let fd = open(path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        
-        let src = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename, .delete, .attrib],
-            queue: queue
-        )
-        
-        src.setEventHandler { [weak self] in
-            self?.scanDownloadsDirectory(session: session)
+        for directory in directories {
+            let fd = open(directory.path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+
+            let src = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd,
+                eventMask: [.write, .rename, .delete, .attrib],
+                queue: queue
+            )
+
+            // An event in any one folder rescans them all, so each scan is
+            // one consistent picture rather than a folder's worth of news
+            // merged into an older picture of the rest.
+            src.setEventHandler { [weak self] in
+                self?.scanDownloadsDirectories(directories, session: session)
+            }
+
+            src.setCancelHandler {
+                close(fd)
+            }
+
+            sources.append(src)
         }
-        
-        src.setCancelHandler {
-            close(fd)
-        }
-        
-        source = src
+        guard !sources.isEmpty else { return }
+
         // Queued before the source is resumed, and onto the same serial queue
         // the event handler runs on, so the baseline is always the first scan
         // to be delivered. Resuming first let a download that appeared during
@@ -271,14 +369,15 @@ class DownloadManager {
         // it with nothing to notice it again until the next directory event.
         // It also keeps the directory read off the main actor.
         queue.async { [weak self] in
-            self?.scanDownloadsDirectory(session: session)
+            self?.scanDownloadsDirectories(directories, session: session)
         }
-        src.resume()
+        sources.forEach { $0.resume() }
     }
     
     private func stopMonitoring() {
-        source?.cancel()
-        source = nil
+        sources.forEach { $0.cancel() }
+        sources.removeAll()
+        monitoredDirectories.removeAll()
         
         monitorSession &+= 1
         hasPerformedInitialScan = false
@@ -333,12 +432,13 @@ class DownloadManager {
     }
 
     private func sampleSpeed() {
-        guard let downloadsDirectory else { return }
+        let directories = monitoredDirectories
+        guard !directories.isEmpty else { return }
 
         let session = speedSession
         queue.async { [weak self] in
             guard let self else { return }
-            let reading = Self.sample(in: downloadsDirectory, at: Date())
+            let reading = Self.sample(in: directories, at: Date())
             Task { @MainActor in
                 self.recordSpeedSample(reading, session: session)
             }
@@ -413,12 +513,13 @@ class DownloadManager {
     }
 
     private func sampleIgnoredFiles() {
-        guard let downloadsDirectory else { return }
+        let directories = monitoredDirectories
+        guard !directories.isEmpty else { return }
 
         let session = ignoredWatchSession
         queue.async { [weak self] in
             guard let self else { return }
-            let reading = Self.sample(in: downloadsDirectory, at: Date())
+            let reading = Self.sample(in: directories, at: Date())
             Task { @MainActor in
                 self.recordIgnoredSample(reading, session: session)
             }
@@ -442,10 +543,10 @@ class DownloadManager {
         }
     }
 
-    /// One reading of what the Downloads folder is holding.
+    /// One reading of what the watched folders are holding.
     struct DownloadsSample: Equatable, Sendable {
         let bytes: Int64
-        /// The in-progress names the total was taken across.
+        /// The in-progress files the total was taken across, by full path.
         let files: Set<String>
         let takenAt: Date
         var sizes: [String: Int64] = [:]
@@ -486,23 +587,30 @@ class DownloadManager {
     }
 
     nonisolated static func sample(in directory: URL, at now: Date) -> DownloadsSample {
-        guard let contents = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.fileAllocatedSizeKey, .fileSizeKey]
-        ) else {
-            return DownloadsSample(bytes: 0, files: [], takenAt: now)
-        }
+        sample(in: [directory], at: now)
+    }
 
+    /// One reading across several folders, with each file keyed by its full
+    /// path -- the same key the directory scans use, so a sample's sizes line
+    /// up with the scan's names. A folder that cannot be read contributes
+    /// nothing.
+    nonisolated static func sample(in directories: [URL], at now: Date) -> DownloadsSample {
         var bytes: Int64 = 0
         var files: Set<String> = []
         var sizes: [String: Int64] = [:]
-        for url in contents {
-            let name = url.lastPathComponent
-            guard PartialDownload.isInProgress(name) else { continue }
-            files.insert(name)
-            let size = allocatedBytes(of: url)
-            sizes[name] = size
-            bytes += size
+        for directory in directories {
+            guard let contents = try? FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.fileAllocatedSizeKey, .fileSizeKey]
+            ) else { continue }
+
+            for url in contents {
+                let path = url.path
+                guard PartialDownload.isInProgress(path), files.insert(path).inserted else { continue }
+                let size = allocatedBytes(of: url)
+                sizes[path] = size
+                bytes += size
+            }
         }
         return DownloadsSample(bytes: bytes, files: files, takenAt: now, sizes: sizes)
     }
@@ -548,39 +656,43 @@ class DownloadManager {
     /// unstructured `Task`, and one created from that queue never ran -- the
     /// listing was read and then silently dropped, so a download that appeared
     /// after launch was never noticed at all.
-    nonisolated private func scanDownloadsDirectory(session: Int) {
-        guard let downloadsDirectory = FileManager.default
-            .urls(for: .downloadsDirectory, in: .userDomainMask).first else { return }
-        
-        let inProgressFiles: Set<String>
+    ///
+    /// Files are keyed by full path, so the same name in two watched folders
+    /// is two downloads. A folder that cannot be listed -- deleted, or not
+    /// readable -- is left out rather than failing the scan, which would
+    /// otherwise stop one missing custom folder from ever letting the others
+    /// report anything. Only a scan in which no folder could be read is
+    /// dropped, as a single unreadable Downloads folder always was.
+    nonisolated private func scanDownloadsDirectories(_ directories: [URL], session: Int) {
+        var inProgressFiles: Set<String> = []
         var stamps: [String: Date] = [:]
+        var listedAny = false
 
-        do {
-            let contents = try FileManager.default.contentsOfDirectory(
-                at: downloadsDirectory,
+        for directory in directories {
+            guard let contents = try? FileManager.default.contentsOfDirectory(
+                at: directory,
                 includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
-            )
-
-            inProgressFiles = Set(contents
-                .map { $0.lastPathComponent }
-                .filter { PartialDownload.isInProgress($0) }
-            )
+            ) else { continue }
+            listedAny = true
 
             for url in contents {
+                let path = url.path
+                if PartialDownload.isInProgress(path) {
+                    inProgressFiles.insert(path)
+                }
                 let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                 guard (values?.fileSize ?? 0) > 0, let modified = values?.contentModificationDate else { continue }
-                stamps[url.lastPathComponent] = modified
+                stamps[path] = modified
             }
-
-        } catch {
-            return
         }
+        guard listedAny else { return }
 
+        let resolvedInProgressFiles = inProgressFiles
         let resolvedStamps = stamps
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 guard session == self.monitorSession else { return }
-                self.processDownloadFiles(inProgressFiles, stamps: resolvedStamps)
+                self.processDownloadFiles(resolvedInProgressFiles, stamps: resolvedStamps)
             }
         }
     }
@@ -677,8 +789,8 @@ class DownloadManager {
     /// A manager that watches nothing, for tests.
     ///
     /// The scan-to-scan bookkeeping is the part worth testing and the part
-    /// hardest to reach: it is driven by a directory watcher on the real
-    /// Downloads folder, so exercising it any other way means creating files
+    /// hardest to reach: it is driven by directory watchers on the real
+    /// watched folders, so exercising it any other way means creating files
     /// on the machine running the tests and racing the file system for them.
     /// This builds the same object with no watcher attached, so scans can be
     /// handed to it directly.
@@ -697,6 +809,18 @@ class DownloadManager {
         processDownloadFiles(inProgressFiles, stamps: stamps)
     }
 
+    /// Watches exactly `directories`, with real directory watchers, so the
+    /// several-folder plumbing can be exercised on throwaway folders instead
+    /// of the real Downloads folder and the saved settings.
+    func startMonitoringForTesting(_ directories: [URL]) {
+        startMonitoring(directories: directories)
+    }
+
+    func stopMonitoringForTesting() {
+        stopMonitoring()
+    }
+
+    var hasPerformedInitialScanForTesting: Bool { hasPerformedInitialScan }
     var isSpeedSamplingForTesting: Bool { speedTimer != nil }
     var isWatchingIgnoredFilesForTesting: Bool { ignoredWatchTimer != nil }
 
