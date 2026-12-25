@@ -1695,6 +1695,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             cleanupWindows()
             adjustWindowPosition()
         }
+
+        // Extension tabs and the minimalistic home resolve their height from
+        // the screen's usable height, which can change without any screen
+        // frame changing (Dock or menu bar resize). Recalculate the window so
+        // the height clamp follows the new visibleFrame, for rebuilt and
+        // surviving windows alike.
+        if coordinator.currentView == .extensionExperience
+            || (coordinator.currentView == .home && Defaults[.enableMinimalisticUI]) {
+            updateWindowSizeForTabSwitch()
+        }
     }
     
     @objc func adjustWindowPosition(changeAlpha: Bool = false) {

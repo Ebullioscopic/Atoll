@@ -200,10 +200,10 @@ func extensionTabPreferredHeight(baseSize: CGSize) -> CGFloat? {
         return nil
     }
     // One window size serves every display, so stay within the shortest
-    // screen. The window adds its shadow padding and top inset (or screen
-    // bleed) outside the shape; the shape must fit in what remains below the
-    // screen's top edge.
-    let screenHeight = NSScreen.screens.map(\.frame.height).min()
+    // screen's safe usable height (menu bar and Dock excluded). The window
+    // adds its shadow padding and top inset (or screen bleed) outside the
+    // shape; the shape must fit in what remains.
+    let screenHeight = NSScreen.screens.map(\.visibleFrame.height).min()
         ?? NSScreen.main?.frame.height
         ?? 800
     return extensionTabClampedPreferredHeight(
@@ -214,19 +214,10 @@ func extensionTabPreferredHeight(baseSize: CGSize) -> CGFloat? {
     )
 }
 
-/// Tallest shape an extension tab may request.
-///
-/// Extension tabs used to share the stats tab's second-row budget
-/// (`base + statsAdditionalRowHeight` = 332pt on the standard 200pt notch),
-/// leaving ~272pt for a page under the 48pt tab bar and 12pt bottom inset.
-/// 420pt is the largest height `AtollExtensionKit`'s tab descriptor accepts
-/// (`preferredHeight <= 420`); it leaves 360pt for a page under the 48pt tab
-/// bar and 12pt bottom inset, instead of the old 272pt from the stats budget.
-let extensionTabMaxPreferredHeight: CGFloat = 420
-
 /// Clamps an extension tab's requested shape height between the standard open
-/// notch and the lower of ``extensionTabMaxPreferredHeight`` and the tallest
-/// shape the screen can show after the window's shadow and top inset.
+/// notch and the tallest shape the screen can show after the window's shadow
+/// and top inset. The ceiling comes only from the screen, not from a fixed
+/// content limit; a screen too short for even the base keeps the base height.
 func extensionTabClampedPreferredHeight(
     _ preferred: CGFloat,
     baseHeight: CGFloat,
@@ -234,8 +225,8 @@ func extensionTabClampedPreferredHeight(
     topInset: CGFloat
 ) -> CGFloat {
     let minHeight = baseHeight
-    let screenHeightLimit = screenHeight - notchShadowPaddingStandard - topInset
-    let maxHeight = max(minHeight, min(extensionTabMaxPreferredHeight, screenHeightLimit))
+    let availableHeight = screenHeight - notchShadowPaddingStandard - topInset
+    let maxHeight = max(minHeight, availableHeight)
     return min(max(preferred, minHeight), maxHeight)
 }
 

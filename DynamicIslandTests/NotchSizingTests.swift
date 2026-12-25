@@ -9,6 +9,7 @@
  */
 
 import XCTest
+import AtollExtensionKit
 @testable import Atoll
 
 final class NotchSizingTests: XCTestCase {
@@ -84,17 +85,62 @@ final class NotchSizingTests: XCTestCase {
     }
 
     func testExtensionTabHasItsOwnTallerHeightCeiling() {
-        // The old shared stats budget stopped at base + 132 = 332.
-        XCTAssertEqual(extensionTabClampedPreferredHeight(320, baseHeight: base.height, screenHeight: 900, topInset: 6), 320)
-        XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 900, topInset: 6), 420)
-        XCTAssertEqual(extensionTabClampedPreferredHeight(600, baseHeight: base.height, screenHeight: 900, topInset: 6), extensionTabMaxPreferredHeight)
-        XCTAssertEqual(extensionTabClampedPreferredHeight(100, baseHeight: base.height, screenHeight: 900, topInset: 6), base.height)
+        // 420 is no longer the host's ceiling: 600 and 900 fit on a 1000pt
+        // safe screen (1000 - 18pt shadow - 6pt top inset = 976pt).
+        XCTAssertEqual(extensionTabClampedPreferredHeight(320, baseHeight: base.height, screenHeight: 1000, topInset: 6), 320)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 1000, topInset: 6), 420)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(600, baseHeight: base.height, screenHeight: 1000, topInset: 6), 600)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(900, baseHeight: base.height, screenHeight: 1000, topInset: 6), 900)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(100, baseHeight: base.height, screenHeight: 1000, topInset: 6), base.height)
     }
 
-    func testExtensionTabHeightLeavesRoomForWindowChromeAndTheScreen() {
-        // 400 - 18pt shadow - 6pt top inset = 376, below the 420 ceiling.
+    func testExtensionTabHeightClampsOnlyToTheScreen() {
+        // 1000 - 18pt shadow - 6pt top inset = 976.
+        XCTAssertEqual(extensionTabClampedPreferredHeight(1200, baseHeight: base.height, screenHeight: 1000, topInset: 6), 976)
+        // 400 - 18pt shadow - 6pt top inset = 376.
         XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 400, topInset: 6), 376)
         // A screen too short for even the base keeps the base as its floor.
         XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 180, topInset: 6), base.height)
+    }
+
+    private func extensionDescriptor(
+        preferredHeight: CGFloat?,
+        title: String = "A股",
+        footnote: String? = nil
+    ) -> AtollNotchExperienceDescriptor {
+        AtollNotchExperienceDescriptor(
+            id: "test.extension",
+            bundleIdentifier: "com.example.atoll-test",
+            tab: .init(title: title, preferredHeight: preferredHeight, footnote: footnote)
+        )
+    }
+
+    func testExtensionTabTallerThanKitLimitPassesHostValidation() {
+        for height in [420, 460, 600, 900] as [CGFloat] {
+            let descriptor = extensionDescriptor(preferredHeight: height)
+            XCTAssertNoThrow(try ExtensionDescriptorValidator.validate(descriptor))
+            XCTAssertEqual(descriptor.tab?.preferredHeight, height)
+        }
+        let tall = extensionDescriptor(preferredHeight: 600)
+        XCTAssertFalse(tall.isValid, "the kit itself still rejects >420; the host policy accepts it")
+        XCTAssertNoThrow(try ExtensionDescriptorValidator.validate(tall))
+    }
+
+    func testExtensionTabTallerThanKitLimitStillRejectsInvalidFields() {
+        XCTAssertThrowsError(try ExtensionDescriptorValidator.validate(
+            extensionDescriptor(preferredHeight: 600, title: "")
+        ))
+        XCTAssertThrowsError(try ExtensionDescriptorValidator.validate(
+            extensionDescriptor(preferredHeight: 600, footnote: String(repeating: "x", count: 141))
+        ))
+        XCTAssertThrowsError(try ExtensionDescriptorValidator.validate(
+            extensionDescriptor(preferredHeight: 100)
+        ))
+        XCTAssertThrowsError(try ExtensionDescriptorValidator.validate(
+            extensionDescriptor(preferredHeight: .infinity)
+        ))
+        XCTAssertThrowsError(try ExtensionDescriptorValidator.validate(
+            extensionDescriptor(preferredHeight: .nan)
+        ))
     }
 }
