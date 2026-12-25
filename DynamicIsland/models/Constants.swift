@@ -1367,6 +1367,7 @@ extension Defaults.Keys {
     static let spotifyLibraryTokenExpiration = Key<Double>("spotifyLibraryTokenExpiration", default: 0)
     
     // MARK: Bluetooth Audio Devices
+    static let enableBluetoothDeviceMonitoring = Key<Bool>("enableBluetoothDeviceMonitoring", default: true)
     static let showBluetoothDeviceConnections = Key<Bool>("showBluetoothDeviceConnections", default: true)
     static let useColorCodedBatteryDisplay = Key<Bool>("useColorCodedBatteryDisplay", default: true)
     static let useColorCodedVolumeDisplay = Key<Bool>("useColorCodedVolumeDisplay", default: true)

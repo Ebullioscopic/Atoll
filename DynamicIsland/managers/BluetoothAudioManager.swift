@@ -129,10 +129,13 @@ class BluetoothAudioManager: ObservableObject {
     // MARK: - Initialization
     private init() {
         print("🎧 [BluetoothAudioManager] Initializing...")
-        setupBluetoothObservers()
+        if Defaults[.enableBluetoothDeviceMonitoring] {
+            setupBluetoothObservers()
+            startPollingForChanges()
+        }
+        observeMonitoringSetting()
         setupAirPodsListeningModeObservers()
         setupAirPodsListeningModeLogObserver()
-        startPollingForChanges()
 
         // Deliberately deferred rather than called here.
         //
@@ -151,7 +154,8 @@ class BluetoothAudioManager: ObservableObject {
         // Hopping to the next main-queue turn lets `shared` finish publishing
         // before any of that work runs, so the re-entry cannot happen.
         DispatchQueue.main.async { [weak self] in
-            self?.checkInitialDevices()
+            guard let self, Defaults[.enableBluetoothDeviceMonitoring] else { return }
+            self.checkInitialDevices()
         }
     }
     
@@ -264,7 +268,6 @@ class BluetoothAudioManager: ObservableObject {
             }
             .store(in: &cancellables)
     }
-
     /// Reads the current mode of newly connected AirPods so the first mode the log reports
     /// can be compared against it. Without a baseline the first logged value had to be
     /// taken as the starting mode, which swallowed the HUD for the first real change.
@@ -295,16 +298,65 @@ class BluetoothAudioManager: ObservableObject {
         listeningModeBaselineAddresses = connectedKeys
     }
 
+    /// Reconciliation pass interval for the polling fallback. Connect and
+    /// disconnect events are delivered by `IOBluetoothDeviceConnectedNotification`
+    /// / `IOBluetoothDeviceDisconnectedNotification`, so this timer only exists
+    /// to recover from a missed notification. It was previously 3 seconds, which
+    /// made `IOBluetoothDevice.pairedDevices()` + `isConnected()` hammer
+    /// `bluetoothd` with XPC calls (~5 per cycle) and caused A2DP audio dropouts
+    /// (issue #969). One minute is frequent enough to reconcile stale state.
+    private let reconciliationInterval: TimeInterval = 60
+
     /// Starts polling for device connection changes (fallback mechanism)
     private func startPollingForChanges() {
-        print("🎧 [BluetoothAudioManager] Starting polling timer (3s interval)...")
-        
-        let timer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+        pollingTimer?.invalidate()
+        print("🎧 [BluetoothAudioManager] Starting reconciliation timer (\(reconciliationInterval)s interval)...")
+
+        let timer = Timer.scheduledTimer(withTimeInterval: reconciliationInterval, repeats: true) { [weak self] _ in
             self?.checkForDeviceChanges()
         }
         // Let the system coalesce this with other wake-ups.
-        timer.tolerance = 1.0
+        timer.tolerance = 5.0
         pollingTimer = timer
+    }
+
+    /// Reacts to the "Monitor Bluetooth devices" setting being toggled.
+    private func observeMonitoringSetting() {
+        Defaults.publisher(.enableBluetoothDeviceMonitoring, options: [])
+            .sink { [weak self] change in
+                self?.setMonitoringEnabled(change.newValue)
+            }
+            .store(in: &cancellables)
+    }
+
+    /// Turns Bluetooth device monitoring on or off at runtime. When disabled,
+    /// Atoll stops talking to `bluetoothd` entirely: no polling timer and no
+    /// IOBluetooth connection observers, so no XPC traffic is generated.
+    private func setMonitoringEnabled(_ enabled: Bool) {
+        let dnc = DistributedNotificationCenter.default()
+        if enabled {
+            print("🎧 [BluetoothAudioManager] Enabling Bluetooth device monitoring")
+            setupBluetoothObservers()
+            startPollingForChanges()
+            checkInitialDevices()
+        } else {
+            print("🎧 [BluetoothAudioManager] Disabling Bluetooth device monitoring")
+            pollingTimer?.invalidate()
+            pollingTimer = nil
+            dnc.removeObserver(
+                self,
+                name: NSNotification.Name("IOBluetoothDeviceConnectedNotification"),
+                object: nil
+            )
+            dnc.removeObserver(
+                self,
+                name: NSNotification.Name("IOBluetoothDeviceDisconnectedNotification"),
+                object: nil
+            )
+            connectedDevices = []
+            lastConnectedDevice = nil
+            isBluetoothAudioConnected = false
+        }
     }
     
     /// Checks for device connection/disconnection changes
@@ -2207,6 +2259,7 @@ class BluetoothAudioManager: ObservableObject {
 
     @MainActor
     func refreshConnectedDeviceBatteries() {
+        guard Defaults[.enableBluetoothDeviceMonitoring] else { return }
         refreshBatteryLevelsForConnectedDevices()
     }
 
