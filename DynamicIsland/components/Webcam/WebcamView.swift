@@ -62,8 +62,20 @@ struct CameraPreviewView: View {
             .onTapGesture {
                 handleCameraTap()
             }
+            .onAppear {
+                webcamManager.setPreviewVisible(
+                    vm.notchState == .open && Defaults[.showMirror] && !Defaults[.enableMinimalisticUI],
+                    token: vm.mirrorPreviewToken
+                )
+            }
+            .onChange(of: vm.notchState) { _, newState in
+                webcamManager.setPreviewVisible(
+                    newState == .open && Defaults[.showMirror] && !Defaults[.enableMinimalisticUI],
+                    token: vm.mirrorPreviewToken
+                )
+            }
             .onDisappear {
-                webcamManager.stopSession()
+                webcamManager.setPreviewVisible(false, token: vm.mirrorPreviewToken)
             }
         }
         .aspectRatio(1, contentMode: .fit)
@@ -78,8 +90,14 @@ struct CameraPreviewView: View {
         case .authorized:
             if webcamManager.isSessionRunning {
                 webcamManager.stopSession()
-            } else if webcamManager.cameraAvailable {
+                vm.isCameraExpanded = false
+            } else if webcamManager.cameraAvailable,
+                      vm.notchState == .open,
+                      Defaults[.showMirror],
+                      !Defaults[.enableMinimalisticUI] {
+                webcamManager.setPreviewVisible(true, token: vm.mirrorPreviewToken)
                 webcamManager.startSession()
+                vm.isCameraExpanded = true
             }
         case .denied, .restricted:
             DispatchQueue.main.async {
@@ -115,20 +133,26 @@ struct CameraPreviewView: View {
 struct CameraPreviewLayerView: NSViewRepresentable {
     let previewLayer: AVCaptureVideoPreviewLayer
 
+    static func attach(_ previewLayer: AVCaptureVideoPreviewLayer, to nsView: NSView) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if nsView.layer !== previewLayer {
+            previewLayer.videoGravity = .resizeAspectFill
+            nsView.layer = previewLayer
+            nsView.wantsLayer = true
+        }
+        previewLayer.frame = nsView.bounds
+        CATransaction.commit()
+    }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)
-        previewLayer.frame = view.bounds
-        previewLayer.videoGravity = .resizeAspectFill
-        view.layer = previewLayer
-        view.wantsLayer = true
+        Self.attach(previewLayer, to: view)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        previewLayer.frame = nsView.bounds
-        CATransaction.commit()
+        Self.attach(previewLayer, to: nsView)
     }
 }
 

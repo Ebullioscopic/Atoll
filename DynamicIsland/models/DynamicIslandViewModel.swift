@@ -147,6 +147,11 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     /// a reference to `self`, so teardown can release it from `deinit`.
     private let seekMonitorOwner = UUID()
 
+    /// Stable token representing this notch's mirror preview surface so closing
+    /// or tearing down the panel releases camera visibility even when SwiftUI
+    /// `.onDisappear` is skipped on borderless panels.
+    let mirrorPreviewToken = UUID()
+
     /// The app that was frontmost when the notch opened, given the keyboard back on close (#386).
     private var appToRestoreOnClose: NSRunningApplication?
 
@@ -158,13 +163,21 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         // to the main actor keeps this valid if deinit runs nonisolated under
         // Swift 6; releasing a claim that was never made does nothing.
         let seekMonitorOwner = seekMonitorOwner
+        let mirrorPreviewToken = mirrorPreviewToken
         Task { @MainActor in
             NotchSeekKeyMonitor.shared.stop(owner: seekMonitorOwner)
         }
+        WebcamManager.shared.setPreviewVisible(false, token: mirrorPreviewToken)
         destroy()
     }
 
+    func releaseMirrorPreview() {
+        isCameraExpanded = false
+        webcamManager.setPreviewVisible(false, token: mirrorPreviewToken)
+    }
+
     func destroy() {
+        releaseMirrorPreview()
         onViewTeardown?()
         onViewTeardown = nil
         cancellables.forEach { $0.cancel() }
@@ -184,7 +197,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             .map { value1, value2 in
                 value1 || value2
             }
-            .assign(to: \.anyDropZoneTargeting, on: self)
+            .sink { [weak self] isTargeting in
+                self?.anyDropZoneTargeting = isTargeting
+            }
             .store(in: &cancellables)
         
         setupDetectorObserver()
@@ -302,8 +317,14 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         coordinator.$currentView
             .removeDuplicates()
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
+            .sink { [weak self] newView in
                 guard let self else { return }
+                let showsHome = newView == .home
+                    || (newView == .extensionExperience && currentExtensionTabPayload() == nil)
+                if !showsHome {
+                    self.isCameraExpanded = false
+                    self.webcamManager.setPreviewVisible(false, token: self.mirrorPreviewToken)
+                }
                 guard self.notchState == .open else { return }
                 let updatedTarget = self.calculateDynamicNotchSize()
                 guard self.notchSize != updatedTarget else { return }
@@ -416,11 +437,12 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             .map(\.newValue)
 
         // 2) For each non‑nil screen name, map to a Bool publisher for that screen's status
+        let detector = self.detector
         let statusPublisher = $screen
             .compactMap { $0 }
             .removeDuplicates()
             .map { screenName in
-                self.detector.$fullscreenStatus
+                detector.$fullscreenStatus
                     .map { $0[screenName] ?? false }
                     .removeDuplicates()
             }
@@ -532,6 +554,8 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         // update the whole notch an extra time at the start of every close.
         if closedNotchSize != targetSize { closedNotchSize = targetSize }
         notchState = .closed
+        isCameraExpanded = false
+        webcamManager.setPreviewVisible(false, token: mirrorPreviewToken)
         NotchSeekKeyMonitor.shared.stop(owner: seekMonitorOwner)
         resetScrollGestureSuppression()
         resetAutoCloseSuppression()
@@ -576,6 +600,8 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             notchSize = targetSize
             closedNotchSize = targetSize
             notchState = .closed
+            isCameraExpanded = false
+            webcamManager.setPreviewVisible(false, token: mirrorPreviewToken)
             NotchSeekKeyMonitor.shared.stop(owner: seekMonitorOwner)
             resetScrollGestureSuppression()
             resetAutoCloseSuppression()
@@ -601,12 +627,23 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             return
         }
 
+        guard Defaults[.showMirror], notchState == .open, !Defaults[.enableMinimalisticUI] else {
+            webcamManager.setPreviewVisible(false, token: mirrorPreviewToken)
+            webcamManager.stopSession()
+            isCameraExpanded = false
+            return
+        }
+
         switch webcamManager.authorizationStatus {
         case .authorized:
             if webcamManager.isSessionRunning {
                 webcamManager.stopSession()
                 isCameraExpanded = false
             } else if webcamManager.cameraAvailable {
+                if coordinator.currentView != .home {
+                    coordinator.currentView = .home
+                }
+                webcamManager.setPreviewVisible(true, token: mirrorPreviewToken)
                 webcamManager.startSession()
                 isCameraExpanded = true
             }

@@ -21,6 +21,7 @@
  */
 
 import AVFoundation
+import Combine
 import SwiftUI
 import Defaults
 
@@ -34,6 +35,7 @@ class WebcamManager: NSObject, ObservableObject {
     }
     
     private var captureSession: AVCaptureSession?
+    private var captureSessionGeneration: UInt64?
     @Published var isSessionRunning: Bool = false {
         didSet {
             objectWillChange.send()
@@ -59,8 +61,14 @@ class WebcamManager: NSObject, ObservableObject {
     }
 
     private let sessionQueue = DispatchQueue(label: "DynamicIsland.WebcamManager.SessionQueue", qos: .userInitiated)
-    
-    private var isCleaningUp: Bool = false
+    private let stateLock = NSLock()
+    private var lifecycle = WebcamSessionLifecycle()
+    private var hasAvailableCamera: Bool = false
+    private var cancellables: Set<AnyCancellable> = []
+
+    var hasVisiblePreview: Bool {
+        stateLock.withLock { lifecycle.hasVisiblePreview }
+    }
     
     // MARK: - Constants
     
@@ -87,10 +95,13 @@ class WebcamManager: NSObject, ObservableObject {
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(deviceWasDisconnected), name: .AVCaptureDeviceWasDisconnected, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(deviceWasConnected), name: .AVCaptureDeviceWasConnected, object: nil)
+        setupPreferenceObservers()
         checkCameraAvailability()
     }
     
     deinit {
+        cancellables.forEach { $0.cancel() }
+        cancellables.removeAll()
         NotificationCenter.default.removeObserver(self)
         
         if let session = captureSession {
@@ -99,8 +110,86 @@ class WebcamManager: NSObject, ObservableObject {
             }
         }
         captureSession = nil
+        captureSessionGeneration = nil
             
         previewLayer = nil
+    }
+
+    private func setupPreferenceObservers() {
+        Defaults.publisher(.showMirror, options: [])
+            .map(\.newValue)
+            .removeDuplicates()
+            .sink { [weak self] isEnabled in
+                guard let self else { return }
+                let (shouldTeardown, stopGeneration) = self.stateLock.withLock { () -> (Bool, UInt64) in
+                    let action = self.lifecycle.handleMirrorEnabledChange(isEnabled)
+                    return (!isEnabled || action == .stop, self.lifecycle.generation)
+                }
+                if shouldTeardown {
+                    self.performStopTeardown(for: stopGeneration)
+                }
+            }
+            .store(in: &cancellables)
+
+        Defaults.publisher(.enableMinimalisticUI, options: [])
+            .map(\.newValue)
+            .removeDuplicates()
+            .sink { [weak self] isMinimalistic in
+                guard let self else { return }
+                let (shouldTeardown, stopGeneration) = self.stateLock.withLock { () -> (Bool, UInt64) in
+                    let action = self.lifecycle.handleMinimalisticUIChange(isMinimalistic)
+                    return (isMinimalistic || action == .stop, self.lifecycle.generation)
+                }
+                if shouldTeardown {
+                    self.performStopTeardown(for: stopGeneration)
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    // MARK: - Preview & Settings Lifecycle
+
+    func setPreviewVisible(_ isVisible: Bool, token: UUID) {
+        let (action, generation) = stateLock.withLock {
+            (lifecycle.setPreviewVisible(isVisible, token: token), lifecycle.generation)
+        }
+        execute(action, generation: generation)
+    }
+
+    func handleCameraSelectionChange(to selectedCameraID: String) {
+        let isMirrorEnabled = Defaults[.showMirror]
+        let isMinimalisticUIEnabled = Defaults[.enableMinimalisticUI]
+        let (action, generation) = stateLock.withLock {
+            (
+                lifecycle.handleCameraSelectionChange(
+                    selectedCameraID: selectedCameraID,
+                    isMirrorEnabled: isMirrorEnabled,
+                    isMinimalisticUIEnabled: isMinimalisticUIEnabled,
+                    isCameraAvailable: hasAvailableCamera
+                ),
+                lifecycle.generation
+            )
+        }
+        if WebcamSessionLifecycle.isNoneSelection(selectedCameraID) {
+            // Always tear down any residual capture session when reverting to "None".
+            performStopTeardown(for: generation)
+            return
+        }
+        execute(action, generation: generation)
+    }
+
+    func handleSettingsWindowClosed() {
+        let (shouldTeardown, stopGeneration) = stateLock.withLock { () -> (Bool, UInt64) in
+            let action = lifecycle.handleSettingsWindowClosed()
+            return (action == .stop || !lifecycle.hasVisiblePreview, lifecycle.generation)
+        }
+        if shouldTeardown {
+            performStopTeardown(for: stopGeneration)
+        }
+    }
+
+    func stopSessionIfPreviewHidden() {
+        handleSettingsWindowClosed()
     }
 
     // MARK: - Camera Management
@@ -136,7 +225,7 @@ class WebcamManager: NSObject, ObservableObject {
         }
     }
     
-    /// Checks if any camera devices are available and sets up capture session if needed
+    /// Checks if any camera devices are available
     func checkCameraAvailability() {
         let availableDevices = AVCaptureDevice.DiscoverySession(
             deviceTypes: [.external, .builtInWideAngleCamera, .deskViewCamera, .externalUnknown],
@@ -145,28 +234,53 @@ class WebcamManager: NSObject, ObservableObject {
         ).devices
         
         let hasAvailableDevices = !availableDevices.isEmpty
+        stateLock.withLock {
+            hasAvailableCamera = hasAvailableDevices
+        }
         
         DispatchQueue.main.async {
             self.availableCameras = availableDevices
             self.cameraAvailable = hasAvailableDevices
         }
     }
+
+    private func isGenerationCurrent(_ generation: UInt64) -> Bool {
+        stateLock.withLock {
+            lifecycle.isCurrentGeneration(generation)
+        }
+    }
+
+    private func isSessionActiveNow() -> Bool {
+        stateLock.withLock {
+            lifecycle.isSessionActive
+        }
+    }
+
+    private func execute(_ action: WebcamSessionAction, generation: UInt64) {
+        switch action {
+        case .none:
+            break
+        case .start(let startGeneration), .restart(let startGeneration):
+            configureAndStartSession(for: startGeneration)
+        case .stop:
+            performStopTeardown(for: generation)
+        }
+    }
     
-    /// Sets up the capture session with a completion handler
-    private func setupCaptureSession(completion: @escaping (Bool) -> Void) {
+    /// Configures and starts the capture session on `sessionQueue`, aborting immediately
+    /// if a newer stop or restart invalidated `generation`.
+    private func configureAndStartSession(for generation: UInt64) {
         sessionQueue.async { [weak self] in
-            guard let self = self else { 
-                completion(false)
-                return 
-            }
+            guard let self = self else { return }
+            guard self.isGenerationCurrent(generation) else { return }
             
             // Clean up any existing session before creating a new one
             self.cleanupExistingSession()
+            guard self.isGenerationCurrent(generation) else { return }
             
             let session = AVCaptureSession()
             
             do {
-                // Get available devices
                 let discoverySession = AVCaptureDevice.DiscoverySession(
                     deviceTypes: [.external, .builtInWideAngleCamera, .deskViewCamera, .externalUnknown],
                     mediaType: .video,
@@ -175,21 +289,28 @@ class WebcamManager: NSObject, ObservableObject {
                 
                 let devices = discoverySession.devices
                 let selectedID = Defaults[.selectedCameraID]
-                
-                let videoDevice: AVCaptureDevice?
-                if !selectedID.isEmpty {
-                    videoDevice = devices.first(where: { $0.uniqueID == selectedID }) ?? devices.first
-                } else {
-                    videoDevice = devices.first
+                let resolvedID = WebcamSessionLifecycle.resolveCameraID(
+                    selectedCameraID: selectedID,
+                    availableCameraIDs: devices.map(\.uniqueID)
+                )
+                let videoDevice = resolvedID.flatMap { targetID in
+                    devices.first(where: { $0.uniqueID == targetID })
                 }
                 
                 guard let videoDevice = videoDevice else {
                     NSLog("No video devices available")
-                    DispatchQueue.main.async {
-                        self.isSessionRunning = false
-                        self.cameraAvailable = false
+                    self.stateLock.withLock {
+                        self.hasAvailableCamera = false
+                        self.lifecycle.markSessionDidStop(generation: generation)
                     }
-                    completion(false)
+                    DispatchQueue.main.async {
+                        self.availableCameras = devices
+                        self.cameraAvailable = false
+                        if !self.isSessionActiveNow() {
+                            self.isSessionRunning = false
+                            self.previewLayer = nil
+                        }
+                    }
                     return
                 }
                 
@@ -215,69 +336,158 @@ class WebcamManager: NSObject, ObservableObject {
                 }
                 session.commitConfiguration()
                 
-                self.captureSession = session
+                guard self.isGenerationCurrent(generation) else {
+                    self.teardownSession(session)
+                    return
+                }
                 
-                // Create and set up preview layer on main thread
+                self.captureSession = session
+                self.captureSessionGeneration = generation
+                session.startRunning()
+                
+                guard self.isGenerationCurrent(generation) else {
+                    self.cleanupExistingSession(upToGeneration: generation)
+                    return
+                }
+                
+                let running = session.isRunning
+                guard running else {
+                    NSLog("Capture session failed to enter running state")
+                    if self.captureSession === session {
+                        self.captureSession = nil
+                        self.captureSessionGeneration = nil
+                    }
+                    self.teardownSession(session)
+                    self.stateLock.withLock {
+                        self.lifecycle.markSessionDidStop(generation: generation)
+                    }
+                    DispatchQueue.main.async {
+                        self.availableCameras = devices
+                        self.cameraAvailable = !devices.isEmpty
+                        if !self.isSessionActiveNow() {
+                            self.isSessionRunning = false
+                            self.previewLayer = nil
+                        }
+                    }
+                    return
+                }
+
+                let activeDeviceID = videoDevice.uniqueID
+                self.stateLock.withLock {
+                    self.lifecycle.markSessionDidStart(generation: generation, cameraID: activeDeviceID)
+                }
+                
                 DispatchQueue.main.async {
+                    self.availableCameras = devices
                     self.cameraAvailable = true
+                    guard self.isGenerationCurrent(generation) else {
+                        return
+                    }
+                    if WebcamSessionLifecycle.isNoneSelection(Defaults[.selectedCameraID]) {
+                        Defaults[.selectedCameraID] = activeDeviceID
+                    }
                     let previewLayer = AVCaptureVideoPreviewLayer(session: session)
                     previewLayer.videoGravity = .resizeAspectFill
                     self.previewLayer = previewLayer
-                    
-                    // Setup is complete, let the caller know
-                    completion(true)
+                    self.isSessionRunning = true
                 }
                 
-                NSLog("Capture session setup completed successfully")
+                NSLog("Capture session started successfully")
             } catch {
                 NSLog("Failed to setup capture session: \(error.localizedDescription)")
-                DispatchQueue.main.async {
-                    self.isSessionRunning = false
-                    self.cameraAvailable = false
-                    self.previewLayer = nil
+                self.teardownSession(session)
+                self.stateLock.withLock {
+                    self.lifecycle.markSessionDidStop(generation: generation)
                 }
-                completion(false)
+                DispatchQueue.main.async {
+                    if !self.isSessionActiveNow() {
+                        self.isSessionRunning = false
+                        self.previewLayer = nil
+                    }
+                }
             }
         }
     }
+
+    private func teardownSession(_ session: AVCaptureSession) {
+        if session.isRunning {
+            session.stopRunning()
+        }
+        session.beginConfiguration()
+        for input in session.inputs {
+            session.removeInput(input)
+        }
+        for output in session.outputs {
+            session.removeOutput(output)
+        }
+        session.commitConfiguration()
+    }
     
-    /// Cleans up an existing capture session, removing all inputs and outputs
-    private func cleanupExistingSession() {
-        if let existingSession = self.captureSession {
-            // First stop the session if running
-            if existingSession.isRunning {
-                existingSession.stopRunning()
+    /// Cleans up an existing capture session, removing all inputs and outputs.
+    /// When `stopGeneration` is provided, sessions started by a newer generation are preserved.
+    @discardableResult
+    private func cleanupExistingSession(upToGeneration stopGeneration: UInt64? = nil) -> Bool {
+        if let stopGeneration,
+           !WebcamSessionLifecycle.shouldTearDownSession(
+               sessionGeneration: self.captureSessionGeneration,
+               stopGeneration: stopGeneration
+           ) {
+            return false
+        }
+
+        guard let existingSession = self.captureSession else {
+            return false
+        }
+
+        teardownSession(existingSession)
+        self.captureSession = nil
+        self.captureSessionGeneration = nil
+        
+        DispatchQueue.main.async {
+            if !self.isSessionActiveNow() {
+                if self.previewLayer != nil {
+                    self.previewLayer = nil
+                }
+                if self.isSessionRunning {
+                    self.isSessionRunning = false
+                }
             }
-            
-            // Then perform configuration cleanup
-            existingSession.beginConfiguration()
-            
-            // Remove all inputs and outputs
-            for input in existingSession.inputs {
-                existingSession.removeInput(input)
+        }
+        return true
+    }
+
+    private func performStopTeardown(for stopGeneration: UInt64) {
+        let resetUI = { [weak self] in
+            guard let self else { return }
+            if !self.isSessionActiveNow() {
+                if self.isSessionRunning {
+                    self.isSessionRunning = false
+                }
+                if self.previewLayer != nil {
+                    self.previewLayer = nil
+                }
             }
-            for output in existingSession.outputs {
-                existingSession.removeOutput(output)
-            }
-            
-            existingSession.commitConfiguration()
-            self.captureSession = nil
-            
-            // Clear preview layer on main thread
-            DispatchQueue.main.async {
-                self.previewLayer = nil
+        }
+        if Thread.isMainThread {
+            resetUI()
+        } else {
+            DispatchQueue.main.async(execute: resetUI)
+        }
+
+        sessionQueue.async { [weak self] in
+            guard let self = self else { return }
+            if self.cleanupExistingSession(upToGeneration: stopGeneration) {
+                NSLog("Capture session stopped and cleaned up")
             }
         }
     }
 
     @objc private func deviceWasDisconnected(notification: Notification) {
         NSLog("Camera device was disconnected")
+        stopSession()
         sessionQueue.async { [weak self] in
             guard let self = self else { return }
-            self.stopSession()
-            DispatchQueue.main.async {
-                self.cameraAvailable = false
-            }
+            self.checkCameraAvailability()
         }
     }
 
@@ -288,60 +498,28 @@ class WebcamManager: NSObject, ObservableObject {
             self.checkCameraAvailability()
         }
     }
-
-    private func updateSessionState() {
-        let isRunning = self.captureSession?.isRunning ?? false
-        DispatchQueue.main.async {
-            self.isSessionRunning = isRunning
-        }
-    }
     
     func startSession() {
-        sessionQueue.async { [weak self] in
-            guard let self = self else { return }
-            
-            // If no session exists, create new session
-            if self.captureSession == nil {
-                self.setupCaptureSession { success in
-                    if success {
-                        // Only start the session if setup was successful
-                        self.startRunningCaptureSession()
-                    }
-                }
-            } else {
-                // Session already exists, just start it
-                self.startRunningCaptureSession()
-            }
+        let isMirrorEnabled = Defaults[.showMirror]
+        let isMinimalisticUIEnabled = Defaults[.enableMinimalisticUI]
+        let (action, generation) = stateLock.withLock {
+            (
+                lifecycle.requestStart(
+                    isMirrorEnabled: isMirrorEnabled,
+                    isMinimalisticUIEnabled: isMinimalisticUIEnabled,
+                    isCameraAvailable: hasAvailableCamera
+                ),
+                lifecycle.generation
+            )
         }
-    }
-    
-    private func startRunningCaptureSession() {
-        sessionQueue.async { [weak self] in
-            guard let self = self, let session = self.captureSession, !session.isRunning else {
-                return
-            }
-            
-            session.startRunning()
-            
-            // Update state on main thread
-            self.updateSessionState()
-            
-            NSLog("Capture session started successfully")
-        }
+        execute(action, generation: generation)
     }
     
     func stopSession() {
-        sessionQueue.async { [weak self] in
-            guard let self = self else { return }
-            
-            // Update state to indicate we're stopping
-            DispatchQueue.main.async {
-                self.isSessionRunning = false
-            }
-            
-            self.cleanupExistingSession()
-            
-            NSLog("Capture session stopped and cleaned up")
+        let stopGeneration = stateLock.withLock { () -> UInt64 in
+            _ = lifecycle.requestStop()
+            return lifecycle.generation
         }
+        performStopTeardown(for: stopGeneration)
     }
 }
