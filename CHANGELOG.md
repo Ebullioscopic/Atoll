@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Timer:** A mirrored Clock app timer keeps counting down while Clock is in the background, and disappears from the notch when it is stopped in Clock.
 - **Notch:** Reopening the notch soon after it closes no longer grows it from the middle of the screen with the 1 Month calendar, and closing no longer cuts the calendar off flat. (#956)
 - **Timer:** The Timer tab is only as tall as its presets need, without the empty band under them.
+- **Timer:** Closing the notch right after stopping a finished timer no longer crashes Atoll. (#977)
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
 - **Notch:** The collapsed calendar date stays on one line in languages where it is longer, such as French, and the HUD label shrinks slightly before it is cut off. (#976)
 - **LLM Usage:** Antigravity usage loads again with versions that keep the language server's token in a file instead of passing it on the command line. (#995)
