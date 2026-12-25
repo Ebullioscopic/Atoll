@@ -180,7 +180,7 @@ final class LockScreenWidgetPreviewManager: ObservableObject {
         return LockScreenWeatherSnapshot(
             temperatureText: temperatureText,
             symbolName: "cloud.sun.fill",
-            description: "Partly Cloudy",
+            description: String(localized: "Partly Cloudy"),
             locationName: "Cupertino",
             charging: chargingInfo,
             bluetooth: bluetoothInfo,
@@ -305,7 +305,7 @@ final class LockScreenWidgetPreviewManager: ObservableObject {
         let reminderCalendar = CalendarModel(
             accountName: "Preview",
             id: "preview.reminders",
-            title: "Reminders",
+            title: String(localized: "Reminders"),
             color: .systemBlue,
             isSubscribed: false,
             isReminder: true
@@ -314,7 +314,7 @@ final class LockScreenWidgetPreviewManager: ObservableObject {
             id: "preview.reminder.pay-rent",
             start: now.addingTimeInterval(12 * 60),
             end: now.addingTimeInterval(42 * 60),
-            title: "Pay rent",
+            title: String(localized: "Pay rent"),
             location: nil,
             notes: nil,
             url: nil,
@@ -331,7 +331,7 @@ final class LockScreenWidgetPreviewManager: ObservableObject {
         let eventCalendar = CalendarModel(
             accountName: "Preview",
             id: "preview.calendar",
-            title: "Calendar",
+            title: String(localized: "Calendar"),
             color: .systemOrange,
             isSubscribed: false,
             isReminder: false
@@ -340,7 +340,7 @@ final class LockScreenWidgetPreviewManager: ObservableObject {
             id: "preview.event.standup",
             start: now.addingTimeInterval(60 * 60),
             end: now.addingTimeInterval(90 * 60),
-            title: "Design Review",
+            title: String(localized: "Design Review"),
             location: "Studio",
             notes: nil,
             url: nil,

@@ -182,6 +182,10 @@ struct AntigravityUsageProvider: UsageProvider {
 
             for discovery in discoveries {
                 var endpoints: [(scheme: String, port: Int)] = []
+                // Known to be plain HTTP, so don't spend the time limit on TLS attempts first.
+                if let httpPort = discovery.httpPort {
+                    endpoints.append(("http", httpPort))
+                }
                 for port in discovery.ports {
                     endpoints.append(("https", port))
                     endpoints.append(("http", port))
@@ -192,22 +196,38 @@ struct AntigravityUsageProvider: UsageProvider {
 
                 for endpoint in endpoints {
                     let ep = LSEndpoint(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf)
-                    if let summary = try await callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "RetrieveUserQuotaSummary") {
+
+                    // Stop probing this endpoint on transport errors (e.g. a stalled port timing
+                    // out) so remaining methods don't burn the 8s budget before trying later ports.
+                    switch await callLSOutcome(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "RetrieveUserQuotaSummary") {
+                    case .data(let summary):
                         if let snapshot = parseQuotaSummary(summary, now: now) {
                             return (snapshot, ep)
                         }
+                    case .httpFailure:
+                        break
+                    case .transportFailure:
+                        continue
                     }
 
-                    if let status = try await callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "GetUserStatus") {
+                    switch await callLSOutcome(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "GetUserStatus") {
+                    case .data(let status):
                         if let snapshot = parseUserStatus(status, now: now) {
                             return (snapshot, ep)
                         }
+                    case .httpFailure:
+                        break
+                    case .transportFailure:
+                        continue
                     }
 
-                    if let fallback = try await callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "GetCommandModelConfigs") {
+                    switch await callLSOutcome(scheme: endpoint.scheme, port: endpoint.port, csrf: discovery.csrf, method: "GetCommandModelConfigs") {
+                    case .data(let fallback):
                         if let snapshot = parseCommandModelConfigs(fallback, now: now) {
                             return (snapshot, ep)
                         }
+                    case .httpFailure, .transportFailure:
+                        break
                     }
                 }
             }
@@ -216,10 +236,42 @@ struct AntigravityUsageProvider: UsageProvider {
         }
     }
 
-    private struct LSDiscovery {
+    struct LSDiscovery: Equatable {
         let ports: [Int]
         let csrf: String
         let extensionPort: Int?
+        let httpPort: Int?
+    }
+
+    /// Runtime values newer Antigravity versions write to `daemon/hub_<port>.json`
+    /// instead of passing them on the language server's command line.
+    struct HubManifest: Decodable, Equatable {
+        let httpPort: Int
+        let csrfToken: String
+    }
+
+    private static let hubManifestDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".gemini/antigravity/daemon")
+
+    /// The most recently written manifest whose port is one of `listeningPorts`. Manifests
+    /// left behind by a server that has since exited name a port it no longer owns.
+    static func hubManifest(in directory: URL, listeningPorts: [Int]) -> HubManifest? {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        func modified(_ url: URL) -> Date {
+            (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        }
+        return files
+            .filter { $0.lastPathComponent.hasPrefix("hub_") && $0.pathExtension == "json" }
+            .compactMap { url -> (manifest: HubManifest, modified: Date)? in
+                guard let data = try? Data(contentsOf: url),
+                      let manifest = try? JSONDecoder().decode(HubManifest.self, from: data),
+                      !manifest.csrfToken.isEmpty,
+                      listeningPorts.contains(manifest.httpPort) else { return nil }
+                return (manifest, modified(url))
+            }
+            .max { $0.modified < $1.modified }?
+            .manifest
     }
 
     private func discoverLanguageServers() async throws -> [LSDiscovery] {
@@ -279,7 +331,7 @@ struct AntigravityUsageProvider: UsageProvider {
                     // ask lsof which ports that PID is actually listening on.
                     let listening = pid.map { Self.listeningPorts(pid: $0) } ?? []
                     Self.log.debug("Antigravity LS: candidate pid \(pid ?? -1, privacy: .public) listening on \(listening, privacy: .public)")
-                    if let discovery = parseLanguageServerCommand(String(command), fallbackPorts: listening) {
+                    if let discovery = Self.parseLanguageServerCommand(String(command), fallbackPorts: listening, hubManifestDirectory: Self.hubManifestDirectory) {
                         discoveries.append(discovery)
                     }
                 }
@@ -290,7 +342,7 @@ struct AntigravityUsageProvider: UsageProvider {
         }
     }
 
-    private func parseLanguageServerCommand(_ command: String, fallbackPorts: [Int] = []) -> LSDiscovery? {
+    static func parseLanguageServerCommand(_ command: String, fallbackPorts: [Int] = [], hubManifestDirectory: URL) -> LSDiscovery? {
         var ports: [Int] = []
         var csrf: String?
         var extensionPort: Int?
@@ -322,9 +374,16 @@ struct AntigravityUsageProvider: UsageProvider {
         for p in fallbackPorts where !ports.contains(p) { ports.append(p) }
         csrf = flags["csrf_token"]
 
-        guard !ports.isEmpty, let csrf, !csrf.isEmpty else { return nil }
+        var httpPort: Int?
+        if csrf?.isEmpty ?? true, let manifest = hubManifest(in: hubManifestDirectory, listeningPorts: fallbackPorts) {
+            csrf = manifest.csrfToken
+            httpPort = manifest.httpPort
+            ports.removeAll { $0 == manifest.httpPort }
+        }
 
-        return LSDiscovery(ports: ports, csrf: csrf, extensionPort: extensionPort)
+        guard !ports.isEmpty || httpPort != nil, let csrf, !csrf.isEmpty else { return nil }
+
+        return LSDiscovery(ports: ports, csrf: csrf, extensionPort: extensionPort, httpPort: httpPort)
     }
 
     /// TCP ports `pid` is listening on, via `lsof -Fn` (one "n<addr>:<port>" line per socket).
@@ -353,11 +412,17 @@ struct AntigravityUsageProvider: UsageProvider {
         return ports
     }
 
-    private func callLS(scheme: String, port: Int, csrf: String, method: String, params: [String: Any] = [:]) async throws -> Data? {
+    private enum LSCallOutcome {
+        case data(Data)
+        case httpFailure
+        case transportFailure
+    }
+
+    private func callLSOutcome(scheme: String, port: Int, csrf: String, method: String, params: [String: Any] = [:]) async -> LSCallOutcome {
         let baseURL = "\(scheme)://127.0.0.1:\(port)/exa.language_server_pb.LanguageServerService"
         let metadata = ["ideName": "antigravity", "extensionName": "antigravity", "ideVersion": "unknown", "locale": "en"]
 
-        guard let url = URL(string: "\(baseURL)/\(method)") else { return nil }
+        guard let url = URL(string: "\(baseURL)/\(method)") else { return .transportFailure }
 
         var payload: [String: Any] = ["metadata": metadata]
         for (k, v) in params { payload[k] = v }
@@ -377,15 +442,22 @@ struct AntigravityUsageProvider: UsageProvider {
             (data, response) = try await session.data(for: request)
         } catch {
             Self.log.debug("Antigravity LS: \(scheme, privacy: .public):\(port, privacy: .public)/\(method, privacy: .public) transport error: \(error.localizedDescription, privacy: .public)")
-            return nil
+            return .transportFailure
         }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
             Self.log.debug("Antigravity LS: \(scheme, privacy: .public):\(port, privacy: .public)/\(method, privacy: .public) HTTP \(code, privacy: .public)")
-            return nil
+            return .httpFailure
         }
 
-        return data
+        return .data(data)
+    }
+
+    private func callLS(scheme: String, port: Int, csrf: String, method: String, params: [String: Any] = [:]) async throws -> Data? {
+        if case .data(let data) = await callLSOutcome(scheme: scheme, port: port, csrf: csrf, method: method, params: params) {
+            return data
+        }
+        return nil
     }
 
     // MARK: - Token usage from conversation history

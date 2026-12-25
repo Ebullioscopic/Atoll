@@ -70,7 +70,7 @@ private struct DiskOverview: View {
                 Text(StatsFormatting.mbPerSecond(readSpeed))
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundColor(.primary)
-                DetailRow(color: readColor.opacity(0.6), label: "Peak", value: StatsFormatting.mbPerSecond(peakRead))
+                DetailRow(color: readColor.opacity(0.6), label: String(localized: "Peak"), value: StatsFormatting.mbPerSecond(peakRead))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             
@@ -85,7 +85,7 @@ private struct DiskOverview: View {
                 Text(StatsFormatting.mbPerSecond(writeSpeed))
                     .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundColor(.primary)
-                DetailRow(color: writeColor.opacity(0.6), label: "Peak", value: StatsFormatting.mbPerSecond(peakWrite))
+                DetailRow(color: writeColor.opacity(0.6), label: String(localized: "Peak"), value: StatsFormatting.mbPerSecond(peakWrite))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

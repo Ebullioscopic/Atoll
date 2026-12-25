@@ -724,6 +724,15 @@ class MusicManager: ObservableObject {
         lyricsCache[key] = lyrics
     }
 
+    /// Keeps lyrics a lookup found on disk as well, so the track is shown
+    /// from the Mac the next time it plays, after a relaunch too. Lyrics read
+    /// back from disk only go to the in-memory cache.
+    private func storeLyricsOnDisk(_ lyrics: LyricsResolution, for key: LyricsLookupKey, prefersWordTiming: Bool) {
+        Task.detached(priority: .utility) {
+            await LyricsDiskCache.shared.store(lyrics, for: key, prefersWordTiming: prefersWordTiming)
+        }
+    }
+
     private(set) var artworkData: Data? = nil
     private var manualTrackArtworkHandoff = ManualTrackArtworkHandoff()
     private var artworkHandoffTask: Task<Void, Never>?
@@ -769,6 +778,22 @@ class MusicManager: ObservableObject {
             .receive(on: RunLoop.main)
             .sink { [weak self] change in
                 self?.handleLyricsPreferenceChange(isEnabled: change.newValue)
+            }
+            .store(in: &cancellables)
+
+        // What was cached was resolved with or without asking NetEase for
+        // word timing, so drop it and look the current track up again.
+        Defaults.publisher(.preferWordTimedLyrics, options: [])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.refetchLyricsForPreferenceChange()
+            }
+            .store(in: &cancellables)
+
+        // A smaller limit makes room at once rather than at the next save.
+        Defaults.publisher(.lyricsCacheLimitMB, options: [])
+            .sink { _ in
+                Task.detached(priority: .utility) { await LyricsDiskCache.shared.trim() }
             }
             .store(in: &cancellables)
 
@@ -1091,8 +1116,17 @@ class MusicManager: ObservableObject {
         // artwork arrives, and that position predates the seek just the same.
         let trackChanged = titleChanged || artistChanged || albumChanged
             || bundleChanged || contentIdentifierChanged || contentURLChanged
+        // Nor is a report of a position the seek has not reached yet: Music
+        // can answer with where it was for a moment after being sent
+        // somewhere else, and taking that showed the target, then the old
+        // position, then the target again. A report near the target ends
+        // the hold.
         let predatesAnchor = !trackChanged && playbackAnchor.map { anchor in
-            Date() < anchor.holdUntil && state.lastUpdated < anchor.date
+            let now = Date()
+            guard now < anchor.holdUntil else { return false }
+            if state.lastUpdated < anchor.date { return true }
+            let reach = 1.5 + now.timeIntervalSince(anchor.date)
+            return abs(state.currentTime - anchor.position) > reach
         } ?? false
         if !predatesAnchor {
             playbackAnchor = nil
@@ -1731,6 +1765,13 @@ class MusicManager: ObservableObject {
     }
 
     func seek(to position: TimeInterval) {
+        // Music confirms a seek only once it is really playing from there
+        // (`AppleMusicController.confirmSeek`); until then the lyrics and
+        // the progress bar wait at the target instead of running on ahead
+        // of a player still fetching the audio.
+        if activeController is AppleMusicController, isPlaying {
+            playbackRate = 0
+        }
         anchorPlayback(at: position)
         Task {
             await activeController?.seek(to: position)
@@ -1747,16 +1788,20 @@ class MusicManager: ObservableObject {
         elapsedTime = clamped
         timestampDate = now
         // Hold the anchor against reports sampled before it -- a read already
-        // in flight when the click came -- but only briefly, so a player whose
-        // reports never carry a newer sample time cannot freeze the position.
-        playbackAnchor = (now, now.addingTimeInterval(Self.playbackAnchorHold))
+        // in flight when the click came -- or still far from it, but only for
+        // a few seconds, so a player whose reports never carry a newer sample
+        // time or never reach the target cannot freeze the position.
+        playbackAnchor = (now, now.addingTimeInterval(Self.playbackAnchorHold), clamped)
         updateCurrentLyric(for: clamped)
     }
 
     /// The last position set ahead of the player's report, and until when
-    /// reports sampled before it are ignored.
-    private var playbackAnchor: (date: Date, holdUntil: Date)?
-    private static let playbackAnchorHold: TimeInterval = 1.5
+    /// reports sampled before it, or still far from it, are ignored.
+    private var playbackAnchor: (date: Date, holdUntil: Date, position: TimeInterval)?
+    /// As long as Music may take to play from a seek
+    /// (`AppleMusicController.confirmSeek`); a report that agrees with the
+    /// target ends it sooner.
+    private static let playbackAnchorHold: TimeInterval = 4
 
     func seek(by offset: TimeInterval) {
         guard !isLiveStream else { return }
@@ -1849,6 +1894,26 @@ class MusicManager: ObservableObject {
         prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: Defaults[.enableLyrics])
     }
 
+    /// Drops what was cached under the previous setting and looks the current
+    /// track up again. Without the "Loading lyrics..." placeholder: the lines
+    /// on screen stay until the new ones replace them.
+    private func refetchLyricsForPreferenceChange() {
+        // Emptying the whole cache, not just the current track's entry, is
+        // intentional: every entry was resolved under the old setting, and
+        // the cache is small enough that refilling it costs little.
+        lyricsCache.removeAll()
+        lyricsCacheOrder.removeAll()
+        // A lookup already in flight was started under the old setting; stop
+        // it so the new one is not skipped as a repeat.
+        lyricsFetchTask?.cancel()
+        lyricsFetchTask = nil
+        lyricsFetchKey = nil
+        lyricsFetchID = nil
+        if Defaults[.enableLyrics] {
+            prepareLyricsForCurrentTrack(forceFetch: true, prioritizeVisibleResult: false)
+        }
+    }
+
     private func handleLyricsPreferenceChange(isEnabled: Bool) {
         showLyrics = isEnabled
 
@@ -1902,7 +1967,7 @@ class MusicManager: ObservableObject {
             lyricsAvailability = .loading
             syncedLyrics = []
             currentLyricIndex = -1
-            currentLyrics = shouldShowLoading ? "Loading lyrics..." : ""
+            currentLyrics = shouldShowLoading ? String(localized: "Loading lyrics...") : ""
             stopLyricSync()
         }
 
@@ -1913,7 +1978,7 @@ class MusicManager: ObservableObject {
 
         if lyricsFetchKey == key {
             if shouldShowLoading && syncedLyrics.isEmpty {
-                currentLyrics = "Loading lyrics..."
+                currentLyrics = String(localized: "Loading lyrics...")
             }
             return
         }
@@ -1924,7 +1989,7 @@ class MusicManager: ObservableObject {
         lyricsFetchID = fetchID
 
         if shouldShowLoading || syncedLyrics.isEmpty {
-            currentLyrics = "Loading lyrics..."
+            currentLyrics = String(localized: "Loading lyrics...")
         }
 
         let requestArtist = lookup.requestArtist
@@ -1945,9 +2010,28 @@ class MusicManager: ObservableObject {
             album: album,
             duration: songDuration.isFinite && songDuration > 0 ? songDuration : nil
         )
+        let readsStoredLyrics = !forceFetch
+        let prefersWordTiming = Defaults[.preferWordTimedLyrics]
 
         lyricsFetchTask = Task { [weak self] in
             guard let self else { return }
+
+            // A track played before is shown from the lyrics kept on disk,
+            // without asking anyone. A forced fetch -- a refresh, or a setting
+            // that changes how lyrics are chosen -- goes past them.
+            if readsStoredLyrics,
+               let stored = await LyricsDiskCache.shared.lyrics(for: key, prefersWordTiming: prefersWordTiming) {
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard self.lyricsFetchID == fetchID, self.activeLyricsKey == key else { return }
+                    self.storeLyricsInCache(stored, for: key)
+                    self.lyricsFetchKey = nil
+                    self.lyricsFetchID = nil
+                    self.lyricsFetchTask = nil
+                    self.applyLyricsToDisplay(stored)
+                }
+                return
+            }
 
             // Music's own lyrics for the track come first when it is the
             // player. Timed ones are used outright; plain ones only when the
@@ -1971,7 +2055,8 @@ class MusicManager: ObservableObject {
                     },
                     fallback: {
                         try await self.fetchLyricsFromNetEase(artist: requestArtist, title: requestTitle)
-                    }
+                    },
+                    prefersWordTiming: prefersWordTiming
                 )
             }
             let lyrics = (online.availability == .unavailable ? local : nil) ?? online
@@ -1981,9 +2066,12 @@ class MusicManager: ObservableObject {
                 guard self.lyricsFetchID == fetchID, self.activeLyricsKey == key else { return }
                 // Empty is not a fact about the track. Caching it would stick a
                 // transport blip — including the old path where LRCLIB threw
-                // and NetEase was never asked — and hide a later hit.
+                // and NetEase was never asked — and hide a later hit. For the
+                // same reason it leaves lyrics kept on disk for the track in
+                // place, even after a forced refresh (`LyricsDiskCache.store`).
                 if lyrics.availability != .unavailable {
                     self.storeLyricsInCache(lyrics, for: key)
+                    self.storeLyricsOnDisk(lyrics, for: key, prefersWordTiming: prefersWordTiming)
                 }
                 self.lyricsFetchKey = nil
                 self.lyricsFetchID = nil
@@ -2096,7 +2184,7 @@ class MusicManager: ObservableObject {
         currentLyricIndex = -1
 
         guard !lyrics.isEmpty else {
-            currentLyrics = Defaults[.enableLyrics] ? "No lyrics found" : ""
+            currentLyrics = Defaults[.enableLyrics] ? String(localized: "No lyrics found") : ""
             stopLyricSync()
             return
         }
@@ -2355,7 +2443,7 @@ class MusicManager: ObservableObject {
         // show a loading placeholder and start fetching asynchronously.
         if showLyrics && syncedLyrics.isEmpty {
             // Provide immediate feedback so the UI can show a loading state.
-            currentLyrics = "Loading lyrics..."
+            currentLyrics = String(localized: "Loading lyrics...")
 
             Task {
                 await fetchLyrics()
@@ -2363,7 +2451,7 @@ class MusicManager: ObservableObject {
                 // If fetch completed but no lyrics were found, show a friendly message.
                 await MainActor.run {
                     if self.syncedLyrics.isEmpty && self.currentLyrics.isEmpty {
-                        self.currentLyrics = "No lyrics found"
+                        self.currentLyrics = String(localized: "No lyrics found")
                     }
                 }
             }

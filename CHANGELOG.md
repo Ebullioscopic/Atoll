@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Lyrics:** With the Apple Music media source, timed lyrics saved on the track itself are used first, and plain ones when no online source has lyrics. (#958)
 - **Lyrics:** The Sweep highlight follows each word's real timing when the lyrics have it (NetEase fallback or enhanced LRC tags) instead of estimating it from word length. (#959)
+- **Lyrics:** A "Word-by-word timing" setting also asks NetEase Cloud Music for word-timed lyrics when LRCLIB only times each line. Off by default; while it is on, the title and artist of tracks LRCLIB times only by line are also sent to NetEase. (#962)
+- **Lyrics:** Lyrics of tracks already played are kept on this Mac and shown straight away the next time, after a relaunch too, without being looked up again. The cache takes up to 50 MB by default, drops the lyrics used longest ago first, and can be resized, turned off or cleared in Settings. (#966)
 - **Clipboard:** The clipboard panel can be used from the keyboard: type to search, `↑`/`↓` (or `⌃N`/`⌃P`) to choose an item, `Return` to copy it and `Esc` to close. (#960)
 - **Clipboard:** New "Open at pointer" option opens the clipboard panel next to the mouse pointer on that display and closes it when you click elsewhere. (#960)
 
@@ -17,16 +19,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Onboarding:** The welcome flow is redesigned as a native macOS setup: it shows what Atoll does, explains each permission before asking (each can be skipped), lets you pick the standard or minimalistic layout, and has Back and Continue buttons with a progress indicator.
 - **Media:** The floating media controls now share the notch's shape, with curved top edges and small bottom corners, and flow out of the top of the screen like a drop of liquid, then pull back in when they hide. With Reduce Motion on, they fade instead.
 - **Settings:** The Settings window looks and reads more like System Settings, with matching sidebar icons, tidier grouping and sentence-case section headings.
+- **Localization:** More of Atoll shows up in French: status and error messages, menu titles and several labels that were always in English now go through the string catalog, with French text for them and for strings added since #935. (#976)
 
 ### Fixed
 - **Lyrics:** When LRCLIB has the same song in several cuts, a cut as long as the playing track is now preferred over one known to be longer or shorter, so a longer video cut filed under the same album no longer wins and leaves every line late. Synced lyrics still come first, and lengths only count when both are known. (#963)
+- **Lyrics:** Lyrics are found on NetEase Cloud Music again. Its search had started answering in an encrypted form, and searches that carried its cookie returned popular songs instead of the track, so every NetEase lookup came back empty. (#964)
 - **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#957)
 - **Media:** Seeking or pressing back moves the progress bar and lyrics straight away, and a late report from the player no longer pulls them back to the old position. (#957)
 - **Media:** Refreshing the Apple Music track already showing keeps its catalog artwork instead of clearing it and looking it up again. (#957)
+- **Media:** After seeking in Apple Music, the progress bar and lyrics wait at the new position until Music starts playing from it, instead of jumping back or running ahead while it loads. (#965)
 - **Timer:** A mirrored Clock app timer keeps counting down while Clock is in the background, and disappears from the notch when it is stopped in Clock.
 - **Notch:** Reopening the notch soon after it closes no longer grows it from the middle of the screen with the 1 Month calendar, and closing no longer cuts the calendar off flat. (#956)
 - **Timer:** The Timer tab is only as tall as its presets need, without the empty band under them.
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
+- **Notch:** The collapsed calendar date stays on one line in languages where it is longer, such as French, and the HUD label shrinks slightly before it is cut off. (#976)
+- **LLM Usage:** Antigravity usage loads again with versions that keep the language server's token in a file instead of passing it on the command line. (#995)
 
 ## [3.0.1] - 2026-11-30
 
