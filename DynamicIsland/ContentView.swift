@@ -700,6 +700,21 @@ struct ContentView: View {
             )
     }
 
+    /// Vertical hide offset for the regular closed surface on a non-notch
+    /// display when "Hide until hovered" is active. Kept separate from the
+    /// connectivity HUD surface so an expiring HUD stays stationary instead of
+    /// sliding upward while fading out.
+    private var regularSurfaceHideUntilHoverOffset: CGFloat {
+        let shouldHideRegularSurface = hideNonNotchUntilHover
+            && isNonNotchScreen
+            && vm.notchState == .closed
+            && !isSneakPeekVisibleOnCurrentScreen
+            && !isRevealedByHover
+        return shouldHideRegularSurface
+            ? -(vm.closedNotchSize.height + pillTopOffset + currentShadowPadding + 10)
+            : 0
+    }
+
     private var regularNotchSurface: some View {
         NotchLayout()
             .frame(alignment: .top)
@@ -728,6 +743,7 @@ struct ContentView: View {
             .padding(.bottom, isIslandMode ? dynamicIslandShadowInset : 0)
             .padding(.top, pillTopOffset)
             .contentShape(resolvedClipShape)
+            .offset(y: regularSurfaceHideUntilHoverOffset)
             .opacity(isConnectivityHUDVisible ? 0 : 1)
             .allowsHitTesting(!isConnectivityHUDVisible)
             .accessibilityHidden(isConnectivityHUDVisible)
@@ -859,14 +875,10 @@ struct ContentView: View {
                         handleUpGesture(translation: translation, phase: phase)
                     }
             }
-            // Shadow bottom padding and hide-until-hover offset applied AFTER
-            // interaction modifiers so .contentShape / .onHover only covers
-            // the actual notch content, not the shadow clearance below it.
+            // Shadow bottom padding applied AFTER interaction modifiers so
+            // .contentShape / .onHover only covers the actual notch content,
+            // not the shadow clearance below it.
             .padding(.bottom, notchBottomPadding)
-            .offset(y: shouldHideUntilHover && !isRevealedByHover
-                ? -(vm.closedNotchSize.height + pillTopOffset + currentShadowPadding + 10)
-                : 0
-            )
             .animation(connectivityAnimation, value: connectivityHUDPresentation)
             // Gathered wings: the whole surface moves so its middle stays on
             // the notch. Applied after the interaction modifiers, like the
@@ -2805,6 +2817,20 @@ struct ContentView: View {
             return false
         }
 
+        if isConnectivityHUDVisible,
+           let hudSize = NetworkConnectivityHUDMetrics.size(
+               for: networkConnectivityManager.hudState,
+               closedNotchSize: vm.closedNotchSize,
+               effectiveClosedNotchHeight: vm.effectiveClosedNotchHeight
+           ) {
+            let width = hudSize.width + (isIslandMode ? dynamicIslandShadowInset * 2 : 0)
+            let height = hudSize.height + pillTopOffset + 6
+            let minX = screen.frame.midX - width / 2
+            let minY = screen.frame.maxY - height
+            return location.x >= minX && location.x <= minX + width
+                && location.y >= minY && location.y <= screen.frame.maxY
+        }
+
         let closedHeight = vm.effectiveClosedNotchHeight + (isHovering ? 8 : 0)
         let closedWidth = max(vm.closedNotchSize.width + (isHovering ? 8 : 0), 96)
         let recordingSize = recordingHUDLayout.size(
@@ -2960,6 +2986,7 @@ struct ContentView: View {
 
     private func handleOpenScrollGesture(translation: CGFloat, phase: NSEvent.Phase) {
         guard vm.notchState == .closed else { return }
+        guard !(shouldHideUntilHover && !isRevealedByHover) else { return }
         guard !recordingOpenGestureLocked else { return }
 
         withAnimation(.smooth) {
@@ -3026,7 +3053,7 @@ struct ContentView: View {
             return
         }
 
-        guard canPerformSkipGesture() else {
+        guard !(shouldHideUntilHover && !isRevealedByHover), canPerformSkipGesture() else {
             skipGestureActiveDirection = nil
             return
         }
