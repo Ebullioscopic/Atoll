@@ -154,6 +154,7 @@ struct SyncedLyricsStyle {
 
 struct SyncedLyricsList: View {
     @ObservedObject var musicManager = MusicManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let style: SyncedLyricsStyle
 
     @State private var lyrics: [LyricRow] = []
@@ -174,7 +175,7 @@ struct SyncedLyricsList: View {
                 } else {
                     // Redraw at 30fps while playing so the highlight tracks the music
                     // without stepping line by line, matching the lyric sweep rate.
-                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !musicManager.isPlaying)) { timeline in
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !musicManager.isPlaying || reduceMotion)) { timeline in
                         let current = musicManager.currentLyricIndex
                         let progress = musicManager.currentLyricSweepProgress(at: timeline.date)
 
@@ -203,7 +204,7 @@ struct SyncedLyricsList: View {
                 }
             }
             .onChange(of: musicManager.currentLyricIndex) { _, index in
-                scroll(proxy, to: index, animated: true)
+                scroll(proxy, to: index, animated: !reduceMotion)
             }
             // Inside the reader, not outside it. Out there these two had no
             // proxy to scroll with, so a new track rebuilt the rows underneath
@@ -284,6 +285,11 @@ struct SyncedLyricsList: View {
                 tint: style.tint,
                 timedPieces: timedPieces[index]
             )
+        .scaleEffect(isCurrent && !reduceMotion ? 1.035 : 1, anchor: .leading)
+        .animation(
+            reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82),
+            value: isCurrent
+        )
 
         case .instrumental:
             swept(isCurrent: isCurrent, progress: progress) {
@@ -292,6 +298,11 @@ struct SyncedLyricsList: View {
                     weight: isCurrent ? .semibold : .regular
                 )
             }
+            .scaleEffect(isCurrent && !reduceMotion ? 1.035 : 1, anchor: .leading)
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82),
+                value: isCurrent
+            )
         }
     }
 

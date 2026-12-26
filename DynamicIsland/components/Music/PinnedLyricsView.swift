@@ -25,6 +25,7 @@ import SwiftUI
 struct PinnedLyricsModifier: ViewModifier {
     @ObservedObject private var musicManager = MusicManager.shared
     @Default(.pinnedLyricContext) private var context
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let isVisible: Bool
     let isContentHidden: Bool
 
@@ -46,7 +47,7 @@ struct PinnedLyricsModifier: ViewModifier {
                         .accessibilityHidden(isContentHidden)
                 }
             }
-            .animation(.smooth(duration: 0.28), value: height)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: height)
     }
 
     private var lyricRows: some View {
@@ -70,7 +71,7 @@ struct PinnedLyricsModifier: ViewModifier {
             fontSize: PinnedLyricsView.fontSize,
             weight: .medium
         )
-        return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !musicManager.isPlaying || isContentHidden)) { timeline in
+        return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !musicManager.isPlaying || isContentHidden || reduceMotion)) { timeline in
             VStack(spacing: 0) {
                 ForEach(slots.indices, id: \.self) { index in
                     let slot = slots[index]
@@ -95,7 +96,7 @@ struct PinnedLyricsModifier: ViewModifier {
                         .frame(height: PinnedLyricsView.rowHeight)
                 }
             }
-            .animation(.smooth(duration: 0.18), value: slots)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: slots)
         }
         .padding(.horizontal, 10)
         .frame(height: PinnedLyricsView.rowHeight * CGFloat(context.rawValue))

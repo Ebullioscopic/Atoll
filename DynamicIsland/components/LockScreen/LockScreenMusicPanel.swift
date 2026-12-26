@@ -41,6 +41,7 @@ struct LockScreenMusicPanel: View {
     static let expandedSize = CGSize(width: 720, height: 340)
 
     @ObservedObject var musicManager = MusicManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var routeManager = AudioRouteManager.shared
     @ObservedObject private var fullscreenArtworkManager = FullScreenArtworkWindowManager.shared
     @StateObject private var volumeModel = MediaOutputVolumeViewModel()
@@ -1109,10 +1110,12 @@ struct LockScreenMusicPanel: View {
         let line = musicManager.currentLyrics.trimmingCharacters(in: .whitespacesAndNewlines)
         let isInstrumentalBreak = musicManager.isInInstrumentalBreak
         let fontSize: CGFloat = isExpanded ? 14 : 12
-        let transition: AnyTransition = .asymmetric(
-            insertion: .move(edge: .bottom).combined(with: .opacity),
-            removal: .move(edge: .top).combined(with: .opacity)
-        )
+        let transition: AnyTransition = reduceMotion
+            ? .opacity
+            : .asymmetric(
+                insertion: .move(edge: .bottom).combined(with: .opacity),
+                removal: .move(edge: .top).combined(with: .opacity)
+            )
 
         // The line's word timing, worked out once here rather than per frame,
         // and only when the text on screen is that line's.
@@ -1128,7 +1131,7 @@ struct LockScreenMusicPanel: View {
 
         // Redraws each frame while playing so the highlight tracks the music
         // rather than stepping a whole line at a time.
-        return TimelineView(.animation(paused: !musicManager.isPlaying)) { timeline in
+        return TimelineView(.animation(paused: !musicManager.isPlaying || reduceMotion)) { timeline in
             let progress = musicManager.currentLyricSweepProgress(at: timeline.date)
 
             HStack(spacing: 8) {
@@ -1170,8 +1173,8 @@ struct LockScreenMusicPanel: View {
             .padding(.horizontal, isExpanded ? 10 : 8)
             .padding(.top, isExpanded ? 12 : 8)
             .frame(maxWidth: .infinity, alignment: alignment)
-            .animation(.smooth(duration: 0.32), value: line)
-            .animation(.smooth(duration: 0.32), value: isInstrumentalBreak)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: line)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: isInstrumentalBreak)
         }
     }
 
