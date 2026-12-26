@@ -11,6 +11,7 @@ Thank you for your interest in contributing to Atoll! We welcome contributions f
 - [Code of Conduct](#code-of-conduct)
 - [Development Setup](#development-setup)
 - [Pull Request Process](#pull-request-process)
+- [Workflow Changes](#workflow-changes)
 - [Coding Guidelines](#coding-guidelines)
 - [Design Contributions](#design-contributions)
 - [Documentation](#documentation)
@@ -59,6 +60,10 @@ We are committed to fostering a welcoming and inclusive environment. Please read
 - Add screenshots or screen recordings for UI changes.
 - Ensure the code builds without errors or warnings.
 - Respond promptly to review feedback.
+
+## Workflow Changes
+
+The actions used by `.github/workflows/` are locked in `.github/workflows/actions.lock`, GitHub's [workflow dependency lockfile](https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles). When you add a workflow or change a `uses:` line, install the GitHub CLI extension once with `gh extension install github/gh-actions-lock`, then run `gh actions-lock` at the repository root and commit the updated lockfile with your change. Never edit the lockfile by hand.
 
 ## Coding Guidelines
 
