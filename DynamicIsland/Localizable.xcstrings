@@ -3864,6 +3864,12 @@
             "value" : ", 충전하는 것이 좋습니다."
           }
         },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : ", рекомендуется зарядить Mac."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -13789,6 +13795,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "배터리 부족"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Низкий заряд"
           }
         },
         "zh-Hans" : {
@@ -48914,6 +48926,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "저전력 모드가 켜져 있습니다"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Режим энергосбережения включён"
           }
         },
         "zh-Hans" : {
@@ -86349,6 +86367,12 @@
             "value" : "저전력 모드를 켜거나\n충전하는 것이 좋습니다."
           }
         },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включите режим энергосбережения\nили зарядите Mac."
+          }
+        },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
@@ -93249,6 +93273,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mac이 완전히 충전되었습니다."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваш Mac полностью заряжен."
           }
         },
         "zh-Hans" : {
