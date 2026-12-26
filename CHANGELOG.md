@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Localization:** More of Atoll shows up in French: status and error messages, menu titles and several labels that were always in English now go through the string catalog, with French text for them and for strings added since #935. (#976)
 
 ### Fixed
+- **Startup:** Release builds no longer request Developer Tools Access for Metal debugging at launch. (#1031)
 - **Media:** With the notch open, Apple Music track changes now show the new song and its lyrics instead of staying on the previous one until the notch is reopened. (#957)
 - **Media:** Seeking or pressing back moves the progress bar and lyrics straight away, and a late report from the player no longer pulls them back to the old position. (#957)
 - **Media:** Refreshing the Apple Music track already showing keeps its catalog artwork instead of clearing it and looking it up again. (#957)
