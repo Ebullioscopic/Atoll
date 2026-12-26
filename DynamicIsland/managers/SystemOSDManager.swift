@@ -24,23 +24,17 @@ import os
 class SystemOSDManager {
     private init() {}
 
-    // Tracks the PID we most recently suspended. macOS jetsam-exits OSDUIHelper
-    // when idle and launchd respawns it on the next media-key press as a fresh
-    // process, so we need to re-SIGSTOP every new incarnation.
     private struct SuppressionState {
         var task: Task<Void, Never>?
-        var lastSuspendedPID: Int32 = -1
+        var monitor: OSDHelperMonitor?
         // True while suppressing the native OSD (between disable/enableSystemHUD).
         var active = false
-        // True while the Mac is asleep — watcher pauses, not cancelled.
+        // Do not start a new watcher while the Mac is asleep.
         var systemSleeping = false
         // Invalidates asynchronous enable/disable work left over from an older
         // settings state. HUD style switches update several Defaults in quick
         // succession, so those transitions must not race each other.
         var transitionGeneration: UInt64 = 0
-        // Coalesces immediate suppression requests from a key event and its
-        // resulting system-value notification.
-        var immediateSuppressionInFlight = false
         // Set once `crashWatchdogInput` has been created.
         var crashWatchdogStarted = false
     }
@@ -64,27 +58,28 @@ class SystemOSDManager {
         ) { _ in
             handleSystemWake()
         }
+        nc.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if app?.bundleIdentifier == "com.apple.OSDUIHelper" {
+                suppressNativeOSDNow()
+            }
+        }
     }()
 
     // MARK: - Sleep / Wake
 
     private static func handleSystemSleep() {
-        // Mark as sleeping so the watcher loop exits its current poll immediately.
         suppressionState.withLock { $0.systemSleeping = true }
-        // Stop the watcher task — no more pgrep spawns while sleeping.
         stopSuppressionWatcher()
     }
 
     private static func handleSystemWake() {
         suppressionState.withLock { $0.systemSleeping = false }
-        // If suppression was still active when we went to sleep, restart the watcher.
-        let active = suppressionState.withLock { $0.active }
-        if active {
-            // Reset the last-suspended PID so the watcher immediately re-suspends
-            // the fresh OSDUIHelper that launchd may have spawned during wake.
-            suppressionState.withLock { $0.lastSuspendedPID = -1 }
-            startSuppressionWatcher()
-        }
+        startSuppressionWatcher()
     }
 
     // MARK: - Public API
@@ -241,50 +236,13 @@ class SystemOSDManager {
         startSuppressionWatcher()
     }
 
-    /// Immediately SIGSTOPs OSDUIHelper, bypassing the 150ms watcher poll. The
-    /// CoreAudio volume write wakes/respawns the helper to draw the native OSD
-    /// (brightness's private APIs never do), and the watcher can lose that race.
-    /// No-op unless suppression is active.
+    /// A media key may precede launchd starting the helper. Also recheck a
+    /// known PID, since it can have been resumed without being replaced.
     public static func suppressNativeOSDNow() {
-        let generation = suppressionState.withLock { state -> UInt64? in
-            guard state.active, !state.immediateSuppressionInFlight else { return nil }
-            state.immediateSuppressionInFlight = true
-            return state.transitionGeneration
-        }
-        guard let generation else { return }
-
-        Task.detached(priority: .userInitiated) {
-            defer {
-                suppressionState.withLock { $0.immediateSuppressionInFlight = false }
-            }
-
-            guard isCurrentTransition(generation, active: true) else { return }
-            let currentPID = osduiHelperPID()
-            if let pid = currentPID {
-                let lastPID = suppressionState.withLock { $0.lastSuspendedPID }
-                if pid == lastPID {
-                    return
-                }
-            }
-
-            guard isCurrentTransition(generation, active: true) else { return }
-            // Nothing could be frozen: nothing to record, and the next
-            // instance is examined afresh.
-            guard await freezeOSDUIHelper(pid: currentPID) else { return }
-
-            // If this transition went stale while the SIGSTOP was in flight,
-            // hand the helper over rather than assuming it should be resumed.
-            guard isCurrentTransition(generation, active: true) else {
-                relinquishStaleSuspension()
-                return
-            }
-
-            if let pid = osduiHelperPID() {
-                suppressionState.withLock { $0.lastSuspendedPID = pid }
-            }
-        }
+        let monitor = suppressionState.withLock { $0.monitor }
+        monitor?.requestCheck()
     }
-    
+
     private static func disableSystemHUDAsync(generation: UInt64) async {
         guard isCurrentTransition(generation, active: true) else { return }
 
@@ -308,7 +266,6 @@ class SystemOSDManager {
                     return
                 }
                 let frozen = osduiHelperPID() ?? existing
-                suppressionState.withLock { $0.lastSuspendedPID = frozen }
                 await MainActor.run {
                     print("✅ System HUD disabled (suspended running helper \(frozen))")
                 }
@@ -344,13 +301,12 @@ class SystemOSDManager {
 
                 suspendOSDUIHelper()
 
-                // Settle, then confirm a process is actually present (and thus
-                // suspended). If none is running, launchd hasn't spawned it yet
-                // or the prior STOP raced — loop and try again.
+                // Let the watcher confirm the stopped state once the helper
+                // exists. If launchd has not spawned it yet, try again.
                 try await Task.sleep(nanoseconds: 250_000_000) // 250ms
                 guard isCurrentTransition(generation, active: true) else { return }
-                if let pid = osduiHelperPID() {
-                    suppressionState.withLock { $0.lastSuspendedPID = pid }
+                if osduiHelperPID() != nil {
+                    suppressNativeOSDNow()
                     break
                 }
                 attempts += 1
@@ -389,61 +345,24 @@ class SystemOSDManager {
         }
     }
 
-    /// Background loop that catches OSDUIHelper respawns. macOS exits the
-    /// helper after a short idle period (JETSAM_REASON_MEMORY_IDLE_EXIT) and
-    /// launchd spins up a brand-new process on the next volume/brightness
-    /// keypress — that fresh PID renders the native OSD before any one-shot
-    /// SIGSTOP can hit it. Polls at 150ms while catching a new PID, then backs
-    /// off when the helper stays suspended.
-    ///
-    /// The loop exits immediately when the Mac sleeps (systemSleeping == true)
-    /// and is restarted by handleSystemWake() when the machine wakes up again.
-    /// This prevents the ~192,000 pgrep subprocess spawns that would otherwise
-    /// accumulate over an 8-hour sleep and exhaust the process table / fd limits.
+    /// Install the watcher and its cancellation handle together. Sleep,
+    /// changing HUD styles and termination can all race a pending request.
     private static func startSuppressionWatcher() {
-        let newTask = Task.detached(priority: .background) {
-            var stableChecks = 0
-            while !Task.isCancelled {
-                // Pause the watcher entirely while the system is asleep.
-                // handleSystemWake() will cancel this task and spawn a fresh one.
-                let sleeping = suppressionState.withLock { $0.systemSleeping }
-                if sleeping {
-                    // Sleep in larger chunks so we respond to cancellation promptly.
-                    try? await Task.sleep(nanoseconds: 1_000_000_000) // 1s
-                    continue
-                }
-
-                let currentPID = osduiHelperPID()
-                let lastPID = suppressionState.withLock { $0.lastSuspendedPID }
-
-                if let pid = currentPID, pid != lastPID {
-                    if await freezeOSDUIHelper(pid: pid) {
-                        let frozen = osduiHelperPID() ?? pid
-                        suppressionState.withLock { $0.lastSuspendedPID = frozen }
-                    }
-                    stableChecks = 0
-                    try? await Task.sleep(nanoseconds: 150_000_000) // 150ms
-                    continue
-                }
-
-                stableChecks += 1
-                let intervalNs: UInt64
-                if currentPID == nil {
-                    intervalNs = 1_000_000_000 // 1s — helper not running
-                } else if stableChecks < 5 {
-                    intervalNs = 150_000_000 // 150ms — confirm suspend stuck
-                } else if stableChecks < 20 {
-                    intervalNs = 500_000_000 // 500ms
-                } else {
-                    intervalNs = 1_000_000_000 // 1s — steady state
-                }
-                try? await Task.sleep(nanoseconds: intervalNs)
-            }
-        }
-
         let previous = suppressionState.withLock { state -> Task<Void, Never>? in
+            guard state.active, !state.systemSleeping else { return nil }
             let prior = state.task
-            state.task = newTask
+            let generation = state.transitionGeneration
+            let monitor = OSDHelperMonitor()
+            state.monitor = monitor
+            state.task = Task.detached(priority: .userInitiated) {
+                await monitor.run(lookup: { osduiHelper() }) { pid in
+                    guard !Task.isCancelled, isCurrentTransition(generation, active: true) else { return }
+                    guard await freezeOSDUIHelper(pid: pid) else { return }
+                    if !isCurrentTransition(generation, active: true) {
+                        relinquishStaleSuspension()
+                    }
+                }
+            }
             return prior
         }
         previous?.cancel()
@@ -456,21 +375,20 @@ class SystemOSDManager {
         let previous = suppressionState.withLock { state -> Task<Void, Never>? in
             let prior = state.task
             state.task = nil
-            state.lastSuspendedPID = -1
+            state.monitor = nil
             return prior
         }
         previous?.cancel()
         return previous
     }
 
-    /// Returns the newest OSDUIHelper PID, or nil if none.
-    ///
-    /// Asked once a second for as long as the app runs, so it is deliberately
-    /// not `pgrep`. Shelling out costs a fork, an exec, a pipe and a process
-    /// reap -- measured at 67ms of wall time and ~5ms of CPU per call, which is
-    /// roughly half a percent of a core burned continuously, forever, to answer
-    /// a question the kernel will answer directly in 0.6ms.
     private static func osduiHelperPID() -> Int32? {
+        osduiHelper()?.pid
+    }
+
+    /// Obtain the stopped state from the same process snapshot as the start
+    /// time. Successfully starting killall does not confirm that SIGSTOP landed.
+    static func osduiHelper() -> OSDHelper? {
         var byteCount = proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0)
         guard byteCount > 0 else { return nil }
 
@@ -486,7 +404,7 @@ class SystemOSDManager {
         // `pgrep -n` means newest by start time, not highest PID. The two
         // usually agree and stop agreeing once PIDs wrap, so ask for the start
         // time rather than assume the ordering.
-        var newestPID: pid_t?
+        var newest: OSDHelper?
         var newestStart: (sec: UInt64, usec: UInt64) = (0, 0)
         var name = [CChar](repeating: 0, count: Int(2 * MAXCOMLEN) + 1)
 
@@ -497,16 +415,17 @@ class SystemOSDManager {
 
             var info = proc_bsdinfo()
             let size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
-            guard size == Int32(MemoryLayout<proc_bsdinfo>.size) else { continue }
+            guard size == Int32(MemoryLayout<proc_bsdinfo>.size),
+                  info.pbi_uid == getuid(), info.pbi_status != UInt32(SZOMB) else { continue }
 
             let start = (sec: UInt64(info.pbi_start_tvsec), usec: UInt64(info.pbi_start_tvusec))
-            if newestPID == nil || start > newestStart {
-                newestPID = pid
+            if newest == nil || start > newestStart {
+                newest = OSDHelper(pid: pid, isSuspended: info.pbi_status == UInt32(SSTOP))
                 newestStart = start
             }
         }
 
-        return newestPID
+        return newest
     }
 
     private static let helperProcessName = "OSDUIHelper"
@@ -623,16 +542,13 @@ class SystemOSDManager {
     /// different things: suppression was cancelled, or a *newer* suppression
     /// transition took ownership. Only the first calls for SIGCONT. Resuming in
     /// the second case hands the native HUD back while suppression is still
-    /// active, and the watcher will not undo it — the helper's PID already
-    /// matches `lastSuspendedPID`, so it is skipped as already handled. Clear
-    /// that PID instead, so the watcher re-examines the helper on its next poll.
+    /// active. Ask the new watcher to verify the current process instead.
     private static func relinquishStaleSuspension() {
-        let supersededBySuppression = suppressionState.withLock { state -> Bool in
-            guard state.active else { return false }
-            state.lastSuspendedPID = -1
-            return true
+        let (active, monitor) = suppressionState.withLock { ($0.active, $0.monitor) }
+        if active {
+            monitor?.requestCheck()
+            return
         }
-        guard !supersededBySuppression else { return }
         resumeOSDUIHelperProcess()
     }
 
@@ -706,6 +622,80 @@ class SystemOSDManager {
                 let result = isOSDUIHelperRunning()
                 continuation.resume(returning: result)
             }
+        }
+    }
+}
+
+struct OSDHelper: Sendable {
+    let pid: pid_t
+    let isSuspended: Bool
+}
+
+/// One consumer serializes asynchronous HUD replacement with key, launch and
+/// process-exit events. A key and the resulting volume notification only need
+/// one pending lookup. Cancelling the consumer also interrupts an idle wait.
+final class OSDHelperMonitor: Sendable {
+    // Coalesce wakeups only. Startup and retry signals must not overwrite
+    // a request that needs an immediate attempt even if lookup returns nil.
+    private let events = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    private let requestPending = OSAllocatedUnfairLock(initialState: false)
+
+    func requestCheck() {
+        requestPending.withLock { $0 = true }
+        events.continuation.yield()
+    }
+
+    func run(lookup: @Sendable () -> OSDHelper?, freeze: @Sendable (pid_t?) async -> Void) async {
+        let signal = events.continuation
+        let queue = DispatchQueue.global(qos: .userInitiated)
+        let retry = DispatchSource.makeTimerSource(queue: queue)
+        retry.setEventHandler { signal.yield() }
+        retry.activate()
+        var watching: DispatchSourceProcess?
+        defer {
+            watching?.cancel()
+            retry.cancel()
+            signal.finish()
+        }
+
+        var misses = 0
+        signal.yield()
+        for await _ in events.stream {
+            guard !Task.isCancelled else { break }
+            let requested = requestPending.withLock { pending in
+                defer { pending = false }
+                return pending
+            }
+            let helper = lookup()
+            guard !Task.isCancelled else { break }
+            guard let helper, helper.isSuspended else {
+                watching?.cancel()
+                watching = nil
+                // A key may race the first launch. Keep the immediate STOP
+                // attempt even if the process was absent during the lookup.
+                if requested { misses = 0 }
+                if helper != nil || requested {
+                    await freeze(helper?.pid)
+                }
+                guard !Task.isCancelled else { break }
+                let delay = misses == 0 ? 16 : (misses < 15 ? 150 : 2_000)
+                misses = min(misses + 1, 15)
+                retry.schedule(deadline: .now() + .milliseconds(delay))
+                continue
+            }
+
+            misses = 0
+            retry.schedule(deadline: .distantFuture)
+            if let watching, pid_t(watching.handle) == helper.pid { continue }
+            watching?.cancel()
+            let source = DispatchSource.makeProcessSource(
+                identifier: helper.pid, eventMask: .exit, queue: queue
+            )
+            // The process could have exited between lookup and registration.
+            source.setRegistrationHandler { signal.yield() }
+            source.setEventHandler { signal.yield() }
+            watching = source
+            source.activate()
         }
     }
 }
