@@ -908,6 +908,7 @@ struct LockScreenMusicPanel: View {
             ) {
                 musicManager.toggleShuffle()
             }
+            .disabled(!musicManager.activeSourceSupportsShuffleAndRepeat)
         case .repeatMode:
             controlButton(
                 icon: repeatIcon,
@@ -918,6 +919,7 @@ struct LockScreenMusicPanel: View {
             ) {
                 musicManager.toggleRepeat()
             }
+            .disabled(!musicManager.activeSourceSupportsShuffleAndRepeat)
         case .mediaOutput:
             mediaOutputControlButton
         case .airPlay:
