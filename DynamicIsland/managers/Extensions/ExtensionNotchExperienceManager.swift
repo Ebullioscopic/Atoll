@@ -135,6 +135,7 @@ final class ExtensionNotchExperienceManager: ObservableObject {
             activeExperiences.removeAll { $0.descriptor.id == experienceID && $0.bundleIdentifier == bundleIdentifier }
         }
         guard previousCount != activeExperiences.count else { return }
+        ExtensionNotchAutoCloseManager.shared.releaseHolds(bundleIdentifier: bundleIdentifier, experienceID: experienceID)
         Logger.log("Dismissed notch experience \(experienceID) from \(bundleIdentifier)", category: .extensions)
         ExtensionXPCServiceHost.shared.notifyNotchExperienceDismiss(bundleIdentifier: bundleIdentifier, experienceID: experienceID)
         ExtensionRPCServer.shared.notifyNotchExperienceDismiss(bundleIdentifier: bundleIdentifier, experienceID: experienceID)
@@ -149,6 +150,7 @@ final class ExtensionNotchExperienceManager: ObservableObject {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
             activeExperiences.removeAll { $0.bundleIdentifier == bundleIdentifier }
         }
+        ExtensionNotchAutoCloseManager.shared.releaseHolds(bundleIdentifier: bundleIdentifier)
         ids.forEach {
             ExtensionXPCServiceHost.shared.notifyNotchExperienceDismiss(bundleIdentifier: bundleIdentifier, experienceID: $0)
             ExtensionRPCServer.shared.notifyNotchExperienceDismiss(bundleIdentifier: bundleIdentifier, experienceID: $0)
@@ -211,6 +213,9 @@ final class ExtensionNotchExperienceManager: ObservableObject {
         suppressBroadcast = true
         activeExperiences = payloads.sorted(by: descriptorComparator)
         suppressBroadcast = false
+        ExtensionNotchAutoCloseManager.shared.releaseHolds(
+            keepingExperiences: activeExperiences.map { ($0.bundleIdentifier, $0.descriptor.id) }
+        )
         logDiagnostics("Applied external notch experience snapshot from PID \(sourcePID) (count: \(payloads.count))")
     }
 
