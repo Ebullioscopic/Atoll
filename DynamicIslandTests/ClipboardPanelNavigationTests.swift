@@ -237,5 +237,132 @@ final class ClipboardPanelNavigationTests: XCTestCase {
             )
         )
     }
+
+    // MARK: - List Display, Search & Source App Attribution
+
+    func testListDisplayTextDoesNotTruncateAtFiftyCharsAndNormalizesIndentation() {
+        let text = "      ·      Multiple Inheritance:\nAirline ticketing (Passenger, LoyaltyMember, CrewProfile) demonstrating virtual base classes in C++20."
+        let item = ClipboardItem(stringData: text, type: .text)
+
+        XCTAssertEqual(item.preview.count, 50)
+        XCTAssertGreaterThan(item.listDisplayText.count, 50)
+        XCTAssertTrue(item.listDisplayText.hasPrefix("· Multiple Inheritance: Airline ticketing"))
+        XCTAssertFalse(item.listDisplayText.contains("\n"))
+        XCTAssertTrue(item.listDisplayText.hasSuffix("in C++20."))
+    }
+
+    func testListDisplayTextBoundsMassiveStrings() {
+        let huge = String(repeating: "abcdef ", count: 5_000)
+        let item = ClipboardItem(stringData: huge, type: .text)
+
+        XCTAssertLessThanOrEqual(item.listDisplayText.count, ClipboardItem.listDisplayCharacterLimit)
+    }
+
+    func testMatchesSearchFindsTextPastFiftyCharsAndSourceAppName() {
+        let longText = String(repeating: "a", count: 80) + " needleInHaystack"
+        let item = ClipboardItem(
+            stringData: longText,
+            type: .text,
+            sourceAppBundleID: "com.apple.Safari",
+            sourceAppName: "Safari"
+        )
+
+        XCTAssertTrue(item.matchesSearch("needleinhaystack"))
+        XCTAssertTrue(item.matchesSearch("safari"))
+        XCTAssertFalse(item.matchesSearch("nonexistent-token"))
+    }
+
+    func testLegacyClipboardItemDecodesWithoutSourceAppFields() throws {
+        // Legacy persisted JSON written before sourceAppBundleID / sourceAppName existed.
+        let legacyJSON = """
+        {
+            "type": "text",
+            "timestamp": 725846400,
+            "preview": "Legacy entry",
+            "isPinned": false,
+            "stringData": "Legacy entry with full string data preserved past fifty characters for display."
+        }
+        """
+
+        let decoded = try JSONDecoder().decode(ClipboardItem.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decoded.type, .text)
+        XCTAssertNil(decoded.sourceAppBundleID)
+        XCTAssertNil(decoded.sourceAppName)
+        XCTAssertGreaterThan(decoded.listDisplayText.count, 50)
+    }
+
+    func testListDisplayTextEdgeCasesForWhitespaceAndLongURL() {
+        let whitespaceOnly = ClipboardItem(stringData: "   \n\t  ", type: .text)
+        XCTAssertEqual(whitespaceOnly.listDisplayText, whitespaceOnly.preview)
+
+        let longURL = "https://example.com/" + String(repeating: "a", count: 500)
+        let urlItem = ClipboardItem(stringData: longURL, type: .url)
+        XCTAssertEqual(urlItem.listDisplayText.count, ClipboardItem.listDisplayCharacterLimit)
+        XCTAssertTrue(urlItem.listDisplayText.hasPrefix("https://example.com/"))
+    }
+
+    @MainActor
+    func testConfirmSelectionReturnsFalseWhenEmptyAndInvokesCopyCallbackWithoutTouchingPasteboard() {
+        var copiedItems: [ClipboardItem] = []
+        var shouldSucceed = true
+        let model = ClipboardPanelNavigationModel(
+            copyItem: { item in
+                copiedItems.append(item)
+                return shouldSucceed
+            }
+        )
+        model.updateVisibleItems([])
+        XCTAssertFalse(model.confirmSelection())
+        XCTAssertTrue(copiedItems.isEmpty)
+
+        let item = ClipboardItem(stringData: "Confirm me", type: .text)
+        model.updateVisibleItems([item])
+        XCTAssertTrue(model.confirmSelection())
+        XCTAssertEqual(copiedItems.map(\.id), [item.id])
+
+        // If the copy fails, confirmSelection returns false so the panel stays open.
+        shouldSucceed = false
+        XCTAssertFalse(model.confirmSelection())
+    }
+
+    func testFallbackSourceAppRequiresConfirmedActiveAppAcrossWindow() {
+        // Same frontmost app observed across the poll window -> confirmed source.
+        let sameApp = ClipboardManager.resolvedFallbackSourceApp(
+            observedBundleID: "com.apple.Safari",
+            frontmostBundleID: "com.apple.Safari",
+            frontmostName: "Safari"
+        )
+        XCTAssertEqual(sameApp.bundleID, "com.apple.Safari")
+        XCTAssertEqual(sameApp.name, "Safari")
+
+        // App switched before poll fired -> uncertain attribution stays nil instead of blaming the new app.
+        let switched = ClipboardManager.resolvedFallbackSourceApp(
+            observedBundleID: "com.apple.Safari",
+            frontmostBundleID: "com.apple.Terminal",
+            frontmostName: "Terminal"
+        )
+        XCTAssertNil(switched.bundleID)
+        XCTAssertNil(switched.name)
+
+        // Pending copy flushed on app deactivation -> attributed to the confirmed deactivating app.
+        let deactivated = ClipboardManager.resolvedFallbackSourceApp(
+            observedBundleID: "com.apple.Safari",
+            frontmostBundleID: "com.apple.Terminal",
+            frontmostName: "Terminal",
+            deactivatingBundleID: "com.apple.Safari",
+            deactivatingName: "Safari"
+        )
+        XCTAssertEqual(deactivated.bundleID, "com.apple.Safari")
+        XCTAssertEqual(deactivated.name, "Safari")
+
+        // No prior baseline observation (e.g. catch-up after wake) -> uncertain attribution stays nil.
+        let unknownBaseline = ClipboardManager.resolvedFallbackSourceApp(
+            observedBundleID: nil,
+            frontmostBundleID: "com.apple.Terminal",
+            frontmostName: "Terminal"
+        )
+        XCTAssertNil(unknownBaseline.bundleID)
+        XCTAssertNil(unknownBaseline.name)
+    }
 }
 #endif
