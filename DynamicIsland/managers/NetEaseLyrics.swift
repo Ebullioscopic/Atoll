@@ -47,7 +47,7 @@ enum NetEaseLyrics {
     ) async throws -> LyricsResolution {
         guard let searchURL = searchURL(title: title, artist: artist) else { return LyricsResolution() }
 
-        let (searchData, searchResponse) = try await session.data(from: searchURL)
+        let (searchData, searchResponse) = try await session.data(for: request(searchURL))
         let searchStatus = (searchResponse as? HTTPURLResponse)?.statusCode
         guard searchStatus == 200 else {
             Logger.log("NetEase lyrics: search HTTP \(searchStatus ?? -1) title=\(title) artist=\(artist) duration=\(duration)", category: .network)
@@ -63,7 +63,7 @@ enum NetEaseLyrics {
         }
         Logger.log("NetEase lyrics: match id=\(song.id) name=\(song.name) duration=\(song.duration) for title=\(title) artist=\(artist) duration=\(duration) songs=\(songs.count)", category: .debug)
 
-        let (lyricData, lyricResponse) = try await session.data(from: lyricURL)
+        let (lyricData, lyricResponse) = try await session.data(for: request(lyricURL))
         let lyricStatus = (lyricResponse as? HTTPURLResponse)?.statusCode
         guard lyricStatus == 200 else {
             Logger.log("NetEase lyrics: lyric HTTP \(lyricStatus ?? -1) id=\(song.id)", category: .network)
@@ -74,6 +74,16 @@ enum NetEaseLyrics {
     }
 
     // MARK: - Requests
+
+    /// A request that neither sends nor keeps cookies. NetEase sets an
+    /// `NMTID` cookie on its responses, and a search that sends it back
+    /// ignores the query and returns whatever is popular, so once the shared
+    /// session had stored it no lookup matched again.
+    static func request(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpShouldHandleCookies = false
+        return request
+    }
 
     /// Characters allowed unescaped in a query *value*. `urlQueryAllowed` keeps
     /// `&`, `+`, `=` and `/` literal because they are structural in a query --
@@ -92,7 +102,11 @@ enum NetEaseLyrics {
         guard !query.isEmpty,
               let encoded = query.addingPercentEncoding(withAllowedCharacters: queryValueAllowed)
         else { return nil }
-        return URL(string: "https://music.163.com/api/search/get/web?s=\(encoded)&type=1&limit=10")
+        // Not `/api/search/get/web`: since late November 2026 that answers
+        // with an encrypted `result` string, so no song was ever found and
+        // NetEase -- line and word timing alike -- went silent. The plain
+        // endpoint returns the same results as JSON.
+        return URL(string: "https://music.163.com/api/search/get?s=\(encoded)&type=1&limit=10")
     }
 
     static func lyricURL(songID: Int) -> URL? {
