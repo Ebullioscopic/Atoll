@@ -18,6 +18,7 @@
 
 import AppKit
 import Foundation
+import Security
 import AtollExtensionKit
 
 /// Shared constants for the Atoll extension XPC service.
@@ -126,12 +127,44 @@ final class ExtensionXPCServiceHost: NSObject, NSXPCListenerDelegate {
         let processIdentifier = connection.processIdentifier
         guard processIdentifier != 0 else { return nil }
 
+        if let signedIdentifier = signedBundleIdentifier(for: processIdentifier) {
+            return signedIdentifier
+        }
+
         if let app = NSRunningApplication(processIdentifier: pid_t(processIdentifier)),
            let bundleIdentifier = app.bundleIdentifier {
             return bundleIdentifier
         }
 
         return nil
+    }
+
+    private func signedBundleIdentifier(for processIdentifier: pid_t) -> String? {
+        let attributes: [String: Any] = [
+            kSecGuestAttributePid as String: NSNumber(value: processIdentifier)
+        ]
+        var code: SecCode?
+        guard SecCodeCopyGuestWithAttributes(nil, attributes as CFDictionary, [], &code) == errSecSuccess,
+              let code,
+              SecCodeCheckValidity(code, [], nil) == errSecSuccess else {
+            return nil
+        }
+
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess,
+              let staticCode else {
+            return nil
+        }
+
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any],
+              let identifier = dict[kSecCodeInfoIdentifier as String] as? String,
+              !identifier.isEmpty else {
+            return nil
+        }
+
+        return identifier
     }
 
     private func deliver(to bundleIdentifier: String, send block: (AtollXPCClientProtocol) -> Void) {

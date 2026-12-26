@@ -144,18 +144,19 @@ final class ExtensionRPCService {
             )
         }
 
-        let bi = params?["bundleIdentifier"]?.stringValue ?? bundleIdentifier
-        let entry = authorizationManager.ensureEntryExists(bundleIdentifier: bi, appName: bi)
-
-        if entry.isAuthorized {
-            return RPCSuccessResponse(result: ["authorized": .bool(true)], id: id)
+        let requestedBI = params?["bundleIdentifier"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bi = (requestedBI?.isEmpty == false) ? requestedBI! : bundleIdentifier
+        guard !bi.isEmpty, bi != "unknown" else {
+            return errorResponse(code: RPCErrorCode.invalidParams, message: "Missing bundleIdentifier", id: id)
+        }
+        if bundleIdentifier != "unknown", bi != bundleIdentifier {
+            return errorResponse(code: RPCErrorCode.unauthorized, message: "Bundle identifier mismatch", id: id)
         }
 
-        // Auto-authorize for now (user can revoke in settings)
-        authorizationManager.authorize(bundleIdentifier: bi, appName: bi)
-        logDiagnostics("Authorized RPC client \(bi)")
+        let updated = authorizationManager.requestUserAuthorization(bundleIdentifier: bi, appName: bi)
+        logDiagnostics("RPC authorization state for \(bi): \(updated.status.rawValue)")
 
-        return RPCSuccessResponse(result: ["authorized": .bool(true)], id: id)
+        return RPCSuccessResponse(result: ["authorized": .bool(updated.isAuthorized)], id: id)
     }
 
     private func handleCheckAuthorization(params: RPCParams?, id: String) -> Codable {
@@ -181,9 +182,10 @@ final class ExtensionRPCService {
         do {
             let transformed = Self.transformClientJSON(descriptorData)
             let descriptor = try decoder.decode(AtollLiveActivityDescriptor.self, from: transformed)
+            if let err = validateCallerBundleIdentifier(descriptor.bundleIdentifier, id: id) { return err }
             try ExtensionDescriptorValidator.validate(descriptor)
-            try liveActivityManager.present(descriptor: descriptor, bundleIdentifier: descriptor.bundleIdentifier)
-            logDiagnostics("RPC: Presented live activity \(descriptor.id) for \(descriptor.bundleIdentifier)")
+            try liveActivityManager.present(descriptor: descriptor, bundleIdentifier: bundleIdentifier)
+            logDiagnostics("RPC: Presented live activity \(descriptor.id) for \(bundleIdentifier)")
             return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
         } catch let error as ExtensionValidationError {
             return errorResponse(from: error, id: id)
@@ -202,8 +204,9 @@ final class ExtensionRPCService {
         do {
             let transformed = Self.transformClientJSON(descriptorData)
             let descriptor = try decoder.decode(AtollLiveActivityDescriptor.self, from: transformed)
-            try liveActivityManager.update(descriptor: descriptor, bundleIdentifier: descriptor.bundleIdentifier)
-            logDiagnostics("RPC: Updated live activity \(descriptor.id) for \(descriptor.bundleIdentifier)")
+            if let err = validateCallerBundleIdentifier(descriptor.bundleIdentifier, id: id) { return err }
+            try liveActivityManager.update(descriptor: descriptor, bundleIdentifier: bundleIdentifier)
+            logDiagnostics("RPC: Updated live activity \(descriptor.id) for \(bundleIdentifier)")
             return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
         } catch let error as ExtensionValidationError {
             return errorResponse(from: error, id: id)
@@ -218,8 +221,12 @@ final class ExtensionRPCService {
             return errorResponse(code: RPCErrorCode.invalidParams, message: "Missing activityID", id: id)
         }
         let bi = params?["bundleIdentifier"]?.stringValue ?? bundleIdentifier
-        liveActivityManager.dismiss(activityID: activityID, bundleIdentifier: bi)
-        logDiagnostics("RPC: Dismissed live activity \(activityID) for \(bi)")
+        if let err = validateCallerBundleIdentifier(bi, id: id) { return err }
+        guard authorizationManager.authorizationEntry(for: bundleIdentifier)?.isAuthorized == true else {
+            return errorResponse(code: RPCErrorCode.unauthorized, message: "Extension not authorized", id: id)
+        }
+        liveActivityManager.dismiss(activityID: activityID, bundleIdentifier: bundleIdentifier)
+        logDiagnostics("RPC: Dismissed live activity \(activityID) for \(bundleIdentifier)")
         return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
     }
 
@@ -233,9 +240,10 @@ final class ExtensionRPCService {
         do {
             let transformed = Self.transformClientJSON(descriptorData)
             let descriptor = try decoder.decode(AtollLockScreenWidgetDescriptor.self, from: transformed)
+            if let err = validateCallerBundleIdentifier(descriptor.bundleIdentifier, id: id) { return err }
             try ExtensionDescriptorValidator.validate(descriptor)
-            try widgetManager.present(descriptor: descriptor, bundleIdentifier: descriptor.bundleIdentifier)
-            logDiagnostics("RPC: Presented widget \(descriptor.id) for \(descriptor.bundleIdentifier)")
+            try widgetManager.present(descriptor: descriptor, bundleIdentifier: bundleIdentifier)
+            logDiagnostics("RPC: Presented widget \(descriptor.id) for \(bundleIdentifier)")
             return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
         } catch let error as ExtensionValidationError {
             return errorResponse(from: error, id: id)
@@ -254,8 +262,9 @@ final class ExtensionRPCService {
         do {
             let transformed = Self.transformClientJSON(descriptorData)
             let descriptor = try decoder.decode(AtollLockScreenWidgetDescriptor.self, from: transformed)
-            try widgetManager.update(descriptor: descriptor, bundleIdentifier: descriptor.bundleIdentifier)
-            logDiagnostics("RPC: Updated widget \(descriptor.id) for \(descriptor.bundleIdentifier)")
+            if let err = validateCallerBundleIdentifier(descriptor.bundleIdentifier, id: id) { return err }
+            try widgetManager.update(descriptor: descriptor, bundleIdentifier: bundleIdentifier)
+            logDiagnostics("RPC: Updated widget \(descriptor.id) for \(bundleIdentifier)")
             return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
         } catch let error as ExtensionValidationError {
             return errorResponse(from: error, id: id)
@@ -270,8 +279,12 @@ final class ExtensionRPCService {
             return errorResponse(code: RPCErrorCode.invalidParams, message: "Missing widgetID", id: id)
         }
         let bi = params?["bundleIdentifier"]?.stringValue ?? bundleIdentifier
-        widgetManager.dismiss(widgetID: widgetID, bundleIdentifier: bi)
-        logDiagnostics("RPC: Dismissed widget \(widgetID) for \(bi)")
+        if let err = validateCallerBundleIdentifier(bi, id: id) { return err }
+        guard authorizationManager.authorizationEntry(for: bundleIdentifier)?.isAuthorized == true else {
+            return errorResponse(code: RPCErrorCode.unauthorized, message: "Extension not authorized", id: id)
+        }
+        widgetManager.dismiss(widgetID: widgetID, bundleIdentifier: bundleIdentifier)
+        logDiagnostics("RPC: Dismissed widget \(widgetID) for \(bundleIdentifier)")
         return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
     }
 
@@ -285,9 +298,10 @@ final class ExtensionRPCService {
         do {
             let transformed = Self.transformClientJSON(descriptorData)
             let descriptor = try decoder.decode(AtollNotchExperienceDescriptor.self, from: transformed)
+            if let err = validateCallerBundleIdentifier(descriptor.bundleIdentifier, id: id) { return err }
             try ExtensionDescriptorValidator.validate(descriptor)
-            try notchManager.present(descriptor: descriptor, bundleIdentifier: descriptor.bundleIdentifier)
-            logDiagnostics("RPC: Presented notch experience \(descriptor.id) for \(descriptor.bundleIdentifier)")
+            try notchManager.present(descriptor: descriptor, bundleIdentifier: bundleIdentifier)
+            logDiagnostics("RPC: Presented notch experience \(descriptor.id) for \(bundleIdentifier)")
             return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
         } catch let error as ExtensionValidationError {
             return errorResponse(from: error, id: id)
@@ -306,8 +320,9 @@ final class ExtensionRPCService {
         do {
             let transformed = Self.transformClientJSON(descriptorData)
             let descriptor = try decoder.decode(AtollNotchExperienceDescriptor.self, from: transformed)
-            try notchManager.update(descriptor: descriptor, bundleIdentifier: descriptor.bundleIdentifier)
-            logDiagnostics("RPC: Updated notch experience \(descriptor.id) for \(descriptor.bundleIdentifier)")
+            if let err = validateCallerBundleIdentifier(descriptor.bundleIdentifier, id: id) { return err }
+            try notchManager.update(descriptor: descriptor, bundleIdentifier: bundleIdentifier)
+            logDiagnostics("RPC: Updated notch experience \(descriptor.id) for \(bundleIdentifier)")
             return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
         } catch let error as ExtensionValidationError {
             return errorResponse(from: error, id: id)
@@ -322,12 +337,26 @@ final class ExtensionRPCService {
             return errorResponse(code: RPCErrorCode.invalidParams, message: "Missing experienceID", id: id)
         }
         let bi = params?["bundleIdentifier"]?.stringValue ?? bundleIdentifier
-        notchManager.dismiss(experienceID: experienceID, bundleIdentifier: bi)
-        logDiagnostics("RPC: Dismissed notch experience \(experienceID) for \(bi)")
+        if let err = validateCallerBundleIdentifier(bi, id: id) { return err }
+        guard authorizationManager.authorizationEntry(for: bundleIdentifier)?.isAuthorized == true else {
+            return errorResponse(code: RPCErrorCode.unauthorized, message: "Extension not authorized", id: id)
+        }
+        notchManager.dismiss(experienceID: experienceID, bundleIdentifier: bundleIdentifier)
+        logDiagnostics("RPC: Dismissed notch experience \(experienceID) for \(bundleIdentifier)")
         return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
     }
 
     // MARK: - Helpers
+
+    private func validateCallerBundleIdentifier(_ providedBundleIdentifier: String, id: String) -> RPCErrorResponse? {
+        guard !bundleIdentifier.isEmpty, bundleIdentifier != "unknown" else {
+            return errorResponse(code: RPCErrorCode.unauthorized, message: "Extension must authorize with a bundleIdentifier", id: id)
+        }
+        guard providedBundleIdentifier == bundleIdentifier else {
+            return errorResponse(code: RPCErrorCode.unauthorized, message: "Bundle identifier mismatch", id: id)
+        }
+        return nil
+    }
 
     private func errorResponse(code: Int, message: String, id: String) -> RPCErrorResponse {
         RPCErrorResponse(
@@ -547,13 +576,13 @@ final class ExtensionRPCService {
         if let pathsValue = params?["paths"],
            case .array(let pathArray) = pathsValue {
             for pathValue in pathArray {
-                guard let path = pathValue.stringValue else { continue }
-                let url = URL(fileURLWithPath: path)
-                guard FileManager.default.fileExists(atPath: path) else { continue }
+                guard let path = pathValue.stringValue, !path.isEmpty else { continue }
+                let url = URL(fileURLWithPath: path).standardizedFileURL
+                guard FileManager.default.fileExists(atPath: url.path) else { continue }
                 if let bookmark = try? Bookmark(url: url) {
                     let item = ShelfItem(
                         kind: .file(bookmark: bookmark.data),
-                        cachedPath: url.standardizedFileURL.path
+                        cachedPath: url.path
                     )
                     newItems.append(item)
                     newItemIDs.append(.string(item.id.uuidString))
@@ -564,23 +593,28 @@ final class ExtensionRPCService {
         // Handle base64-encoded file data
         if let filesValue = params?["files"],
            case .array(let filesArray) = filesValue {
+            let baseTempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("AtollExtensionFiles", isDirectory: true)
             for fileValue in filesArray {
                 guard case .object(let fileObj) = fileValue,
                       let dataStr = fileObj["data"]?.stringValue,
-                      let fileName = fileObj["fileName"]?.stringValue,
+                      let rawFileName = fileObj["fileName"]?.stringValue,
+                      let safeFileName = Self.sanitizedUploadFileName(rawFileName),
                       let fileData = Data(base64Encoded: dataStr) else { continue }
 
-                let tempDir = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("AtollExtensionFiles", isDirectory: true)
-                try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
-                let fileURL = tempDir.appendingPathComponent(fileName)
-                guard (try? fileData.write(to: fileURL)) != nil else { continue }
+                let itemDir = baseTempDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                try? FileManager.default.createDirectory(at: itemDir, withIntermediateDirectories: true)
+                let fileURL = itemDir.appendingPathComponent(safeFileName, isDirectory: false)
+                let canonicalDir = itemDir.standardizedFileURL.path
+                let canonicalFile = fileURL.standardizedFileURL.path
+                guard canonicalFile.hasPrefix(canonicalDir + "/") else { continue }
+                guard (try? fileData.write(to: fileURL, options: .atomic)) != nil else { continue }
 
                 if let bookmark = try? Bookmark(url: fileURL) {
                     let item = ShelfItem(
                         kind: .file(bookmark: bookmark.data),
                         isTemporary: true,
-                        cachedPath: fileURL.standardizedFileURL.path
+                        cachedPath: canonicalFile
                     )
                     newItems.append(item)
                     newItemIDs.append(.string(item.id.uuidString))
@@ -598,6 +632,25 @@ final class ExtensionRPCService {
         ShelfStateViewModel.shared.add(newItems)
         logDiagnostics("RPC: addFilesToShelf added \(newItems.count) items for \(bundleIdentifier)")
         return RPCSuccessResponse(result: ["itemIDs": .array(newItemIDs)], id: id)
+    }
+
+    /// Rejects path traversal attempts and normalizes an uploaded file name to a single safe component.
+    static func sanitizedUploadFileName(_ rawName: String) -> String? {
+        let trimmed = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("\0"),
+              !trimmed.contains("/"),
+              !trimmed.contains("\\") else {
+            return nil
+        }
+
+        let candidate = (trimmed as NSString).lastPathComponent
+        guard !candidate.isEmpty,
+              candidate != ".",
+              candidate != ".." else {
+            return nil
+        }
+        return candidate
     }
 
     private func handleSubscribeShelfEvents(params: RPCParams?, id: String) -> Codable {

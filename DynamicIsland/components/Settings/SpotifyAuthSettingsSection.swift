@@ -21,12 +21,12 @@ import Defaults
 import SwiftUI
 
 struct SpotifyAuthSettingsSection: View {
-    @Default(.spotifySPDCCookie) private var spotifySPDCCookie
     @ObservedObject private var spotifyAuthManager = SpotifyAuthManager.shared
+    @State private var cookieInput: String = ""
     @State private var showingLoginSheet = false
 
     private var hasCookie: Bool {
-        !SpotifyAuthManager.sanitizeCookie(spotifySPDCCookie).isEmpty
+        !SpotifyAuthManager.sanitizeCookie(cookieInput).isEmpty
     }
 
     var body: some View {
@@ -43,11 +43,9 @@ struct SpotifyAuthSettingsSection: View {
                 }
                 .buttonStyle(.borderedProminent)
 
-                TextField("sp_dc cookie", text: $spotifySPDCCookie, axis: .vertical)
+                SecureField("sp_dc cookie", text: $cookieInput)
                     .textFieldStyle(.roundedBorder)
                     .font(.caption.monospaced())
-                    .lineLimit(2...4)
-                    .textSelection(.enabled)
             }
 
             HStack(spacing: 10) {
@@ -71,18 +69,20 @@ struct SpotifyAuthSettingsSection: View {
                 }
 
                 Button(spotifyAuthManager.isAuthorizing ? "Validating..." : "Validate Cookie") {
-                    spotifySPDCCookie = SpotifyAuthManager.sanitizeCookie(spotifySPDCCookie)
+                    let sanitized = SpotifyAuthManager.sanitizeCookie(cookieInput)
+                    cookieInput = sanitized
                     Task {
-                        await spotifyAuthManager.validateSession()
+                        await spotifyAuthManager.validateSession(cookie: sanitized)
                     }
                 }
                 .disabled(!hasCookie || spotifyAuthManager.isAuthorizing)
 
                 Button("Clear") {
-                    spotifySPDCCookie = ""
-                    spotifyAuthManager.clearSession()
+                    if spotifyAuthManager.clearSession() {
+                        cookieInput = ""
+                    }
                 }
-                .disabled(!hasCookie && !spotifyAuthManager.isAuthenticated)
+                .disabled(!hasCookie && !spotifyAuthManager.hasStoredCookie && !spotifyAuthManager.isAuthenticated)
             }
 
             DisclosureGroup("Get the cookie manually") {
@@ -111,12 +111,15 @@ struct SpotifyAuthSettingsSection: View {
                 .foregroundStyle(.secondary)
                 .font(.caption)
         }
+        .onAppear {
+            cookieInput = spotifyAuthManager.configuredCookie
+        }
         .sheet(isPresented: $showingLoginSheet) {
             SpotifyLoginSheet { capturedValue in
                 let sanitized = SpotifyAuthManager.sanitizeCookie(capturedValue)
-                spotifySPDCCookie = sanitized
+                cookieInput = sanitized
                 Task {
-                    await spotifyAuthManager.validateSession()
+                    await spotifyAuthManager.validateSession(cookie: sanitized)
                 }
             }
         }
@@ -124,6 +127,8 @@ struct SpotifyAuthSettingsSection: View {
 
     private func pasteCookieFromClipboard() {
         guard let clipboardText = NSPasteboard.general.string(forType: .string) else { return }
-        spotifySPDCCookie = SpotifyAuthManager.sanitizeCookie(clipboardText)
+        let sanitized = SpotifyAuthManager.sanitizeCookie(clipboardText)
+        cookieInput = sanitized
+        _ = spotifyAuthManager.saveCookie(sanitized)
     }
 }

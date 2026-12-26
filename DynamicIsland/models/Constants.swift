@@ -225,7 +225,7 @@ struct ExtensionAuthorizationEntry: Codable, Defaults.Serializable, Identifiable
         bundleIdentifier: String,
         appName: String,
         status: ExtensionAuthorizationStatus,
-        allowedScopes: Set<ExtensionPermissionScope> = Set(ExtensionPermissionScope.allCases),
+        allowedScopes: Set<ExtensionPermissionScope> = [.liveActivities, .lockScreenWidgets, .notchExperiences],
         requestedAt: Date = .now,
         grantedAt: Date? = nil,
         lastActivityAt: Date? = nil,

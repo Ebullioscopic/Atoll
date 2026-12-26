@@ -65,4 +65,83 @@ final class LocalSendClientIdentityTests: XCTestCase {
             "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"
         )
     }
+
+    func testIsAllowedLocalPeerIPRejectsPublicAndMalformedAddresses() {
+        XCTAssertTrue(LocalSendService.isAllowedLocalPeerIP("192.168.1.42"))
+        XCTAssertTrue(LocalSendService.isAllowedLocalPeerIP("10.0.0.5"))
+        XCTAssertTrue(LocalSendService.isAllowedLocalPeerIP("172.16.0.1"))
+        XCTAssertTrue(LocalSendService.isAllowedLocalPeerIP("172.31.255.254"))
+        XCTAssertTrue(LocalSendService.isAllowedLocalPeerIP("169.254.10.20"))
+        XCTAssertTrue(LocalSendService.isAllowedLocalPeerIP("127.0.0.1"))
+
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("8.8.8.8"))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("172.32.0.1"))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("172.15.255.254"))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("224.0.0.167"))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("evil.example"))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("192.168.1.1.attacker.example"))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("192.168.1."))
+        XCTAssertFalse(LocalSendService.isAllowedLocalPeerIP("+10.0.0.1"))
+    }
+
+    func testTLSDelegateRequiresPinnedFingerprintAndLocalHost() throws {
+        let now = Date()
+        let der = try XCTUnwrap(LocalSendCertificateBuilder.selfSignedCertificate(
+            privateKey: try makeKey(),
+            commonName: "Peer",
+            notBefore: now.addingTimeInterval(-60),
+            notAfter: now.addingTimeInterval(3600)
+        ))
+        let certificate = try XCTUnwrap(SecCertificateCreateWithData(nil, der as CFData))
+        let expectedFingerprint = LocalSendCertificateBuilder.fingerprint(ofDER: der)
+
+        var trust: SecTrust?
+        XCTAssertEqual(
+            SecTrustCreateWithCertificates(certificate as CFTypeRef, SecPolicyCreateBasicX509(), &trust),
+            errSecSuccess
+        )
+        let secTrust = try XCTUnwrap(trust)
+
+        XCTAssertTrue(LocalSendTLSDelegate.shouldAcceptServerTrust(
+            secTrust,
+            host: "192.168.1.50",
+            expectedHost: "192.168.1.50",
+            expectedFingerprint: expectedFingerprint,
+            allowSelfSignedDiscovery: false
+        ))
+
+        let wrongFingerprint = String(repeating: "0", count: 64)
+        XCTAssertFalse(LocalSendTLSDelegate.shouldAcceptServerTrust(
+            secTrust,
+            host: "192.168.1.50",
+            expectedHost: "192.168.1.50",
+            expectedFingerprint: wrongFingerprint,
+            allowSelfSignedDiscovery: false
+        ))
+
+        XCTAssertFalse(LocalSendTLSDelegate.shouldAcceptServerTrust(
+            secTrust,
+            host: "192.168.1.99",
+            expectedHost: "192.168.1.50",
+            expectedFingerprint: expectedFingerprint,
+            allowSelfSignedDiscovery: false
+        ))
+
+        XCTAssertFalse(LocalSendTLSDelegate.shouldAcceptServerTrust(
+            secTrust,
+            host: "93.184.216.34",
+            expectedHost: "93.184.216.34",
+            expectedFingerprint: expectedFingerprint,
+            allowSelfSignedDiscovery: false
+        ))
+
+        // Unpinned self-signed cert must not be accepted for uploads when no fingerprint is pinned.
+        XCTAssertFalse(LocalSendTLSDelegate.shouldAcceptServerTrust(
+            secTrust,
+            host: "192.168.1.50",
+            expectedHost: "192.168.1.50",
+            expectedFingerprint: nil,
+            allowSelfSignedDiscovery: false
+        ))
+    }
 }
