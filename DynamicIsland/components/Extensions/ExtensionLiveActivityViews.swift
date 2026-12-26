@@ -212,13 +212,23 @@ struct ExtensionNotchExperienceTabView: View {
         Group {
             if let tabConfiguration {
                 if tabConfiguration.contentLayout == .contentOnly {
-                    contentStack(for: tabConfiguration, spacing: 0, clipsWebContent: false)
+                    contentStack(
+                        for: tabConfiguration,
+                        spacing: 0,
+                        clipsWebContent: false,
+                        fillsAvailableHeight: true
+                    )
                         .frame(maxHeight: .infinity, alignment: .topLeading)
                 } else {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 18) {
                             header(for: tabConfiguration)
-                            contentStack(for: tabConfiguration, spacing: 18, clipsWebContent: true)
+                            contentStack(
+                                for: tabConfiguration,
+                                spacing: 18,
+                                clipsWebContent: true,
+                                fillsAvailableHeight: false
+                            )
                         }
                         .padding(.vertical, 14)
                         .padding(.horizontal, 16)
@@ -282,7 +292,8 @@ struct ExtensionNotchExperienceTabView: View {
     private func contentStack(
         for configuration: AtollNotchExperienceDescriptor.TabConfiguration,
         spacing: CGFloat,
-        clipsWebContent: Bool
+        clipsWebContent: Bool,
+        fillsAvailableHeight: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: spacing) {
             ForEach(Array(configuration.sections.enumerated()), id: \.offset) { index, section in
@@ -294,22 +305,33 @@ struct ExtensionNotchExperienceTabView: View {
                 .accessibilityIdentifier("extension-notch-section-\(payload.descriptor.id)-\(index)")
             }
             if let webDescriptor = configuration.webContent {
-                Group {
-                    if clipsWebContent {
-                        ExtensionWebContentView(
-                            descriptor: webDescriptor,
-                            allowInteraction: allowInteractiveWebViews
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    } else {
-                        ExtensionWebContentView(
-                            descriptor: webDescriptor,
-                            allowInteraction: allowInteractiveWebViews
-                        )
-                    }
+                let webClipRadius: CGFloat? = clipsWebContent
+                    ? 16
+                    : (configuration.sections.isEmpty && configuration.footnote == nil ? 22 : nil)
+                if fillsAvailableHeight {
+                    // contentOnly owns the tab's content surface: the web
+                    // page takes whatever height the resolved shape leaves
+                    // after the tab chrome, rather than the descriptor's
+                    // fixed fallback height.
+                    webContentView(
+                        descriptor: webDescriptor,
+                        clipsWebContent: clipsWebContent,
+                        clipRadius: webClipRadius
+                    )
+                    .frame(
+                        maxWidth: webDescriptor.maximumContentWidth ?? .infinity,
+                        maxHeight: .infinity,
+                        alignment: .topLeading
+                    )
+                } else {
+                    webContentView(
+                        descriptor: webDescriptor,
+                        clipsWebContent: clipsWebContent,
+                        clipRadius: webClipRadius
+                    )
+                    .frame(height: webDescriptor.preferredHeight)
+                    .frame(maxWidth: webDescriptor.maximumContentWidth ?? .infinity)
                 }
-                .frame(height: webDescriptor.preferredHeight)
-                .frame(maxWidth: webDescriptor.maximumContentWidth ?? .infinity)
             }
             if let footnote = configuration.footnote {
                 Text(footnote)
@@ -318,7 +340,33 @@ struct ExtensionNotchExperienceTabView: View {
                     .lineLimit(2)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: fillsAvailableHeight ? .infinity : nil,
+            alignment: fillsAvailableHeight ? .topLeading : .leading
+        )
+    }
+
+    @ViewBuilder
+    private func webContentView(
+        descriptor: AtollWidgetWebContentDescriptor,
+        clipsWebContent: Bool,
+        clipRadius: CGFloat?
+    ) -> some View {
+        if clipsWebContent {
+            ExtensionWebContentView(
+                descriptor: descriptor,
+                allowInteraction: allowInteractiveWebViews,
+                clipRadius: clipRadius
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        } else {
+            ExtensionWebContentView(
+                descriptor: descriptor,
+                allowInteraction: allowInteractiveWebViews,
+                clipRadius: clipRadius
+            )
+        }
     }
 
     @ViewBuilder
@@ -465,7 +513,8 @@ struct ExtensionMinimalisticExperienceView: View {
                         if let webDescriptor = configuration.webContent {
                             ExtensionWebContentView(
                                 descriptor: webDescriptor,
-                                allowInteraction: interactiveWebViewsEnabled
+                                allowInteraction: interactiveWebViewsEnabled,
+                                clipRadius: 16
                             )
                             .frame(height: webDescriptor.preferredHeight)
                             .frame(maxWidth: webDescriptor.maximumContentWidth ?? .infinity)

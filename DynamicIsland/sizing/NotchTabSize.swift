@@ -199,8 +199,34 @@ func extensionTabPreferredHeight(baseSize: CGSize) -> CGFloat? {
     guard let preferred = currentExtensionTabPayload()?.descriptor.tab?.preferredHeight else {
         return nil
     }
-    let minHeight = baseSize.height
-    let maxHeight = baseSize.height + statsAdditionalRowHeight
+    // One window size serves every display, so stay within the shortest
+    // screen's safe usable height (menu bar and Dock excluded). The window
+    // adds its shadow padding and top inset (or screen bleed) outside the
+    // shape; the shape must fit in what remains.
+    let screenHeight = NSScreen.screens.map(\.visibleFrame.height).min()
+        ?? NSScreen.main?.frame.height
+        ?? 800
+    return extensionTabClampedPreferredHeight(
+        preferred,
+        baseHeight: baseSize.height,
+        screenHeight: screenHeight,
+        topInset: max(notchTopScreenBleedAmount, dynamicIslandTopOffset)
+    )
+}
+
+/// Clamps an extension tab's requested shape height between the standard open
+/// notch and the tallest shape the screen can show after the window's shadow
+/// and top inset. The ceiling comes only from the screen, not from a fixed
+/// content limit; a screen too short for even the base keeps the base height.
+func extensionTabClampedPreferredHeight(
+    _ preferred: CGFloat,
+    baseHeight: CGFloat,
+    screenHeight: CGFloat,
+    topInset: CGFloat
+) -> CGFloat {
+    let minHeight = baseHeight
+    let availableHeight = screenHeight - notchShadowPaddingStandard - topInset
+    let maxHeight = max(minHeight, availableHeight)
     return min(max(preferred, minHeight), maxHeight)
 }
 

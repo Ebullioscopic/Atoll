@@ -50,7 +50,47 @@ struct ExtensionDescriptorValidator {
     }
 
     static func validate(_ descriptor: AtollNotchExperienceDescriptor) throws {
-        guard descriptor.isValid else {
+        if let preferredHeight = descriptor.tab?.preferredHeight {
+            guard preferredHeight.isFinite else {
+                throw ExtensionValidationError.invalidDescriptor("Tab preferred height must be finite")
+            }
+        }
+
+        // AtollExtensionKit's convenience check rejects tab heights above 420,
+        // but that is not the host's window ceiling. For a taller request,
+        // validate every other field through the kit using a copy normalized
+        // to its limit, then accept the original descriptor unchanged.
+        let validated: AtollNotchExperienceDescriptor
+        if let tab = descriptor.tab,
+           let preferredHeight = tab.preferredHeight,
+           preferredHeight > 420 {
+            let normalizedTab = AtollNotchExperienceDescriptor.TabConfiguration(
+                title: tab.title,
+                iconSymbolName: tab.iconSymbolName,
+                badgeIcon: tab.badgeIcon,
+                preferredHeight: 420,
+                appearance: tab.appearance,
+                sections: tab.sections,
+                webContent: tab.webContent,
+                allowWebInteraction: tab.allowWebInteraction,
+                contentLayout: tab.contentLayout,
+                footnote: tab.footnote
+            )
+            validated = AtollNotchExperienceDescriptor(
+                id: descriptor.id,
+                bundleIdentifier: descriptor.bundleIdentifier,
+                priority: descriptor.priority,
+                accentColor: descriptor.accentColor,
+                metadata: descriptor.metadata,
+                tab: normalizedTab,
+                minimalistic: descriptor.minimalistic,
+                durationHint: descriptor.durationHint
+            )
+        } else {
+            validated = descriptor
+        }
+
+        guard validated.isValid else {
             throw ExtensionValidationError.invalidDescriptor("Missing mandatory fields")
         }
         if let durationHint = descriptor.durationHint {
