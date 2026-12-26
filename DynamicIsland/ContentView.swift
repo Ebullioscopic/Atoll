@@ -68,6 +68,12 @@ struct ContentView: View {
     @State private var closedPlacementWidth: CGFloat = 0
     /// Whether the closed activity can gather its wings on one side.
     @State private var closedWingsGatherable = false
+    /// Held while the connectivity HUD's removal transition is still in flight
+    /// so gathered wings do not shift the surface sideways mid-exit.
+    @State private var isConnectivityHUDExiting = false
+    /// Tracks whether the connectivity HUD actually mounted before dismissal,
+    /// preventing same-runloop show-then-hide bursts from leaving `isConnectivityHUDExiting` stuck.
+    @State private var isConnectivityHUDMounted = false
     @ObservedObject var capsLockManager = CapsLockManager.shared
     @ObservedObject var extensionLiveActivityManager = ExtensionLiveActivityManager.shared
     @ObservedObject var extensionNotchExperienceManager = ExtensionNotchExperienceManager.shared
@@ -122,15 +128,6 @@ struct ContentView: View {
     var dynamicNotchSize: CGSize {
         let baseSize = Defaults[.enableMinimalisticUI] ? minimalisticOpenNotchSize(isDynamicIslandMode: isDynamicIslandMode) : openNotchSize
 
-        if isConnectivityHUDVisible,
-           let connectivitySize = NetworkConnectivityHUDMetrics.size(
-               for: networkConnectivityManager.hudState,
-               closedNotchSize: vm.closedNotchSize,
-               effectiveClosedNotchHeight: vm.effectiveClosedNotchHeight
-           ) {
-            return connectivitySize
-        }
-        
         // When inline sneak peek is active in closed notch, use the wider inline width
         // so the outer maxWidth frame doesn't clip the expanded content
         let airPodsListeningModeSneakActive = vm.notchState == .closed
@@ -431,6 +428,52 @@ struct ContentView: View {
         )
     }
 
+    private enum ConnectivityHUDPresentation: Equatable {
+        case hidden
+        case wifi
+        case hotspot
+        case noConnection
+    }
+
+    private var connectivityHUDPresentation: ConnectivityHUDPresentation {
+        guard isConnectivityHUDVisible else { return .hidden }
+        switch networkConnectivityManager.hudState {
+        case .hidden:
+            return .hidden
+        case .noConnection:
+            return .noConnection
+        case .wifi:
+            return .wifi
+        case .hotspot:
+            return .hotspot
+        }
+    }
+
+    private var canAnimateConnectivityHUD: Bool {
+        vm.notchState == .closed
+            && !vm.hideOnClosed
+            && !lockScreenManager.isLocked
+    }
+
+    private var connectivityHUDTransition: AnyTransition {
+        reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .scale(scale: 0.97, anchor: .top))
+    }
+
+    private var rootFrameSize: CGSize {
+        let base = dynamicNotchSize
+        guard vm.notchState == .closed else { return base }
+        let connectivity = NetworkConnectivityHUDMetrics.reservedSize(
+            closedNotchSize: vm.closedNotchSize,
+            effectiveClosedNotchHeight: max(vm.closedNotchSize.height, vm.effectiveClosedNotchHeight)
+        )
+        return CGSize(
+            width: max(base.width, connectivity.width),
+            height: max(base.height, connectivity.height)
+        )
+    }
+
     /// Whether hovering reveals the hidden closed notch. With "Open the full notch
     /// when hovered" it stays hidden until hover opens it, so the small notch is
     /// never shown first (#577).
@@ -600,22 +643,23 @@ struct ContentView: View {
     }
 
 
+    private var connectivityHUDClipShape: AnyShape {
+        if isDynamicIslandMode {
+            let radius: CGFloat = networkConnectivityManager.hudState == .noConnection ? 40 : 24
+            return AnyShape(DynamicIslandPillShape(cornerRadius: radius))
+        }
+        let bottomRadius: CGFloat = networkConnectivityManager.hudState == .noConnection ? 40 : 20
+        return AnyShape(
+            NotchShape(
+                topCornerRadius: activeCornerRadiusInsets.closed.top,
+                bottomCornerRadius: bottomRadius
+            )
+        )
+    }
+
     /// Resolves the clip/content shape per-screen: pill on non-notch screens
     /// when dynamic island mode is active, standard notch shape otherwise.
     private var resolvedClipShape: AnyShape {
-        if isConnectivityHUDVisible {
-            if isDynamicIslandMode {
-                let radius: CGFloat = networkConnectivityManager.hudState == .noConnection ? 40 : 24
-                return AnyShape(DynamicIslandPillShape(cornerRadius: radius))
-            }
-            let bottomRadius: CGFloat = networkConnectivityManager.hudState == .noConnection ? 40 : 20
-            return AnyShape(
-                NotchShape(
-                    topCornerRadius: activeCornerRadiusInsets.closed.top,
-                    bottomCornerRadius: bottomRadius
-                )
-            )
-        }
         if let activeClosedRecordingSurfaceShape {
             return activeClosedRecordingSurfaceShape
         }
@@ -636,10 +680,8 @@ struct ContentView: View {
         (vm.notchState == .open || isHovering) && Defaults[.enableShadow]
     }
 
-    /// The notch's opaque black surface (plus the anti-gap fill above it) with
-    /// the notch shadow. Laid out in the same frame as the clipped content.
-    private var notchSilhouette: some View {
-        resolvedClipShape
+    private func notchBackgroundSilhouette(for shape: AnyShape) -> some View {
+        shape
             .fill(.black)
             .padding(.top, isIslandMode ? 0 : notchTopScreenBleedAmount)
             .overlay(alignment: .top) {
@@ -658,13 +700,10 @@ struct ContentView: View {
             )
     }
 
-    private var mainLayoutBase: some View {
+    private var regularNotchSurface: some View {
         NotchLayout()
             .frame(alignment: .top)
-            // Connectivity HUD metrics already describe the complete surface.
-            // Applying the regular closed-notch inset here makes that surface
-            // wider than both the root view and its NSWindow, clipping both sides.
-            .padding(.horizontal, isConnectivityHUDVisible ? 0 : notchHorizontalPadding)
+            .padding(.horizontal, notchHorizontalPadding)
             .padding([.horizontal, .bottom], vm.notchState == .open ? 12 : 0)
             .clipShape(resolvedClipShape)
             // Keep the anti-gap fill outside the clipped notch. The window sits
@@ -682,17 +721,89 @@ struct ContentView: View {
             // Shadowing the composited notch instead re-rendered all of its
             // content offscreen on every frame the content changed, which held
             // open/close animations to 60 Hz on a 120 Hz display.
-            .background { notchSilhouette }
+            .background { notchBackgroundSilhouette(for: resolvedClipShape) }
             // Extra horizontal inset for Dynamic Island mode so the shadow
             // is not clipped by the outer frame constraint
             .padding(.horizontal, isIslandMode ? dynamicIslandShadowInset : 0)
             .padding(.bottom, isIslandMode ? dynamicIslandShadowInset : 0)
             .padding(.top, pillTopOffset)
-            .accessibilityIdentifier("AtollNotch")
+            .contentShape(resolvedClipShape)
+            .opacity(isConnectivityHUDVisible ? 0 : 1)
+            .allowsHitTesting(!isConnectivityHUDVisible)
+            .accessibilityHidden(isConnectivityHUDVisible)
+            .frame(height: isConnectivityHUDVisible ? 0 : nil, alignment: .top)
+    }
+
+    private var connectivityHUDSurface: some View {
+        let shape = connectivityHUDClipShape
+        return NetworkConnectivityHUD(
+            state: networkConnectivityManager.hudState,
+            closedNotchSize: vm.closedNotchSize,
+            effectiveClosedNotchHeight: vm.effectiveClosedNotchHeight
+        )
+        .clipShape(shape)
+        .padding(.top, isIslandMode ? 0 : notchTopScreenBleedAmount)
+        .overlay(alignment: .top) {
+            if !isIslandMode {
+                Rectangle()
+                    .fill(.black)
+                    .frame(height: notchTopScreenBleedAmount)
+            }
+        }
+        .background { notchBackgroundSilhouette(for: shape) }
+        .padding(.horizontal, isIslandMode ? dynamicIslandShadowInset : 0)
+        .padding(.top, pillTopOffset)
+        .contentShape(shape)
+        .allowsHitTesting(isConnectivityHUDVisible)
+    }
+
+    private var mainLayoutBase: some View {
+        ZStack(alignment: .top) {
+            regularNotchSurface
+
+            // Keep the connectivity HUD on its own clipped surface so exit
+            // transitions stay intact rather than getting sliced by the
+            // smaller closed notch clip shape underneath. Resetting identity
+            // when `canAnimateConnectivityHUD` flips false also aborts any
+            // already in-flight exit animation immediately on open/fullscreen/lock.
+            ZStack(alignment: .top) {
+                ZStack(alignment: .top) {
+                    if isConnectivityHUDVisible {
+                        connectivityHUDSurface
+                            .onAppear {
+                                isConnectivityHUDMounted = true
+                            }
+                            .onDisappear {
+                                isConnectivityHUDMounted = false
+                                isConnectivityHUDExiting = false
+                            }
+                            .transition(connectivityHUDTransition)
+                    }
+                }
+                .id(canAnimateConnectivityHUD)
+                .transition(.identity)
+            }
+            .transaction { transaction in
+                if !canAnimateConnectivityHUD {
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+            }
+        }
+        .accessibilityIdentifier("AtollNotch")
     }
 
     private var configuredMainLayout: some View {
         let speed = notchAnimationSpeed.isFinite ? min(max(notchAnimationSpeed, 1), 2) : 1
+        let connectivityAnimation: Animation? = {
+            guard canAnimateConnectivityHUD else { return nil }
+            if reduceMotion {
+                return .easeOut(duration: 0.15)
+            }
+            return isConnectivityHUDVisible
+                ? .spring(response: 0.36, dampingFraction: 0.86, blendDuration: 0).speed(speed)
+                : .spring(response: 0.34, dampingFraction: 0.92, blendDuration: 0).speed(speed)
+        }()
         return mainLayoutBase
             .conditionalModifier(!useModernCloseAnimation) { view in
                 let hoverAnimation = reduceMotion ? Animation.easeOut(duration: 0.15) : Animation.bouncy.speed(1.2 * speed)
@@ -715,7 +826,6 @@ struct ContentView: View {
             }
             .conditionalModifier(interactionsEnabled) { view in
                 view
-                    .contentShape(resolvedClipShape)
                     .onHover { hovering in
                         handleHover(hovering)
                     }
@@ -757,11 +867,27 @@ struct ContentView: View {
                 ? -(vm.closedNotchSize.height + pillTopOffset + currentShadowPadding + 10)
                 : 0
             )
+            .animation(connectivityAnimation, value: connectivityHUDPresentation)
             // Gathered wings: the whole surface moves so its middle stays on
             // the notch. Applied after the interaction modifiers, like the
             // offset above, so the hover and tap shape moves with it.
             .offset(x: closedSurfaceOffset)
-            .animation(.smooth(duration: 0.25), value: closedSurfaceOffset)
+            .animation(
+                (isConnectivityHUDVisible || isConnectivityHUDExiting || reduceMotion) ? nil : .smooth(duration: 0.25),
+                value: closedSurfaceOffset
+            )
+            .onReceive(networkConnectivityManager.$hudState) { newState in
+                if isConnectivityHUDMounted && isConnectivityHUDVisible && !newState.isVisible && canAnimateConnectivityHUD {
+                    isConnectivityHUDExiting = true
+                } else if newState.isVisible || !canAnimateConnectivityHUD {
+                    isConnectivityHUDExiting = false
+                }
+            }
+            .onChange(of: canAnimateConnectivityHUD) { _, allowed in
+                if !allowed {
+                    isConnectivityHUDExiting = false
+                }
+            }
             .onAppear(perform: {
                 if coordinator.firstLaunch && !isConnectivityHUDVisible {
                     // Single open during first launch; closeHello() handles the timed close.
@@ -869,15 +995,17 @@ struct ContentView: View {
     }
 
     private var rootBodyView: some View {
-        ZStack(alignment: .top) {
+        let frameSize = rootFrameSize
+        return ZStack(alignment: .top) {
             configuredMainLayout
         }
         .frame(
-            maxWidth: (dynamicNotchSize.width + (vm.notchState == .open ? 24 : 0) + (isDynamicIslandMode ? dynamicIslandShadowInset * 2 : 0)).rounded(),
-            maxHeight: (dynamicNotchSize.height + (vm.notchState == .open ? 12 : 0) + (isIslandMode ? 0 : notchTopScreenBleedAmount) + (isDynamicIslandMode ? dynamicIslandTopOffset + dynamicIslandShadowInset * 2 : currentShadowPadding)).rounded(),
+            maxWidth: (frameSize.width + (isDynamicIslandMode ? dynamicIslandShadowInset * 2 : 0)).rounded(),
+            maxHeight: (frameSize.height + (vm.notchState == .open ? 12 : 0) + (isIslandMode ? 0 : notchTopScreenBleedAmount) + (isDynamicIslandMode ? dynamicIslandTopOffset + dynamicIslandShadowInset * 2 : currentShadowPadding)).rounded(),
             alignment: .top
         )
         .animation(nil, value: vm.notchState)
+        .animation(nil, value: connectivityHUDPresentation)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environmentObject(privacyManager)
         .background(dragDetector)
@@ -1109,7 +1237,7 @@ struct ContentView: View {
                   isNotchClosed: vm.notchState == .closed,
                   isHiddenOnClosed: vm.hideOnClosed,
                   isIslandMode: isIslandMode,
-                  isConnectivityHUDVisible: isConnectivityHUDVisible,
+                  isConnectivityHUDVisible: isConnectivityHUDVisible || isConnectivityHUDExiting,
                   isSneakPeekVisible: isSneakPeekVisibleOnCurrentScreen,
                   isExpansionVisible: isCurrentScreenExpansionVisible
               ),
@@ -1179,13 +1307,7 @@ struct ContentView: View {
       func NotchLayout() -> some View {
           VStack(alignment: .leading) {
               VStack(alignment: .leading) {
-                  if isConnectivityHUDVisible {
-                      NetworkConnectivityHUD(
-                          state: networkConnectivityManager.hudState,
-                          closedNotchSize: vm.closedNotchSize,
-                          effectiveClosedNotchHeight: vm.effectiveClosedNotchHeight
-                      )
-                  } else if coordinator.firstLaunch {
+                  if coordinator.firstLaunch && !isConnectivityHUDVisible {
                       Spacer()
                       HelloAnimation().frame(width: 200, height: 80).onAppear(perform: {
                           vm.closeHello()
@@ -1408,9 +1530,9 @@ struct ContentView: View {
               // content still lays out at its own width and the notch's clip
               // shape trims the wings, so nothing inside has to know.
               .frame(width: closedActivityPlacement == .retracted ? retractedClosedContentWidth : nil)
-              .animation(.smooth(duration: 0.25), value: closedActivityPlacement)
+              .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: closedActivityPlacement)
               .pinnedLyrics(isVisible: pinnedLyricsVisible,
-                  isContentHidden: isSneakPeekVisibleOnCurrentScreen || isConnectivityHUDVisible)
+                  isContentHidden: isSneakPeekVisibleOnCurrentScreen || isConnectivityHUDVisible || isConnectivityHUDExiting)
               .zIndex(2)
               
               ZStack {
@@ -2338,6 +2460,8 @@ struct ContentView: View {
         clearMusicControlVisibilityDeadline()
         musicControlSuppressionTask?.cancel()
         isHoveringClosedMusicWaveformControl = false
+        isConnectivityHUDExiting = false
+        isConnectivityHUDMounted = false
     }
 
     private func startHiddenEdgeHoverPolling() {
