@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Timer:** The Timer tab is only as tall as its presets need, without the empty band under them.
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
 - **Notch:** The collapsed calendar date stays on one line in languages where it is longer, such as French, and the HUD label shrinks slightly before it is cut off. (#976)
+- **Settings:** The "Closed notch / pill width" row stays on one line while you drag its slider, instead of jumping between one and two. (#1030)
 - **LLM Usage:** Antigravity usage loads again with versions that keep the language server's token in a file instead of passing it on the command line. (#995)
 
 ## [3.0.1] - 2026-11-30
