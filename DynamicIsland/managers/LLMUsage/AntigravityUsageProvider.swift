@@ -90,7 +90,7 @@ struct AntigravityUsageProvider: UsageProvider {
     /// from a background refresh.
     private static func hasSavedLogin() async -> Bool {
         await run(URL(fileURLWithPath: "/usr/bin/security"),
-                  arguments: ["find-generic-password", "-s", "gemini"], timeout: 3) != nil
+                  arguments: ["find-generic-password", "-a", "antigravity-unified", "-s", "gemini"], timeout: 3) != nil
     }
 
     func fetchFromCLI(executable: URL, now: Date, timeout: TimeInterval = 15) async -> UsageSnapshot? {

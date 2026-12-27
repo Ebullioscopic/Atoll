@@ -112,7 +112,13 @@ final class AntigravityUsageTests: XCTestCase {
 
     func testCLILeavingAHelperRunningDoesNotBlock() async throws {
         let started = Date()
-        let cli = try writeCLI("sleep 20 &\ncat <<'JSON'\n\(cliUsage)\nJSON")
+        let pidFile = directory.appendingPathComponent("helper.pid")
+        defer {
+            if let pid = (try? String(contentsOf: pidFile, encoding: .utf8)).flatMap({ Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }) {
+                kill(pid, SIGKILL)
+            }
+        }
+        let cli = try writeCLI("sleep 20 &\necho $! > '\(pidFile.path)'\ncat <<'JSON'\n\(cliUsage)\nJSON")
         let snapshot = await AntigravityUsageProvider().fetchFromCLI(executable: cli, now: Date())
         XCTAssertNotNil(snapshot)
         XCTAssertLessThan(Date().timeIntervalSince(started), 10)
