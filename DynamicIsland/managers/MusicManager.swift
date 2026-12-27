@@ -1617,6 +1617,8 @@ class MusicManager: ObservableObject {
         let minimalisticEnabled = Defaults[.enableMinimalisticUI]
 
         guard !isAdvertisement, standardControlsEnabled || minimalisticEnabled else { return }
+        // The song's name is on the screen already, beside its lyrics.
+        guard !LockScreenLyricsWindowManager.isCoveringScreen else { return }
 
         if isPlaying && Defaults[.enableSneakPeek] {
             if Defaults[.sneakPeekStyles] == .standard {

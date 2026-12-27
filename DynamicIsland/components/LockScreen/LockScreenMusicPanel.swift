@@ -628,6 +628,8 @@ struct LockScreenMusicPanel: View {
     }
 
     private func toggleExpanded() {
+        if !isExpanded, LockScreenLyricsWindowManager.shared.open() { return }
+
         let newState = !isExpanded
         suspendParallaxInteraction()
         withAnimation(.easeInOut(duration: 0.28)) {

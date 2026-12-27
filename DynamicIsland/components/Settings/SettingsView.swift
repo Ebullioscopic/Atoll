@@ -429,6 +429,7 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .lockScreen, title: "Show panel border", keywords: ["panel border"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show panel border"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Always show volume control", keywords: ["volume", "slider", "lock screen", "media output", "accessibility"], highlightID: SettingsTab.lockScreen.highlightID(for: "Always show volume control"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Open player with large album art", keywords: ["expanded", "large album art", "artwork"], highlightID: SettingsTab.lockScreen.highlightID(for: "Open player with large album art"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Full-screen lyrics", keywords: ["lyrics", "full screen", "karaoke"], highlightID: SettingsTab.lockScreen.highlightID(for: "Full-screen lyrics"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Enable media panel blur", keywords: ["blur", "media panel"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable media panel blur"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen timer", keywords: ["timer widget", "lock screen timer"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen timer"), lockScreenSection: .widgets),
         SettingsSearchEntry(tab: .lockScreen, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer surface"), lockScreenSection: .widgets),
@@ -5964,6 +5965,7 @@ struct LockScreenSettings: View {
     @Default(.lockScreenTimerGlassCustomizationMode) private var lockScreenTimerGlassCustomizationMode
     @Default(.lockScreenTimerWidgetUsesBlur) private var timerGlassModeIsGlass
     @Default(.enableLockScreenMediaWidget) private var enableLockScreenMediaWidget
+    @Default(.enableLyrics) private var enableLyrics
     @Default(.lockScreenMusicFullscreenArtworkEnabled) private var lockScreenMusicFullscreenArtworkEnabled
     @Default(.enableLockScreenTimerWidget) private var enableLockScreenTimerWidget
     @Default(.enableLockScreenWeatherWidget) private var enableLockScreenWeatherWidget
@@ -6366,6 +6368,21 @@ struct LockScreenSettings: View {
                 }
                 .disabled(!showStandardMediaControls)
                 .opacity(showStandardMediaControls ? 1 : 0.5)
+
+                Section {
+                    Defaults.Toggle(key: .lockScreenFullscreenLyrics) {
+                        Text("Full-screen lyrics")
+                    }
+                    .settingsHighlight(id: highlightID("Full-screen lyrics"))
+                    .disabled(!showStandardMediaControls || !enableLockScreenMediaWidget || !enableLyrics)
+                    if !enableLyrics {
+                        Text("Turn on Enable lyrics in Media settings to use this.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    Text("Fills the lock screen with the lyrics while a song that has timed ones is playing. Click anywhere to get back to the lock screen, and the album art to return to the lyrics.")
+                }
 
                 Section {
                     Defaults.Toggle(key: .enableLockScreenTimerWidget) {
