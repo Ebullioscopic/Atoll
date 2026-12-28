@@ -183,10 +183,17 @@ struct AntigravityUsageProvider: UsageProvider {
     }
 
     private func fetchUserStatusInfo(endpoint: LSEndpoint) async -> UserStatusInfo {
-        guard let statusData = try? await callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: endpoint.csrf, method: "GetUserStatus") else {
+        do {
+            guard let statusData = try await withTimeout(seconds: 3, operation: {
+                try await self.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: endpoint.csrf, method: "GetUserStatus")
+            }) else {
+                return UserStatusInfo()
+            }
+            return Self.parseUserStatusInfo(from: statusData)
+        } catch {
+            Self.log.info("Antigravity user status unavailable: \(String(describing: error), privacy: .public)")
             return UserStatusInfo()
         }
-        return Self.parseUserStatusInfo(from: statusData)
     }
 
     static func parseUserStatusInfo(from statusData: Data) -> UserStatusInfo {
