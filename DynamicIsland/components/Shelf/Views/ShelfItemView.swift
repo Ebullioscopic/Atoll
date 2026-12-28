@@ -389,6 +389,10 @@ private struct DraggableClickHandler<Content: View>: NSViewRepresentable {
             return super.hitTest(point)
         }
 
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
+
         override func rightMouseDown(with event: NSEvent) {
             onRightClick?(event, self)
         }

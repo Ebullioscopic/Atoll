@@ -25,22 +25,40 @@ import AppKit
 
 private struct ShelfBackgroundClickCatcher: NSViewRepresentable {
     let onClick: () -> Void
+    let onPasteCommand: () -> Void
 
     func makeNSView(context: Context) -> BackgroundClickView {
         let view = BackgroundClickView()
         view.onClick = onClick
+        view.onPasteCommand = onPasteCommand
         return view
     }
 
     func updateNSView(_ nsView: BackgroundClickView, context: Context) {
         nsView.onClick = onClick
+        nsView.onPasteCommand = onPasteCommand
     }
 
     final class BackgroundClickView: NSView {
         var onClick: (() -> Void)?
+        var onPasteCommand: (() -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
 
         override func mouseUp(with event: NSEvent) {
             onClick?()
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" else {
+                return false
+            }
+            guard window != nil else { return false }
+            onPasteCommand?()
+            return true
         }
     }
 }
@@ -57,6 +75,7 @@ struct ShelfView: View {
     @StateObject private var quickLookService = QuickLookService()
     @State private var autoCloseToken = UUID()
     @State private var viewportSize: CGSize = .zero
+    @State private var isPasteHover = false
     private let spacing: CGFloat = 8
 
     var body: some View {
@@ -65,9 +84,6 @@ struct ShelfView: View {
                 .aspectRatio(1, contentMode: .fit)
                 .environmentObject(vm)
             panel
-                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
-                    handleDrop(providers: providers)
-                }
         }
         // Bind Quick Look to shelf selection. Skipped mid-marquee so a sweep
         // doesn't spawn a resolve Task per intermediate selection.
@@ -84,13 +100,6 @@ struct ShelfView: View {
         .quickLookPresenter(using: quickLookService)
     }
 
-    private func handleDrop(providers: [NSItemProvider]) -> Bool {
-        guard !selection.isDragging, !selection.isMarqueeSelecting else { return false }
-        vm.dropEvent = true
-        ShelfStateViewModel.shared.load(providers)
-        return true
-    }
-    
     private func updateQuickLookSelection() {
         guard quickLookService.isQuickLookOpen && !selection.selectedIDs.isEmpty else { return }
 
@@ -131,13 +140,46 @@ struct ShelfView: View {
                     // Covers the ring between the padded content and the panel
                     // edge, plus the whole panel when the shelf is empty. The
                     // marquee overlay only spans the ScrollView's content.
-                    ShelfBackgroundClickCatcher {
-                        guard !selection.isDragging, !selection.isMarqueeSelecting else { return }
-                        selection.clear()
-                    }
+                    ShelfBackgroundClickCatcher(
+                        onClick: {
+                            guard !selection.isDragging, !selection.isMarqueeSelecting else { return }
+                            selection.clear()
+                        },
+                        onPasteCommand: {
+                            _ = ShelfStateViewModel.shared.pasteFromClipboard()
+                        }
+                    )
 
                     content
                         .padding()
+
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Button {
+                                _ = ShelfStateViewModel.shared.pasteFromClipboard()
+                            } label: {
+                                Image(systemName: "doc.on.clipboard")
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(width: 13, height: 13)
+                                    .padding(7)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .fill(isPasteHover ? Color(.windowBackgroundColor).opacity(0.14) : Color.clear)
+                                    )
+                                    .foregroundColor(isPasteHover ? .accentColor : .gray)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .onHover { hovering in
+                                isPasteHover = hovering
+                            }
+                            .help(String(localized: "Paste from Clipboard (⌘V)"))
+                            .padding(.trailing, 8)
+                            .padding(.top, 8)
+                        }
+                        Spacer()
+                    }
                 }
             }
             .transaction { transaction in
@@ -204,9 +246,6 @@ struct ShelfView: View {
                     }
                 )
                 .onPreferenceChange(ShelfViewportSizeKey.self) { viewportSize = $0 }
-                .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data], isTargeted: $vm.dragDetectorTargeting) { providers in
-                    handleDrop(providers: providers)
-                }
             }
         }
         .onAppear {

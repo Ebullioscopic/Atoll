@@ -25,6 +25,121 @@ import Foundation
 import UniformTypeIdentifiers
 
 struct ShelfDropService {
+    struct PasteboardPayload: Sendable {
+        let fileURLs: [URL]
+        let imagePNGData: Data?
+        let webURL: URL?
+        let text: String?
+
+        var isEmpty: Bool {
+            fileURLs.isEmpty && imagePNGData == nil && webURL == nil && (text?.isEmpty ?? true)
+        }
+
+        static let draggedTypes: [NSPasteboard.PasteboardType] = [
+            .fileURL,
+            .URL,
+            .png,
+            .tiff,
+            .string,
+            NSPasteboard.PasteboardType("NSFilenamesPboardType"),
+            NSPasteboard.PasteboardType("public.image")
+        ]
+
+        @MainActor
+        static func extract(from pasteboard: NSPasteboard) -> PasteboardPayload {
+            var fileURLs = (pasteboard.readObjects(
+                forClasses: [NSURL.self],
+                options: [.urlReadingFileURLsOnly: true]
+            ) as? [URL])?.map(\.standardizedFileURL) ?? []
+
+            if fileURLs.isEmpty,
+               let items = pasteboard.pasteboardItems {
+                fileURLs = items.compactMap { item in
+                    guard let str = item.string(forType: .fileURL),
+                          let url = URL(string: str) else { return nil }
+                    return url.isFileURL ? url.standardizedFileURL : nil
+                }
+            }
+
+            if fileURLs.isEmpty,
+               let paths = pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] {
+                fileURLs = paths.map { URL(fileURLWithPath: $0).standardizedFileURL }
+            }
+
+            if !fileURLs.isEmpty {
+                return PasteboardPayload(fileURLs: fileURLs, imagePNGData: nil, webURL: nil, text: nil)
+            }
+
+            if let pngData = extractPNGData(from: pasteboard) {
+                return PasteboardPayload(fileURLs: [], imagePNGData: pngData, webURL: nil, text: nil)
+            }
+
+            if let url = NSURL(from: pasteboard) as URL?, let scheme = url.scheme?.lowercased(), !scheme.isEmpty {
+                if url.isFileURL {
+                    return PasteboardPayload(fileURLs: [url.standardizedFileURL], imagePNGData: nil, webURL: nil, text: nil)
+                }
+                return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURL: url, text: nil)
+            }
+
+            if let text = pasteboard.string(forType: .string), !text.isEmpty {
+                if let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                   let scheme = url.scheme?.lowercased(),
+                   scheme == "http" || scheme == "https" {
+                    return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURL: url, text: nil)
+                }
+                return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURL: nil, text: text)
+            }
+
+            return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURL: nil, text: nil)
+        }
+
+        @MainActor
+        private static func extractPNGData(from pasteboard: NSPasteboard) -> Data? {
+            if let pngData = pasteboard.data(forType: .png), !pngData.isEmpty {
+                return pngData
+            }
+            if let tiffData = pasteboard.data(forType: .tiff),
+               let bitmap = NSBitmapImageRep(data: tiffData),
+               let pngData = bitmap.representation(using: .png, properties: [:]) {
+                return pngData
+            }
+            if let image = NSImage(pasteboard: pasteboard),
+               let tiffData = image.tiffRepresentation,
+               let bitmap = NSBitmapImageRep(data: tiffData),
+               let pngData = bitmap.representation(using: .png, properties: [:]) {
+                return pngData
+            }
+            return nil
+        }
+    }
+
+    static func items(from payload: PasteboardPayload) async -> [ShelfItem] {
+        if !payload.fileURLs.isEmpty {
+            return await items(from: payload.fileURLs)
+        }
+        if let pngData = payload.imagePNGData {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let filename = "Screenshot-\(formatter.string(from: Date())).png"
+            guard let tempURL = await TemporaryFileStorageService.shared.createTempFile(
+                for: .data(pngData, suggestedName: filename)
+            ) else {
+                return []
+            }
+            if let item = await fileItem(for: tempURL, isTemporary: true) {
+                return [item]
+            }
+            return []
+        }
+        if let webURL = payload.webURL {
+            return [await ShelfItem(kind: .link(url: webURL), isTemporary: false)]
+        }
+        if let text = payload.text, !text.isEmpty {
+            return [await ShelfItem(kind: .text(string: text), isTemporary: false)]
+        }
+        return []
+    }
+
     static func items(from providers: [NSItemProvider]) async -> [ShelfItem] {
         var results: [ShelfItem] = []
 
@@ -101,5 +216,43 @@ struct ShelfDropService {
 
     private static func createBookmark(for url: URL) -> Data? {
         return (try? Bookmark(url: url))?.data
+    }
+}
+
+/// Tracks the active Quick Share drop target view per notch window so the
+/// root AppKit `NSHostingView` can route drags deterministically on macOS 27
+/// without competing SwiftUI `.onDrop` handlers.
+@MainActor
+final class NotchQuickShareDropRegistry {
+    static let shared = NotchQuickShareDropRegistry()
+
+    struct Entry {
+        weak var view: NSView?
+        var onDrop: (ShelfDropService.PasteboardPayload) -> Void
+    }
+
+    private var entries: [ObjectIdentifier: Entry] = [:]
+
+    func register(view: NSView, onDrop: @escaping (ShelfDropService.PasteboardPayload) -> Void) {
+        guard let window = view.window else { return }
+        entries[ObjectIdentifier(window)] = Entry(view: view, onDrop: onDrop)
+    }
+
+    func unregister(view: NSView) {
+        entries = entries.filter { _, entry in
+            guard let existing = entry.view else { return false }
+            return existing !== view
+        }
+    }
+
+    func matchingEntry(in window: NSWindow, windowPoint: NSPoint) -> Entry? {
+        guard let entry = entries[ObjectIdentifier(window)],
+              let view = entry.view,
+              view.window === window,
+              !view.isHiddenOrHasHiddenAncestor else {
+            return nil
+        }
+        let local = view.convert(windowPoint, from: nil)
+        return view.bounds.contains(local) ? entry : nil
     }
 }

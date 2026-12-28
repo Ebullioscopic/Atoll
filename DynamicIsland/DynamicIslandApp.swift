@@ -23,6 +23,7 @@ import KeyboardShortcuts
 import Sparkle
 import SwiftUI
 import SkyLightWindow
+import os
 
 @main
 struct DynamicNotchApp: App {
@@ -87,9 +88,118 @@ struct DynamicNotchApp: App {
     }
 }
 
+private let notchDropLog = os.Logger(subsystem: "com.atoll.DynamicIsland", category: "NotchDrop")
+
 final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            registerForDraggedTypes(ShelfDropService.PasteboardPayload.draggedTypes)
+        }
+    }
+
+    private var notchViewModel: DynamicIslandViewModel? {
+        (window as? DynamicIslandWindow)?.notchViewModel
+    }
+
+    private func updateDropTargeting(for sender: NSDraggingInfo) -> NSDragOperation {
+        guard let window, let vm = notchViewModel else { return [] }
+        guard !LockScreenManager.shared.isLocked else { return [] }
+
+        let point = sender.draggingLocation
+
+        if vm.notchState == .closed {
+            guard Defaults[.dynamicShelf] && !Defaults[.enableMinimalisticUI] else { return [] }
+            vm.dropZoneTargeting = false
+            vm.dragDetectorTargeting = true
+            return .copy
+        }
+
+        if DynamicIslandViewCoordinator.shared.currentView != .shelf {
+            guard Defaults[.dynamicShelf] && !Defaults[.enableMinimalisticUI] else { return [] }
+            DynamicIslandViewCoordinator.shared.currentView = .shelf
+            vm.dropZoneTargeting = false
+            vm.dragDetectorTargeting = true
+            return .copy
+        }
+
+        if NotchQuickShareDropRegistry.shared.matchingEntry(in: window, windowPoint: point) != nil {
+            vm.dropZoneTargeting = true
+            vm.dragDetectorTargeting = false
+            return .copy
+        }
+
+        if !ShelfSelectionModel.shared.isDragging && !ShelfSelectionModel.shared.isMarqueeSelecting {
+            vm.dropZoneTargeting = false
+            vm.dragDetectorTargeting = true
+            return .copy
+        }
+
+        vm.dropZoneTargeting = false
+        vm.dragDetectorTargeting = false
+        return []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let op = updateDropTargeting(for: sender)
+        notchDropLog.debug("NotchDrop draggingEntered op=\(op.rawValue, privacy: .public)")
+        return op
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        updateDropTargeting(for: sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        guard let vm = notchViewModel else { return }
+        vm.dropZoneTargeting = false
+        vm.dragDetectorTargeting = false
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        true
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let window, let vm = notchViewModel else { return false }
+        let point = sender.draggingLocation
+        let payload = ShelfDropService.PasteboardPayload.extract(from: sender.draggingPasteboard)
+        let quickShareEntry = NotchQuickShareDropRegistry.shared.matchingEntry(in: window, windowPoint: point)
+
+        notchDropLog.debug("NotchDrop performDragOperation quickShare=\(quickShareEntry != nil, privacy: .public) files=\(payload.fileURLs.count, privacy: .public)")
+
+        guard !payload.isEmpty else {
+            vm.dropZoneTargeting = false
+            vm.dragDetectorTargeting = false
+            return false
+        }
+
+        if let quickShareEntry {
+            vm.dropEvent = true
+            vm.dropZoneTargeting = false
+            vm.dragDetectorTargeting = false
+            quickShareEntry.onDrop(payload)
+            return true
+        }
+
+        if vm.notchState == .open,
+           DynamicIslandViewCoordinator.shared.currentView == .shelf,
+           !ShelfSelectionModel.shared.isDragging,
+           !ShelfSelectionModel.shared.isMarqueeSelecting {
+            vm.dropEvent = true
+            vm.dropZoneTargeting = false
+            vm.dragDetectorTargeting = false
+            ShelfStateViewModel.shared.load(payload: payload)
+            return true
+        }
+
+        vm.dropZoneTargeting = false
+        vm.dragDetectorTargeting = false
+        return false
     }
 }
 
