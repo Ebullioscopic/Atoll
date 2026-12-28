@@ -668,50 +668,76 @@ struct StandaloneCalendarView: View {
         }
     }
 
+    private var headerTitle: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(rangeTitle)
+                .font(mode == .month ? .title3 : .subheadline)
+                .fontWeight(.semibold)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            // The shorter modes already name their months in the
+            // range, and the pane has no width to spare for a year
+            // that repeats it.
+            if mode == .month {
+                Text(yearTitle)
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                    .foregroundStyle(Color(white: 0.65))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+        }
+        .layoutPriority(1)
+    }
+
+    private var pagingControls: some View {
+        HStack(spacing: 2) {
+            Button { page(by: -1) } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 20, height: 22)
+            }
+            .buttonStyle(.plain)
+
+            Button { page(by: 1) } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 20, height: 22)
+            }
+            .buttonStyle(.plain)
+        }
+        .foregroundStyle(.white)
+    }
+
     private var leftPickerPane: some View {
         GeometryReader { geometry in
-            let pickerViewportHeight = max(96, geometry.size.height - 56)
+            // When the picker pane is narrow (for example while the camera
+            // mirror shares the notch), placing the range title, mode picker
+            // and paging chevrons on one line squeezes the title down to a few
+            // characters (e.g. "12..." or "Dec..."). Stack the mode picker onto
+            // a compact second row below the title so both remain legible.
+            let usesCompactHeader = geometry.size.width < 260
+            let headerReserve: CGFloat = usesCompactHeader ? 76 : 56
+            let pickerViewportHeight = max(usesCompactHeader ? 74 : 96, geometry.size.height - headerReserve)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 8) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(rangeTitle)
-                            .font(mode == .month ? .title3 : .subheadline)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        // The shorter modes already name their months in the
-                        // range, and the pane has no width to spare for a year
-                        // that repeats it.
-                        if mode == .month {
-                            Text(yearTitle)
-                                .font(.subheadline)
-                                .fontWeight(.medium)
-                                .foregroundStyle(Color(white: 0.65))
+            VStack(alignment: .leading, spacing: usesCompactHeader ? 6 : 10) {
+                if usesCompactHeader {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .center, spacing: 6) {
+                            headerTitle
+                            Spacer(minLength: 4)
+                            pagingControls
                         }
+                        modePicker
                     }
-                    .layoutPriority(1)
-
-                    Spacer(minLength: 4)
-
-                    modePicker
-
-                    HStack(spacing: 2) {
-                        Button { page(by: -1) } label: {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 11, weight: .bold))
-                                .frame(width: 20, height: 22)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button { page(by: 1) } label: {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .bold))
-                                .frame(width: 20, height: 22)
-                        }
-                        .buttonStyle(.plain)
+                } else {
+                    HStack(alignment: .center, spacing: 8) {
+                        headerTitle
+                        Spacer(minLength: 4)
+                        modePicker
+                        pagingControls
                     }
-                    .foregroundStyle(.white)
                 }
 
                 VStack(spacing: 6) {
