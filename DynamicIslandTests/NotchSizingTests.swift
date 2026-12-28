@@ -166,3 +166,21 @@ final class NotchSizingTests: XCTestCase {
         ))
     }
 }
+
+final class ForkUpdateChannelTests: XCTestCase {
+    private let forkFeed = "https://raw.githubusercontent.com/iuin8/Atoll/update-channel/Updates/appcast.xml"
+
+    func testForkIsTheOnlyAvailableChannelAndDefault() {
+        XCTAssertEqual(UpdateChannel.availableChannels, [.fork])
+        XCTAssertEqual(UpdateChannel.buildChannel, .fork)
+        XCTAssertEqual(Defaults.Keys.updateChannel.defaultValue, .fork)
+    }
+
+    func testEveryChannelValueResolvesToTheForkOwnedFeed() {
+        XCTAssertEqual(UpdateChannel.fork.feedURL.absoluteString, forkFeed)
+        for channel in UpdateChannel.allCases {
+            XCTAssertEqual(channel.feedURL.absoluteString, forkFeed, "legacy saved channel \(channel) must not reach upstream")
+            XCTAssertFalse(channel.feedURL.absoluteString.contains("Ebullioscopic"), "upstream feed leaked for \(channel)")
+        }
+    }
+}

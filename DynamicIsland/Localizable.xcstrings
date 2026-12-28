@@ -101767,6 +101767,23 @@
           }
         }
       }
+    },
+    "Updates published from the iuin8/Atoll fork" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来自 iuin8/Atoll fork 的更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "來自 iuin8/Atoll fork 的更新"
+          }
+        }
+      }
     }
   },
   "version" : "1.2"

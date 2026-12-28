@@ -1053,7 +1053,7 @@ enum LockScreenLiveActivityIconStyle: String, Defaults.Serializable {
 
 extension Defaults.Keys {
         // MARK: General
-    static let updateChannel = Key<UpdateChannel>("updateChannel", default: .stable)
+    static let updateChannel = Key<UpdateChannel>("updateChannel", default: .fork)
     static let logLevel = Key<LogLevel>("logLevel", default: .none)
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
