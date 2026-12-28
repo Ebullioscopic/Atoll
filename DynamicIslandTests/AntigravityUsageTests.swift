@@ -63,4 +63,39 @@ final class AntigravityUsageTests: XCTestCase {
         try writeManifest(port: 62600, token: "")
         XCTAssertNil(discover(command, listening: [62600]))
     }
+
+    func testParsesUserStatusEmailPlanAndModelIds() throws {
+        let json = """
+        {
+          "userStatus": {
+            "email": " user@example.com ",
+            "userTier": { "name": "Google AI Ultra" },
+            "planStatus": { "planInfo": { "planName": "Pro" } },
+            "cascadeModelConfigData": {
+              "clientModelConfigs": [
+                { "modelOrAlias": { "model": "MODEL_PLACEHOLDER_M1" }, "modelId": "gemini-3.7-flash-high" }
+              ]
+            }
+          }
+        }
+        """
+        let info = AntigravityUsageProvider.parseUserStatusInfo(from: Data(json.utf8))
+        XCTAssertEqual(info.email, "user@example.com")
+        XCTAssertEqual(info.plan, "Google AI Ultra")
+        XCTAssertEqual(info.modelIds, ["MODEL_PLACEHOLDER_M1": "gemini-3.7-flash-high"])
+    }
+
+    func testParseUserStatusFallsBackToPlanInfoWhenTierNameMissing() throws {
+        let json = """
+        {
+          "userStatus": {
+            "email": "dev@example.com",
+            "planStatus": { "planInfo": { "planName": "Pro" } }
+          }
+        }
+        """
+        let info = AntigravityUsageProvider.parseUserStatusInfo(from: Data(json.utf8))
+        XCTAssertEqual(info.email, "dev@example.com")
+        XCTAssertEqual(info.plan, "Pro")
+    }
 }

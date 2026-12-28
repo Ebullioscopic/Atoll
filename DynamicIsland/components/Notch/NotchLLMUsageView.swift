@@ -55,17 +55,29 @@ struct NotchLLMUsageView: View {
                     .font(.headline)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .layoutPriority(1)
-                // Subscription plan badge (e.g. "Max 5x"). Only set for Claude; nil elsewhere.
-                if case .success(let snap) = manager.results[provider] ?? .loading, let plan = snap.plan {
-                    Text(plan)
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(.white.opacity(0.12), in: Capsule())
-                        .foregroundStyle(.secondary)
+                    .layoutPriority(2)
+                if case .success(let snap) = manager.results[provider] ?? .loading {
+                    if let plan = snap.plan {
+                        Text(plan)
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(.white.opacity(0.12), in: Capsule())
+                            .foregroundStyle(.secondary)
+                            .layoutPriority(1)
+                    }
+                    if let account = snap.account {
+                        Text(account)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .help(account)
+                    }
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 if provider == .antigravity {
                     Picker("", selection: $antigravityPool) {
                         Text("Gemini").tag(AntigravityPool.gemini)
