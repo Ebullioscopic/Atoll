@@ -14,7 +14,11 @@
   ```
 
   脚本会：Release 构建（注入 `MARKETING_VERSION`=`$VERSION`、`CURRENT_PROJECT_VERSION`=`$BUILD`）→ Apple Development 签名 → zip → Sparkle `generate_appcast --ed-key-file` 生成强签名 appcast → 在 `iuin8/Atoll` 创建/更新 prerelease（zip + appcast）→ 更新 `update-channel` 分支的 `Updates/appcast.xml`。
-- **当前首个 fork release**：`v3.2.0-fork.1`（build `20261228001`，zip 资产 `Atoll-3.2.0-fork.1.zip`），appcast 位于 `iuin8/Atoll` 的 `update-channel` 分支。
+- **当前首个 fork release**：`v3.2.0-fork.1`（build `20261228001`，zip 资产 `Atoll-3.2.0-fork.1.zip`，提交 `e030087`），appcast 位于 `iuin8/Atoll` 的 `update-channel` 分支（当前提交 `1dd7573`）。
+  - Feed：<https://raw.githubusercontent.com/iuin8/Atoll/update-channel/Updates/appcast.xml>
+  - Release：<https://github.com/iuin8/Atoll/releases/tag/v3.2.0-fork.1>
+  - 已核对：远端 zip 长度 27,806,000 字节、EdDSA 签名用 fork 公钥验证通过、Release 下载 URL HTTP 200；构建产物 Info.plist 的 `SUFeedURL`/`SUPublicEDKey` 与 feed 一致。
+  - 注意：`/Applications/Atoll.app` 需要是 `3.2.0-fork.1` 或更新版本才会使用该 fork feed；旧的 3.1.0 构建仍编译为上游源，需替换/重装。
 - **注意**：
   - 本 fork 用 Apple Development 证书签名，不是官方 Developer ID/公证分发；本机自用更新可验证 EdDSA，其他机器若下载会受 Gatekeeper 影响。
   - 未来 iOS/其他桥接不需要；仅当前 macOS fork 使用。官方上游 GitHub Actions（`release.yml`）使用上游 secrets（APP_ID、Developer ID 证书、公证 API key、上游 Sparkle 私钥），在本 fork 不可直接运行；请用本脚本或另建 fork 专用 workflow。
