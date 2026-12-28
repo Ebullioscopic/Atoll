@@ -28,11 +28,11 @@ struct ShelfDropService {
     struct PasteboardPayload: Sendable {
         let fileURLs: [URL]
         let imagePNGData: Data?
-        let webURL: URL?
+        let webURLs: [URL]
         let text: String?
 
         var isEmpty: Bool {
-            fileURLs.isEmpty && imagePNGData == nil && webURL == nil && (text?.isEmpty ?? true)
+            fileURLs.isEmpty && imagePNGData == nil && webURLs.isEmpty && (text?.isEmpty ?? true)
         }
 
         static let draggedTypes: [NSPasteboard.PasteboardType] = [
@@ -67,30 +67,39 @@ struct ShelfDropService {
             }
 
             if !fileURLs.isEmpty {
-                return PasteboardPayload(fileURLs: fileURLs, imagePNGData: nil, webURL: nil, text: nil)
+                return PasteboardPayload(fileURLs: fileURLs, imagePNGData: nil, webURLs: [], text: nil)
             }
 
             if let pngData = extractPNGData(from: pasteboard) {
-                return PasteboardPayload(fileURLs: [], imagePNGData: pngData, webURL: nil, text: nil)
+                return PasteboardPayload(fileURLs: [], imagePNGData: pngData, webURLs: [], text: nil)
+            }
+
+            let allURLs = (pasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL]) ?? []
+            let webURLs = allURLs.filter { url in
+                guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return false }
+                return !url.isFileURL
+            }
+            if !webURLs.isEmpty {
+                return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURLs: webURLs, text: nil)
             }
 
             if let url = NSURL(from: pasteboard) as URL?, let scheme = url.scheme?.lowercased(), !scheme.isEmpty {
                 if url.isFileURL {
-                    return PasteboardPayload(fileURLs: [url.standardizedFileURL], imagePNGData: nil, webURL: nil, text: nil)
+                    return PasteboardPayload(fileURLs: [url.standardizedFileURL], imagePNGData: nil, webURLs: [], text: nil)
                 }
-                return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURL: url, text: nil)
+                return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURLs: [url], text: nil)
             }
 
             if let text = pasteboard.string(forType: .string), !text.isEmpty {
                 if let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
                    let scheme = url.scheme?.lowercased(),
                    scheme == "http" || scheme == "https" {
-                    return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURL: url, text: nil)
+                    return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURLs: [url], text: nil)
                 }
-                return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURL: nil, text: text)
+                return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURLs: [], text: text)
             }
 
-            return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURL: nil, text: nil)
+            return PasteboardPayload(fileURLs: [], imagePNGData: nil, webURLs: [], text: nil)
         }
 
         @MainActor
@@ -131,8 +140,12 @@ struct ShelfDropService {
             }
             return []
         }
-        if let webURL = payload.webURL {
-            return [await ShelfItem(kind: .link(url: webURL), isTemporary: false)]
+        if !payload.webURLs.isEmpty {
+            var linkItems: [ShelfItem] = []
+            for url in payload.webURLs {
+                linkItems.append(await ShelfItem(kind: .link(url: url), isTemporary: false))
+            }
+            return linkItems
         }
         if let text = payload.text, !text.isEmpty {
             return [await ShelfItem(kind: .text(string: text), isTemporary: false)]
