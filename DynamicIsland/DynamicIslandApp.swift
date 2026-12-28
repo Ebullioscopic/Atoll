@@ -976,6 +976,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.debouncedUpdateWindowSize()
         }.store(in: &cancellables)
 
+        // The extension tab height limit narrows the screen clamp live while
+        // an extension tab is showing. Both the toggle and the slider drive it.
+        let extensionTabHeightLimitPreferences: [AnyPublisher<Void, Never>] = [
+            Defaults.publisher(.extensionTabHeightLimitEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.extensionTabHeightLimit, options: []).map { _ in () }.eraseToAnyPublisher()
+        ]
+        Publishers.MergeMany(extensionTabHeightLimitPreferences)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard self?.coordinator.currentView == .extensionExperience else { return }
+                    self?.updateWindowSizeForTabSwitch()
+                }
+            }
+            .store(in: &cancellables)
+
         // The island's top margin is part of the window height on non-notch displays.
         Defaults.publisher(.dynamicIslandTopMargin, options: []).sink { [weak self] _ in
             self?.debouncedUpdateWindowSize()

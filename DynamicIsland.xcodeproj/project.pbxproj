@@ -1115,7 +1115,7 @@
 		};
 		7E288D102F1659EF0020C117 /* XCRemoteSwiftPackageReference "AtollExtensionKit" */ = {
 			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/Ebullioscopic/AtollExtensionKit";
+			repositoryURL = "https://github.com/iuin8/AtollExtensionKit";
 			requirement = {
 				branch = main;
 				kind = branch;
