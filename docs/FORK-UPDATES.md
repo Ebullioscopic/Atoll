@@ -18,7 +18,8 @@
   - Feed：<https://raw.githubusercontent.com/iuin8/Atoll/update-channel/Updates/appcast.xml>
   - Release：<https://github.com/iuin8/Atoll/releases/tag/v3.2.0-fork.1>
   - 已核对：远端 zip 长度 27,806,000 字节、EdDSA 签名用 fork 公钥验证通过、Release 下载 URL HTTP 200；构建产物 Info.plist 的 `SUFeedURL`/`SUPublicEDKey` 与 feed 一致。
-  - 注意：`/Applications/Atoll.app` 需要是 `3.2.0-fork.1` 或更新版本才会使用该 fork feed；旧的 3.1.0 构建仍编译为上游源，需替换/重装。
+  - 本机已安装 `3.2.0-fork.1`（PID 42172，Apple Development 签名）；旧的 3.1.0 fork 备份在 `host/backups/Atoll-3.1.0-fork-build1637.app`。旧 3.1.0 构建仍编译为上游源，已被替换。
+  - 未做 GUI 内“检查更新”实点验证（按工作区规约需用户在场/授权）；已验证 feed/asset/签名/公钥与安装版一致性。
 - **注意**：
   - 本 fork 用 Apple Development 证书签名，不是官方 Developer ID/公证分发；本机自用更新可验证 EdDSA，其他机器若下载会受 Gatekeeper 影响。
   - 未来 iOS/其他桥接不需要；仅当前 macOS fork 使用。官方上游 GitHub Actions（`release.yml`）使用上游 secrets（APP_ID、Developer ID 证书、公证 API key、上游 Sparkle 私钥），在本 fork 不可直接运行；请用本脚本或另建 fork 专用 workflow。
