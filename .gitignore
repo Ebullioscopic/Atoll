@@ -169,3 +169,4 @@ TemporaryAssets/
 # Timer alert regression runner
 !tests/run_timer_alert_regression.sh
 !scripts/publish-fork-update.sh
+!scripts/verify-fork-update.sh
