@@ -14,17 +14,24 @@ struct CursorQuotaClient {
     let session: URLSession
     init(session: URLSession = URLSession(configuration: .ephemeral)) { self.session = session }
 
-    // Never throws: any credential/network/parse failure yields (nil, nil). Cursor has no 5h session window.
-    func fetchLimits() async -> CursorQuotaLimits {
-        if let token = CursorTokenStore.accessToken(),
-           let payload = await fetchCurrentPeriod(token: token) {
-            return usageLimits(from: payload)
+    // Throws only when no stored Cursor session can be used, so the card can say what to do.
+    // Network/parse failures yield (nil, nil). Cursor has no 5h session window.
+    func fetchLimits() async throws -> CursorQuotaLimits {
+        switch CursorTokenStore.lookup() {
+        case .session(let token, let userId):
+            if let payload = await fetchCurrentPeriod(token: token) {
+                return usageLimits(from: payload)
+            }
+            // Cursor dashboard cookie: WorkosCursorSessionToken value is "<userId>::<jwt>".
+            if let payload = await fetchUsageSummary(cookieToken: "\(userId)%3A%3A\(token)") {
+                return usageLimits(from: payload)
+            }
+            return CursorQuotaLimits(cursorModels: nil, otherModels: nil)
+        case .unusable:
+            throw UsageError.notConfigured(String(localized: "Sign in with the Cursor CLI to see usage"))
+        case .missing:
+            throw UsageError.notConfigured(String(localized: "Not signed in to Cursor"))
         }
-        if let cookie = CursorTokenStore.sessionCookie(),
-           let payload = await fetchUsageSummary(cookieToken: cookie.cookieToken) {
-            return usageLimits(from: payload)
-        }
-        return CursorQuotaLimits(cursorModels: nil, otherModels: nil)
     }
 
     private func fetchCurrentPeriod(token: String) async -> CursorQuotaPayload? {

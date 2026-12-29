@@ -2,18 +2,37 @@ import Foundation
 import SQLite3
 
 enum CursorTokenStore {
-    static func accessToken() -> String? {
-        if let token = KeychainReader.genericPassword(service: "cursor-access-token") { return token }
-        return readTokenFromStateDB()
+    enum Lookup: Equatable {
+        case session(token: String, userId: String)
+        /// Cursor is signed in, but no stored token works outside Cursor itself.
+        case unusable
+        case missing
     }
 
-    // Cursor dashboard cookie: WorkosCursorSessionToken value is "<userId>::<jwt>", userId is the JWT sub.
-    static func sessionCookie() -> (userId: String, cookieToken: String)? {
-        guard let jwt = accessToken(), let userId = userId(fromJWT: jwt) else { return nil }
-        return (userId, "\(userId)%3A%3A\(jwt)")
+    // The Cursor CLI's Keychain item first, then the app's own database.
+    static func lookup() -> Lookup {
+        lookup(in: [
+            { KeychainReader.genericPassword(service: "cursor-access-token") },
+            { readTokenFromStateDB() }
+        ])
     }
 
-    private static func userId(fromJWT jwt: String) -> String? {
+    /// Returns the first usable token. Sources are read lazily, so a later one is only
+    /// touched when the earlier ones cannot be used. Recent Cursor versions store an opaque
+    /// token in the app's database, which the usage endpoints reject with 401; only an
+    /// unexpired JWT that names its user can be used here.
+    static func lookup(in sources: [() -> String?], now: Date = Date()) -> Lookup {
+        var foundToken = false
+        for source in sources {
+            guard let token = source(), !token.isEmpty else { continue }
+            foundToken = true
+            if let userId = userId(fromJWT: token, now: now) { return .session(token: token, userId: userId) }
+        }
+        return foundToken ? .unusable : .missing
+    }
+
+    /// The user id in the JWT's `sub`, or nil when the token is not a JWT or has expired.
+    private static func userId(fromJWT jwt: String, now: Date) -> String? {
         let parts = jwt.split(separator: ".")
         guard parts.count >= 2 else { return nil }
         var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
@@ -21,7 +40,9 @@ enum CursorTokenStore {
         guard let data = Data(base64Encoded: payload),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let sub = json["sub"] as? String else { return nil }
-        return sub.contains("|") ? String(sub.split(separator: "|").last ?? "") : sub
+        if let expiry = (json["exp"] as? NSNumber)?.doubleValue, expiry <= now.timeIntervalSince1970 { return nil }
+        guard let userId = sub.split(separator: "|").last, !userId.isEmpty else { return nil }
+        return String(userId)
     }
 
     private static func readTokenFromStateDB() -> String? {

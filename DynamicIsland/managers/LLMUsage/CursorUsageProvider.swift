@@ -9,7 +9,7 @@ struct CursorUsageProvider: UsageProvider {
     }
 
     func fetchSnapshot(now: Date) async throws -> UsageSnapshot {
-        let quota = await quotaClient.fetchLimits()
+        let quota = try await quotaClient.fetchLimits()
         guard !quota.isEmpty else {
             throw UsageError.notConfigured("Cursor quota unavailable")
         }
