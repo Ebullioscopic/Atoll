@@ -37,6 +37,32 @@ final class LockScreenLyricsTests: XCTestCase {
         XCTAssertEqual(LockScreenLyricsList.focus(in: long, currentIndex: -1), 0)
     }
 
+    func testOnlyTheRowsAroundTheFocusAreBuilt() {
+        let before = LockScreenLyricsList.rowsBefore, after = LockScreenLyricsList.rowsAfter
+        XCTAssertEqual(LockScreenLyricsList.shown(focus: 40, count: 90), (40 - before)..<(40 + after + 1))
+        XCTAssertEqual(LockScreenLyricsList.shown(focus: 0, count: 90), 0..<(after + 1))
+        XCTAssertEqual(LockScreenLyricsList.shown(focus: 89, count: 90), (89 - before)..<90)
+        XCTAssertEqual(LockScreenLyricsList.shown(focus: 2, count: 4), 0..<4)
+        XCTAssertEqual(LockScreenLyricsList.shown(focus: 7, count: 4), 0..<4)
+        XCTAssertTrue(LockScreenLyricsList.shown(focus: 0, count: 0).isEmpty)
+    }
+
+    func testTheRowInFocusKeepsItsPlace() {
+        // Rows of one line and of two, in a column 600 high.
+        let tops = LyricsFocusLayout.tops(heights: [40, 80, 40, 40], focus: 2, anchor: 0.42, height: 600, spacing: 30)
+        XCTAssertEqual(tops[2], (600 - 40) * 0.42, accuracy: 0.001)
+        XCTAssertEqual(tops[1], tops[2] - 30 - 80, accuracy: 0.001)
+        XCTAssertEqual(tops[0], tops[1] - 30 - 40, accuracy: 0.001)
+        XCTAssertEqual(tops[3], tops[2] + 40 + 30, accuracy: 0.001)
+        // A taller row above the focus moves the rows above it, not the focus.
+        let taller = LyricsFocusLayout.tops(heights: [40, 120, 40, 40], focus: 2, anchor: 0.42, height: 600, spacing: 30)
+        XCTAssertEqual(taller[2], tops[2], accuracy: 0.001)
+        XCTAssertEqual(taller[3], tops[3], accuracy: 0.001)
+        // A focus past the end falls on the last row.
+        XCTAssertEqual(LyricsFocusLayout.tops(heights: [40, 40], focus: 9, anchor: 0.42, height: 600, spacing: 30)[1], 560 * 0.42, accuracy: 0.001)
+        XCTAssertTrue(LyricsFocusLayout.tops(heights: [], focus: 0, anchor: 0.42, height: 600, spacing: 30).isEmpty)
+    }
+
     func testOnlyLinesToComeAreOutOfFocus() {
         XCTAssertEqual(LockScreenLyricsList.blur(distance: -3), 0)
         XCTAssertEqual(LockScreenLyricsList.blur(distance: 0), 0)

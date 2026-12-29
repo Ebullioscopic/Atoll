@@ -187,7 +187,7 @@ struct LockScreenLyricsView: View {
     }
 }
 
-/// The lyrics, scrolled so that the line being sung stays in the same place.
+/// The lyrics, placed so that the line being sung stays at the same height.
 struct LockScreenLyricsList: View {
     @ObservedObject var musicManager: MusicManager
     let layout: LockScreenLyricsLayout
@@ -198,41 +198,56 @@ struct LockScreenLyricsList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// A little above the middle: what comes next matters more than what was.
-    private static let anchor = UnitPoint(x: 0.5, y: 0.42)
+    static let anchor: CGFloat = 0.42
 
     var body: some View {
-        let focus = Self.focus(in: rows, currentIndex: musicManager.currentLyricIndex)
-        let isTimed = musicManager.hasTimedLyrics
-
-        ScrollViewReader { proxy in
-            ScrollView(.vertical) {
-                // Not lazy: a row that has not been laid out yet has no place
-                // to scroll to, and a song is only a few dozen of them.
-                VStack(alignment: .leading, spacing: layout.fontSize * 0.75) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { place, row in
-                        self.row(row, distance: isTimed ? place - focus : 0)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .id(row.index)
-                    }
-                }
-                .padding(.vertical, isTimed ? layout.lyricsHeight * 0.6 : layout.lyricsHeight * 0.12)
+        Group {
+            if musicManager.hasTimedLyrics {
+                followed
+            } else {
+                scrolled
             }
-            .scrollIndicators(.never)
-            // Lyrics without timings have to be scrolled by hand.
-            .scrollDisabled(isTimed)
-            .mask(edgeFade)
-            .onAppear {
-                rebuild()
-                DispatchQueue.main.async { scroll(proxy, animated: false) }
-            }
-            .onChange(of: musicManager.currentLyricIndex) { scroll(proxy, animated: true) }
-            .onChange(of: musicManager.syncedLyrics) {
-                rebuild()
-                DispatchQueue.main.async { scroll(proxy, animated: false) }
-            }
-            // Closes the last line's window, and can arrive after the lyrics.
-            .onChange(of: musicManager.songDuration) { rebuild() }
         }
+        .mask(edgeFade)
+        .onAppear(perform: rebuild)
+        .onChange(of: musicManager.syncedLyrics) { rebuild() }
+        // Closes the last line's window, and can arrive after the lyrics.
+        .onChange(of: musicManager.songDuration) { rebuild() }
+    }
+
+    /// Timed lyrics: the lines around the one being sung, and no others.
+    ///
+    /// What an update of this screen costs grows with every view it holds, in
+    /// sight or not, and a line is a view per word. A whole song kept here made
+    /// each frame of the sweep several times dearer than the lines that show.
+    private var followed: some View {
+        let focus = Self.focus(in: rows, currentIndex: musicManager.currentLyricIndex)
+        let shown = Self.shown(focus: focus, count: rows.count)
+        return LyricsFocusLayout(focus: focus - shown.lowerBound, anchor: Self.anchor, spacing: layout.fontSize * 0.75) {
+            ForEach(shown, id: \.self) { place in
+                row(rows[place], distance: place - focus)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // Rows come and go beyond the faded edges.
+                    .transition(.identity)
+            }
+        }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.6), value: focus)
+        .clipped()
+    }
+
+    /// Lyrics without timings have no line to follow, so they are scrolled by
+    /// hand, and nothing in them moves.
+    private var scrolled: some View {
+        ScrollView(.vertical) {
+            LazyVStack(alignment: .leading, spacing: layout.fontSize * 0.75) {
+                ForEach(rows) { row in
+                    self.row(row, distance: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.vertical, layout.lyricsHeight * 0.12)
+        }
+        .scrollIndicators(.never)
     }
 
     private var edgeFade: some View {
@@ -309,19 +324,62 @@ struct LockScreenLyricsList: View {
         return min(CGFloat(distance) * 0.45, 2.2)
     }
 
+    /// How many rows are kept either side of the one in focus. More than a
+    /// display has room for, so that rows arrive and leave out of sight.
+    static let rowsBefore = 6
+    static let rowsAfter = 10
+
+    /// The places of the rows that are built for a given focus.
+    static func shown(focus: Int, count: Int) -> Range<Int> {
+        guard count > 0 else { return 0..<0 }
+        let focus = min(max(focus, 0), count - 1)
+        return max(focus - rowsBefore, 0)..<min(focus + rowsAfter + 1, count)
+    }
+
     private func rebuild() {
         rows = SyncedLyricsRows.rows(for: musicManager.syncedLyrics, duration: musicManager.songDuration)
         timedPieces = SyncedLyricsRows.timedPieces(for: musicManager.syncedLyrics, duration: musicManager.songDuration)
     }
+}
 
-    private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
-        guard musicManager.hasTimedLyrics, !rows.isEmpty else { return }
-        let target = rows[Self.focus(in: rows, currentIndex: musicManager.currentLyricIndex)].index
-        guard animated, !reduceMotion else {
-            proxy.scrollTo(target, anchor: Self.anchor)
-            return
+/// A column of rows in which one keeps its place, whatever the heights of
+/// those above it: the row in focus sits at `anchor` of the height, and the
+/// others follow on from it upwards and downwards.
+struct LyricsFocusLayout: Layout {
+    /// Which of the subviews is in focus.
+    var focus: Int
+    /// Where it sits, as a fraction of the height, measured to the same
+    /// fraction of its own height.
+    var anchor: CGFloat
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let width = ProposedViewSize(width: bounds.width, height: nil)
+        let heights = subviews.map { $0.sizeThatFits(width).height }
+        let tops = Self.tops(heights: heights, focus: focus, anchor: anchor, height: bounds.height, spacing: spacing)
+        for (subview, top) in zip(subviews, tops) {
+            subview.place(at: CGPoint(x: bounds.minX, y: bounds.minY + top), anchor: .topLeading, proposal: width)
         }
-        withAnimation(.smooth(duration: 0.6)) { proxy.scrollTo(target, anchor: Self.anchor) }
+    }
+
+    /// The top of each row, from the top of the column.
+    static func tops(heights: [CGFloat], focus: Int, anchor: CGFloat, height: CGFloat, spacing: CGFloat) -> [CGFloat] {
+        guard !heights.isEmpty else { return [] }
+        let focus = min(max(focus, 0), heights.count - 1)
+        var tops = [CGFloat](repeating: 0, count: heights.count)
+        tops[focus] = (height - heights[focus]) * anchor
+        for place in stride(from: focus - 1, through: 0, by: -1) {
+            tops[place] = tops[place + 1] - spacing - heights[place]
+        }
+        for place in (focus + 1)..<max(heights.count, focus + 1) {
+            tops[place] = tops[place - 1] + heights[place - 1] + spacing
+        }
+        return tops
     }
 }
 
