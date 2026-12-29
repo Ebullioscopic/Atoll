@@ -231,16 +231,6 @@
       }
     },
     {
-      "id": "google/gemini-2.5-pro-preview",
-      "name": "Google: Gemini 2.5 Pro Preview 06-05",
-      "pricing": {
-        "prompt": "0.00000125",
-        "completion": "0.00001",
-        "cache_read": "0.000000125",
-        "cache_write": "0.000000375"
-      }
-    },
-    {
       "id": "google/gemini-3-flash-preview",
       "name": "Google: Gemini 3 Flash Preview",
       "pricing": {
@@ -261,28 +251,8 @@
       }
     },
     {
-      "id": "google/gemini-3-pro-image-preview",
-      "name": "Google: Nano Banana Pro (Gemini 3 Pro Image Preview)",
-      "pricing": {
-        "prompt": "0.000002",
-        "completion": "0.000012",
-        "cache_read": "0.0000002",
-        "cache_write": "0.000000375"
-      }
-    },
-    {
       "id": "google/gemini-3.1-flash-image",
       "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image)",
-      "pricing": {
-        "prompt": "0.0000005",
-        "completion": "0.000003",
-        "cache_read": "",
-        "cache_write": ""
-      }
-    },
-    {
-      "id": "google/gemini-3.1-flash-image-preview",
-      "name": "Google: Nano Banana 2 (Gemini 3.1 Flash Image Preview)",
       "pricing": {
         "prompt": "0.0000005",
         "completion": "0.000003",
@@ -308,16 +278,6 @@
         "completion": "0.0000015",
         "cache_read": "",
         "cache_write": ""
-      }
-    },
-    {
-      "id": "google/gemini-3.1-flash-lite-preview",
-      "name": "Google: Gemini 3.1 Flash Lite Preview",
-      "pricing": {
-        "prompt": "0.00000025",
-        "completion": "0.0000015",
-        "cache_read": "0.000000025",
-        "cache_write": "0.0000000833333333333333"
       }
     },
     {
@@ -1051,5 +1011,5 @@
       }
     }
   ],
-  "last_updated": "2026-12-28T00:04:39Z"
+  "last_updated": "2026-12-29T00:03:43Z"
 }
