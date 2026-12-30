@@ -119,12 +119,20 @@ final class ArtworkAuraLayerView: NSView {
     }
 
     private func updateMovement() {
+        let rotation = "transform.rotation.z"
         for (glow, glowLayer) in zip(Self.glows, glowLayers) {
+            // Stops where it has got to and goes on from there: back at the
+            // start, the colors would jump each time the song is paused.
+            let angle = (glowLayer.presentation() ?? glowLayer).value(forKeyPath: rotation) as? Double ?? 0
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            glowLayer.setValue(angle, forKeyPath: rotation)
             glowLayer.removeAnimation(forKey: "turn")
+            CATransaction.commit()
             guard isMoving, window != nil else { continue }
-            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
-            turn.fromValue = 0
-            turn.toValue = glow.turn < 0 ? -2 * Double.pi : 2 * Double.pi
+            let turn = CABasicAnimation(keyPath: rotation)
+            turn.fromValue = angle
+            turn.toValue = angle + (glow.turn < 0 ? -2 : 2) * Double.pi
             turn.duration = abs(glow.turn)
             turn.repeatCount = .infinity
             glowLayer.add(turn, forKey: "turn")

@@ -6376,7 +6376,7 @@ struct LockScreenSettings: View {
                     .settingsHighlight(id: highlightID("Full-screen lyrics"))
                     .disabled(!showStandardMediaControls || !enableLockScreenMediaWidget || !enableLyrics)
                     if !enableLyrics {
-                        Text("Turn on Enable lyrics in Media settings to use this.")
+                        Text("Turn on Show lyrics in Media settings to use this.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

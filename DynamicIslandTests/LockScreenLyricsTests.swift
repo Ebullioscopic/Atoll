@@ -18,6 +18,11 @@ final class LockScreenLyricsTests: XCTestCase {
         timestamps.map { LyricLine(timestamp: $0.0, text: $0.1) }
     }
 
+    private let displays = [
+        CGSize(width: 1280, height: 800), CGSize(width: 1470, height: 956),
+        CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)
+    ]
+
     func testTheRowBeforeAShortBreakKeepsTheFocus() {
         // The line at 4 is blank for two seconds, too short to have a row.
         let rows = SyncedLyricsRows.rows(for: lines((1, "one"), (4, ""), (6, "two"), (9, "three")), duration: 20)
@@ -37,14 +42,30 @@ final class LockScreenLyricsTests: XCTestCase {
         XCTAssertEqual(LockScreenLyricsList.focus(in: long, currentIndex: -1), 0)
     }
 
-    func testOnlyTheRowsAroundTheFocusAreBuilt() {
-        let before = LockScreenLyricsList.rowsBefore, after = LockScreenLyricsList.rowsAfter
-        XCTAssertEqual(LockScreenLyricsList.shown(focus: 40, count: 90), (40 - before)..<(40 + after + 1))
-        XCTAssertEqual(LockScreenLyricsList.shown(focus: 0, count: 90), 0..<(after + 1))
-        XCTAssertEqual(LockScreenLyricsList.shown(focus: 89, count: 90), (89 - before)..<90)
-        XCTAssertEqual(LockScreenLyricsList.shown(focus: 2, count: 4), 0..<4)
-        XCTAssertEqual(LockScreenLyricsList.shown(focus: 7, count: 4), 0..<4)
-        XCTAssertTrue(LockScreenLyricsList.shown(focus: 0, count: 0).isEmpty)
+    func testEveryRowInSightIsBuilt() {
+        for size in displays {
+            let layout = LockScreenLyricsLayout(size: size)
+            // Every line on one row and a break after each, which is when the
+            // most rows fit.
+            let line = NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: layout.fontSize, weight: .bold))
+            let heights = (0..<120).map { $0.isMultiple(of: 2) ? line : layout.fontSize * 0.7 }
+            for focus in [0, 60, 61, 119] {
+                let tops = LyricsFocusLayout.tops(
+                    heights: heights, focus: focus, anchor: LockScreenLyricsList.anchor, height: layout.lyricsHeight, spacing: layout.rowSpacing
+                )
+                let inSight = tops.indices.filter { tops[$0] + heights[$0] > 0 && tops[$0] < layout.lyricsHeight }
+                let shown = LockScreenLyricsList.shown(focus: focus, count: 120, layout: layout)
+                XCTAssertTrue(inSight.allSatisfy(shown.contains), "\(size), focus \(focus): \(inSight) in sight, \(shown) built")
+                XCTAssertLessThan(shown.count, 40, "\(size)")
+            }
+        }
+    }
+
+    func testTheRowsBuiltStayWithinTheSong() {
+        let layout = LockScreenLyricsLayout(size: CGSize(width: 1470, height: 956))
+        XCTAssertEqual(LockScreenLyricsList.shown(focus: 2, count: 4, layout: layout), 0..<4)
+        XCTAssertEqual(LockScreenLyricsList.shown(focus: 7, count: 4, layout: layout), 0..<4)
+        XCTAssertTrue(LockScreenLyricsList.shown(focus: 0, count: 0, layout: layout).isEmpty)
     }
 
     func testTheRowInFocusKeepsItsPlace() {
@@ -71,7 +92,7 @@ final class LockScreenLyricsTests: XCTestCase {
     }
 
     func testEverythingFitsOnTheDisplay() {
-        for size in [CGSize(width: 1280, height: 800), CGSize(width: 1470, height: 956), CGSize(width: 3440, height: 1440), CGSize(width: 1080, height: 1920)] {
+        for size in displays {
             let layout = LockScreenLyricsLayout(size: size)
             XCTAssertLessThan(layout.artworkSide + layout.spacing + layout.lyricsWidth, size.width * 0.8, "\(size)")
             XCTAssertLessThan(layout.artworkSide * 1.7, size.height, "\(size)")

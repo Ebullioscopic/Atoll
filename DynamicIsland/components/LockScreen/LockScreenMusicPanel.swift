@@ -628,7 +628,7 @@ struct LockScreenMusicPanel: View {
     }
 
     private func toggleExpanded() {
-        if !isExpanded, LockScreenLyricsWindowManager.shared.open() { return }
+        if LockScreenLyricsWindowManager.shared.open() { return }
 
         let newState = !isExpanded
         suspendParallaxInteraction()

@@ -46,6 +46,9 @@ final class LockScreenLyricsWindowManager {
 
     private var window: NSWindow?
     private var hideTask: Task<Void, Never>?
+    /// Counts every `show` and `hide`, so that a `show` still on its way to
+    /// the screen can tell it has been overtaken.
+    private var requests = 0
     private var wasClosed = false
     private var cancellables = Set<AnyCancellable>()
     private let musicManager = MusicManager.shared
@@ -125,7 +128,11 @@ final class LockScreenLyricsWindowManager {
             )
         }
         window.orderFrontRegardless()
+        requests += 1
+        let request = requests
         DispatchQueue.main.async { [weak self] in
+            // Closed in the meantime, and `hide` is taking the window down.
+            guard self?.requests == request else { return }
             // Unlocked in the meantime: `hide` found nothing to take down.
             guard let self, LockScreenManager.shared.isLocked else {
                 window.orderOut(nil)
@@ -137,6 +144,7 @@ final class LockScreenLyricsWindowManager {
     }
 
     private func hide() {
+        requests += 1
         setPresented(false)
         guard let window, window.isVisible else { return }
         hideTask?.cancel()

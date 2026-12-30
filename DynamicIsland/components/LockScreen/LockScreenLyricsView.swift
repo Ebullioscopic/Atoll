@@ -27,6 +27,7 @@ struct LockScreenLyricsLayout: Equatable {
     var lyricsWidth: CGFloat { size.width * 0.42 }
     var lyricsHeight: CGFloat { size.height * 0.66 }
     var fontSize: CGFloat { min(max(size.width * 0.0205, 20), 46).rounded() }
+    var rowSpacing: CGFloat { fontSize * 0.75 }
     var titleFontSize: CGFloat { (fontSize * 0.66).rounded() }
     var artistFontSize: CGFloat { (fontSize * 0.46).rounded() }
 }
@@ -52,7 +53,7 @@ struct LockScreenLyricsView: View {
         GeometryReader { geometry in
             let layout = LockScreenLyricsLayout(size: geometry.size)
             ZStack {
-                ArtworkAuraView(artwork: musicManager.albumArt, isMoving: !reduceMotion && !isAsleep)
+                ArtworkAuraView(artwork: musicManager.albumArt, isMoving: musicManager.isPlaying && !reduceMotion && !isAsleep)
                     .accessibilityHidden(true)
 
                 HStack(spacing: layout.spacing) {
@@ -196,6 +197,7 @@ struct LockScreenLyricsList: View {
     @State private var rows: [LyricRow] = []
     @State private var timedPieces: [Int: [LyricSweepPiece]] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
 
     /// A little above the middle: what comes next matters more than what was.
     static let anchor: CGFloat = 0.42
@@ -220,10 +222,11 @@ struct LockScreenLyricsList: View {
     /// What an update of this screen costs grows with every view it holds, in
     /// sight or not, and a line is a view per word. A whole song kept here made
     /// each frame of the sweep several times dearer than the lines that show.
+    /// VoiceOver reads the views, though, so with it on they are all there.
     private var followed: some View {
         let focus = Self.focus(in: rows, currentIndex: musicManager.currentLyricIndex)
-        let shown = Self.shown(focus: focus, count: rows.count)
-        return LyricsFocusLayout(focus: focus - shown.lowerBound, anchor: Self.anchor, spacing: layout.fontSize * 0.75) {
+        let shown = isVoiceOverOn ? rows.indices : Self.shown(focus: focus, count: rows.count, layout: layout)
+        return LyricsFocusLayout(focus: focus - shown.lowerBound, anchor: Self.anchor, spacing: layout.rowSpacing) {
             ForEach(shown, id: \.self) { place in
                 row(rows[place], distance: place - focus)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -239,7 +242,7 @@ struct LockScreenLyricsList: View {
     /// hand, and nothing in them moves.
     private var scrolled: some View {
         ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: layout.fontSize * 0.75) {
+            LazyVStack(alignment: .leading, spacing: layout.rowSpacing) {
                 ForEach(rows) { row in
                     self.row(row, distance: 0)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -324,16 +327,17 @@ struct LockScreenLyricsList: View {
         return min(CGFloat(distance) * 0.45, 2.2)
     }
 
-    /// How many rows are kept either side of the one in focus. More than a
-    /// display has room for, so that rows arrive and leave out of sight.
-    static let rowsBefore = 6
-    static let rowsAfter = 10
-
-    /// The places of the rows that are built for a given focus.
-    static func shown(focus: Int, count: Int) -> Range<Int> {
+    /// The places of the rows that are built for a given focus: as many as the
+    /// column has room for either side of it, and one more, so that rows arrive
+    /// and leave out of sight. A line is taken to be as high as its font size.
+    /// It is a little higher, which makes up for the lower rows of the breaks.
+    static func shown(focus: Int, count: Int, layout: LockScreenLyricsLayout) -> Range<Int> {
         guard count > 0 else { return 0..<0 }
         let focus = min(max(focus, 0), count - 1)
-        return max(focus - rowsBefore, 0)..<min(focus + rowsAfter + 1, count)
+        let step = layout.fontSize + layout.rowSpacing
+        let before = Int((layout.lyricsHeight * anchor / step).rounded(.up)) + 1
+        let after = Int((layout.lyricsHeight * (1 - anchor) / step).rounded(.up)) + 1
+        return max(focus - before, 0)..<min(focus + after + 1, count)
     }
 
     private func rebuild() {
