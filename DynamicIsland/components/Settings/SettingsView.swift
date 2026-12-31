@@ -3279,6 +3279,8 @@ private extension MediaControllerType {
             return [NetEaseCloudMusicController.bundleIdentifier]
         case .qqMusic:
             return [QQMusicController.bundleIdentifier]
+        case .yandexMusic:
+            return [YandexMusicController.bundleIdentifier]
         case .tidal:
             return [TidalController.bundleIdentifier]
         case .cider:
@@ -3295,6 +3297,7 @@ private extension MediaControllerType {
         case .amazonMusic: return "music.note.list"
         case .netEaseCloudMusic: return "music.quarternote.3"
         case .qqMusic: return "music.mic"
+        case .yandexMusic: return "music.note"
         case .tidal: return "waveform.path"
         case .cider: return "cup.and.saucer.fill"
         }
@@ -3309,6 +3312,7 @@ private extension MediaControllerType {
         case .amazonMusic: return .cyan
         case .netEaseCloudMusic: return .red
         case .qqMusic: return .green
+        case .yandexMusic: return .yellow
         case .tidal: return .primary
         case .cider: return .orange
         }
@@ -3404,7 +3408,7 @@ struct Media: View {
                     } else {
                         Text(String(localized: "'Now Playing' was the only option on previous versions and works with all media apps."))
                     }
-                    if mediaController == .amazonMusic || mediaController == .netEaseCloudMusic || mediaController == .qqMusic || mediaController == .tidal || mediaController == .cider {
+                    if [.amazonMusic, .netEaseCloudMusic, .qqMusic, .yandexMusic, .tidal, .cider].contains(mediaController) {
                         Text(mediaController.description)
                     }
                 }

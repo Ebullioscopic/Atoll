@@ -829,6 +829,7 @@ struct MusicControlsView: View {
             ) {
                 MusicManager.shared.toggleShuffle()
             }
+            .disabled(!musicManager.activeSourceSupportsShuffleAndRepeat)
         case .repeatMode:
             HoverButton(
                 icon: repeatIcon,
@@ -837,6 +838,7 @@ struct MusicControlsView: View {
             ) {
                 MusicManager.shared.toggleRepeat()
             }
+            .disabled(!musicManager.activeSourceSupportsShuffleAndRepeat)
         case .mediaOutput:
             MediaOutputPickerButton()
         case .airPlay:

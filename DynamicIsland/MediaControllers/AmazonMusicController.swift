@@ -406,5 +406,21 @@ final class QQMusicController: FilteredNowPlayingController {
     }
 }
 
+final class YandexMusicController: FilteredNowPlayingController {
+    static let bundleIdentifier = "ru.yandex.desktop.music"
+
+    init?() {
+        super.init(
+            bundleIdentifier: Self.bundleIdentifier,
+            controllerName: "YandexMusicController"
+        )
+    }
+
+    // The desktop app's media session exposes transport controls only.
+    override func toggleShuffle() async {}
+
+    override func toggleRepeat() async {}
+}
+
 // CiderController now lives in CiderController.swift, where its
 // favouriting support sits alongside it.

@@ -521,6 +521,7 @@ enum MediaControllerType: String, CaseIterable, Identifiable, Defaults.Serializa
     case amazonMusic = "Amazon Music"
     case netEaseCloudMusic = "NetEase Cloud Music"
     case qqMusic = "QQ Music"
+    case yandexMusic = "Yandex Music"
     case tidal = "TIDAL"
     case cider = "Cider"
     
@@ -535,6 +536,7 @@ enum MediaControllerType: String, CaseIterable, Identifiable, Defaults.Serializa
         case .amazonMusic: return String(localized: "Amazon Music")
         case .netEaseCloudMusic: return String(localized: "NetEase Cloud Music")
         case .qqMusic: return String(localized: "QQ Music")
+        case .yandexMusic: return String(localized: "Yandex Music")
         case .tidal: return String(localized: "TIDAL")
         case .cider: return String(localized: "Cider")
         }
