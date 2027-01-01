@@ -142,6 +142,40 @@ enum AudioProcessQuery {
         return value != 0
     }
 
+    /// Audio devices currently used by the process for input.
+    ///
+    /// Returns `nil` if CoreAudio fails to query the property, or an empty
+    /// array when the process has no input devices (for example, when it only
+    /// reads system playback audio through a CoreAudio Process Tap).
+    static func inputDeviceIDs(for processObject: AudioObjectID) -> [AudioDeviceID]? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyDevices,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+
+        guard AudioObjectGetPropertyDataSize(processObject, &address, 0, nil, &size) == noErr else {
+            return nil
+        }
+
+        guard size >= UInt32(MemoryLayout<AudioDeviceID>.size) else {
+            return []
+        }
+
+        var devices = [AudioDeviceID](
+            repeating: AudioDeviceID(kAudioObjectUnknown),
+            count: Int(size) / MemoryLayout<AudioDeviceID>.size
+        )
+        guard AudioObjectGetPropertyData(
+            processObject, &address, 0, nil, &size, &devices
+        ) == noErr else {
+            return nil
+        }
+
+        return devices.filter { $0 != kAudioObjectUnknown }
+    }
+
     // MARK: - Devices
 
     static func defaultOutputDeviceID() -> AudioDeviceID? {

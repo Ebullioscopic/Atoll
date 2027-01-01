@@ -75,4 +75,63 @@ final class AudioTapTests: XCTestCase {
         XCTAssertFalse(TidalController.isBrowserSource("com.spotify.client"))
         XCTAssertFalse(TidalController.isBrowserSource("com.apple.Music"))
     }
+
+    func testMicrophoneMonitorIgnoresProcessTapOnlyProcesses() {
+        XCTAssertFalse(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: false,
+                inputDevices: []
+            )
+        )
+    }
+
+    func testMicrophoneMonitorIgnoresTapOnlyAggregateDevices() {
+        XCTAssertFalse(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: false,
+                inputDevices: [101],
+                isMicrophoneDevice: { _ in false }
+            )
+        )
+    }
+
+    func testMicrophoneMonitorDetectsRealMicrophoneCapture() {
+        XCTAssertTrue(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: false,
+                inputDevices: [88],
+                isMicrophoneDevice: { $0 == 88 }
+            )
+        )
+    }
+
+    func testMicrophoneMonitorFallsBackWhenInputDeviceQueryFails() {
+        XCTAssertTrue(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: false,
+                inputDevices: nil
+            )
+        )
+    }
+
+    func testMicrophoneMonitorIgnoresOwnProcessAndInactiveProcesses() {
+        XCTAssertFalse(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: true,
+                inputDevices: [88]
+            )
+        )
+        XCTAssertFalse(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: false,
+                isOwnProcess: false,
+                inputDevices: [88]
+            )
+        )
+    }
 }
