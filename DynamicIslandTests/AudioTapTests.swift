@@ -134,4 +134,34 @@ final class AudioTapTests: XCTestCase {
             )
         )
     }
+
+    func testTapBackedAggregateFallsBackWhenNestedQueriesFail() {
+        XCTAssertTrue(
+            MicrophoneMonitor.tapBackedAggregateHasMicrophoneInput(
+                subDevices: nil,
+                subDeviceHasInputChannels: { _ in false }
+            )
+        )
+        XCTAssertTrue(
+            MicrophoneMonitor.tapBackedAggregateHasMicrophoneInput(
+                subDevices: [81, 88],
+                subDeviceHasInputChannels: { $0 == 88 ? nil : false }
+            )
+        )
+    }
+
+    func testTapBackedAggregateExcludesConfirmedOutputOnlySubdevices() {
+        XCTAssertFalse(
+            MicrophoneMonitor.tapBackedAggregateHasMicrophoneInput(
+                subDevices: [],
+                subDeviceHasInputChannels: { _ in true }
+            )
+        )
+        XCTAssertFalse(
+            MicrophoneMonitor.tapBackedAggregateHasMicrophoneInput(
+                subDevices: [81],
+                subDeviceHasInputChannels: { _ in false }
+            )
+        )
+    }
 }

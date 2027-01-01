@@ -264,25 +264,29 @@ class MicrophoneMonitor: ObservableObject {
             processListeners[process] = nil
         }
         
-        for process in current where processListeners[process] == nil {
-            var registration = ProcessListenerRegistration()
-            var runningAddress = Self.address(kAudioProcessPropertyIsRunningInput)
-            let runningBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                Task { @MainActor in self?.checkMicrophoneStatus() }
-            }
-            if AudioObjectAddPropertyListenerBlock(process, &runningAddress, .main, runningBlock) == noErr {
-                registration.runningInput = runningBlock
+        for process in current {
+            var registration = processListeners[process] ?? ProcessListenerRegistration()
+            if registration.runningInput == nil {
+                var runningAddress = Self.address(kAudioProcessPropertyIsRunningInput)
+                let runningBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                    Task { @MainActor in self?.checkMicrophoneStatus() }
+                }
+                if AudioObjectAddPropertyListenerBlock(process, &runningAddress, .main, runningBlock) == noErr {
+                    registration.runningInput = runningBlock
+                }
             }
 
-            var devicesAddress = Self.address(
-                kAudioProcessPropertyDevices,
-                scope: kAudioObjectPropertyScopeInput
-            )
-            let devicesBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                Task { @MainActor in self?.checkMicrophoneStatus() }
-            }
-            if AudioObjectAddPropertyListenerBlock(process, &devicesAddress, .main, devicesBlock) == noErr {
-                registration.inputDevices = devicesBlock
+            if registration.inputDevices == nil {
+                var devicesAddress = Self.address(
+                    kAudioProcessPropertyDevices,
+                    scope: kAudioObjectPropertyScopeInput
+                )
+                let devicesBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                    Task { @MainActor in self?.checkMicrophoneStatus() }
+                }
+                if AudioObjectAddPropertyListenerBlock(process, &devicesAddress, .main, devicesBlock) == noErr {
+                    registration.inputDevices = devicesBlock
+                }
             }
 
             if registration.runningInput != nil || registration.inputDevices != nil {
@@ -329,7 +333,11 @@ class MicrophoneMonitor: ObservableObject {
     }
 
     /// Returns `false` only for aggregate devices backed by a Process Tap that
-    /// have no input-capable subdevices of their own.
+    /// are confirmed to have no input-capable subdevices of their own.
+    ///
+    /// Nested CoreAudio query failures fall back conservatively to `true` so
+    /// real microphone capture through a mixed Tap + microphone aggregate is
+    /// never suppressed.
     private nonisolated static func isMicrophoneInputDevice(_ deviceID: AudioDeviceID) -> Bool {
         var tapAddress = address(kAudioAggregateDevicePropertyTapList)
         guard AudioObjectHasProperty(deviceID, &tapAddress) else {
@@ -341,11 +349,30 @@ class MicrophoneMonitor: ObservableObject {
             return true
         }
 
+        return tapBackedAggregateHasMicrophoneInput(
+            subDevices: activeSubDeviceIDs(for: deviceID),
+            subDeviceHasInputChannels: hasInputChannels
+        )
+    }
+
+    nonisolated static func tapBackedAggregateHasMicrophoneInput(
+        subDevices: [AudioDeviceID]?,
+        subDeviceHasInputChannels: (AudioDeviceID) -> Bool?
+    ) -> Bool {
+        guard let subDevices else { return true }
+        return subDevices.contains { subDevice in
+            subDevice != kAudioObjectUnknown && (subDeviceHasInputChannels(subDevice) ?? true)
+        }
+    }
+
+    private nonisolated static func activeSubDeviceIDs(for deviceID: AudioDeviceID) -> [AudioDeviceID]? {
         var subAddress = address(kAudioAggregateDevicePropertyActiveSubDeviceList)
         var subSize: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(deviceID, &subAddress, 0, nil, &subSize) == noErr,
-              subSize >= UInt32(MemoryLayout<AudioDeviceID>.size) else {
-            return false
+        guard AudioObjectGetPropertyDataSize(deviceID, &subAddress, 0, nil, &subSize) == noErr else {
+            return nil
+        }
+        guard subSize >= UInt32(MemoryLayout<AudioDeviceID>.size) else {
+            return []
         }
 
         var subDevices = [AudioDeviceID](
@@ -353,22 +380,22 @@ class MicrophoneMonitor: ObservableObject {
             count: Int(subSize) / MemoryLayout<AudioDeviceID>.size
         )
         guard AudioObjectGetPropertyData(deviceID, &subAddress, 0, nil, &subSize, &subDevices) == noErr else {
-            return false
+            return nil
         }
 
-        return subDevices.contains { subDevice in
-            subDevice != kAudioObjectUnknown && hasInputChannels(subDevice)
-        }
+        return subDevices
     }
 
-    private nonisolated static func hasInputChannels(_ deviceID: AudioDeviceID) -> Bool {
+    private nonisolated static func hasInputChannels(_ deviceID: AudioDeviceID) -> Bool? {
         var cfgAddress = address(
             kAudioDevicePropertyStreamConfiguration,
             scope: kAudioObjectPropertyScopeInput
         )
         var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(deviceID, &cfgAddress, 0, nil, &size) == noErr,
-              size > 0 else {
+        guard AudioObjectGetPropertyDataSize(deviceID, &cfgAddress, 0, nil, &size) == noErr else {
+            return nil
+        }
+        guard size > 0 else {
             return false
         }
 
@@ -379,7 +406,7 @@ class MicrophoneMonitor: ObservableObject {
         defer { raw.deallocate() }
 
         guard AudioObjectGetPropertyData(deviceID, &cfgAddress, 0, nil, &size, raw) == noErr else {
-            return false
+            return nil
         }
 
         let bufferList = UnsafeMutableAudioBufferListPointer(
