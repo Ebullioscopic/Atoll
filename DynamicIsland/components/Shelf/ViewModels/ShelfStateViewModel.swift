@@ -213,6 +213,26 @@ final class ShelfStateViewModel: ObservableObject {
         }
     }
 
+    func load(payload: ShelfDropService.PasteboardPayload) {
+        guard !payload.isEmpty else { return }
+        isLoading = true
+        Task { [weak self] in
+            let dropped = await ShelfDropService.items(from: payload)
+            await MainActor.run {
+                self?.add(dropped)
+                self?.isLoading = false
+            }
+        }
+    }
+
+    @discardableResult
+    func pasteFromClipboard() -> Bool {
+        let payload = ShelfDropService.PasteboardPayload.extract(from: .general)
+        guard !payload.isEmpty else { return false }
+        load(payload: payload)
+        return true
+    }
+
     func cleanupInvalidItems() {
         Task { [weak self] in
             guard let self else { return }

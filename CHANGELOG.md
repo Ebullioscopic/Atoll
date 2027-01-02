@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lyrics:** Lyrics of tracks already played are kept on this Mac and shown straight away the next time, after a relaunch too, without being looked up again. The cache takes up to 50 MB by default, drops the lyrics used longest ago first, and can be resized, turned off or cleared in Settings. (#966)
 - **Clipboard:** The clipboard panel can be used from the keyboard: type to search, `↑`/`↓` (or `⌃N`/`⌃P`) to choose an item, `Return` to copy it and `Esc` to close. (#960)
 - **Clipboard:** New "Open at pointer" option opens the clipboard panel next to the mouse pointer on that display and closes it when you click elsewhere. (#960)
+- **Shelf:** Paste clipboard images, files, links, or text directly into the Shelf with `⌘V` or the Shelf paste button, and share clipboard contents directly via Quick Share's context menu.
 
 ### Changed
 - **Onboarding:** The welcome flow is redesigned as a native macOS setup: it shows what Atoll does, explains each permission before asking (each can be skipped), lets you pick the standard or minimalistic layout, and has Back and Continue buttons with a progress indicator.
@@ -33,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Timer:** The closed timer keeps its countdown clear of the camera housing, including two-digit minutes such as 12:34 and hour-long timers.
 - **Notch:** The collapsed calendar date stays on one line in languages where it is longer, such as French, and the HUD label shrinks slightly before it is cut off. (#976)
 - **LLM Usage:** Antigravity usage loads again with versions that keep the language server's token in a file instead of passing it on the command line. (#995)
+- **Shelf:** Dragging and dropping files onto the notch, Shelf, and Quick Share works reliably on macOS 27 via native AppKit drag routing, including dragging items from the Shelf into Quick Share. (#997)
+- **Quick Share:** File- and image-only macOS Share Extensions (such as third-party device transfer services and Add to Photos) now appear in Quick Share, support tap-to-pick-files, and no longer render a duplicate background arrow.
 
 ## [3.0.1] - 2026-11-30
 

@@ -38,6 +38,7 @@ struct FileShareView: View {
     @State private var interactionNonce: UUID = .init()
     @State private var isProcessing = false
     @State private var pendingDropProviders: [NSItemProvider]?
+    @State private var pendingDropPayload: ShelfDropService.PasteboardPayload?
     @State private var showLocalSendPicker = false
     
     private var selectedProvider: QuickShareProvider {
@@ -50,26 +51,43 @@ struct FileShareView: View {
 
     var body: some View {
         dropArea
-            .background(NSViewHost(view: $hostView))
+            .overlay(
+                FileShareDropHost(
+                    view: $hostView,
+                    onDropPayload: { payload in
+                        interactionNonce = .init()
+                        vm.dropEvent = true
+                        if selectedProvider.id == "LocalSend" {
+                            pendingDropPayload = payload
+                            showLocalSendPicker = true
+                        } else {
+                            Task { await handleDrop(payload) }
+                        }
+                    },
+                    onTap: {
+                        guard quickShare.availableProviders.first(where: { $0.id == quickShareProvider }) != nil else { return }
+                        if quickShareProvider != "System Share Menu" {
+                            Task { await handleClick() }
+                        }
+                    }
+                )
+            )
             .onAppear {
                 quickShare.ensureDiscovered()
                 localSend.startDiscovery()
             }
-            .onDrop(of: [.fileURL, .url, .utf8PlainText, .plainText, .data, .image], isTargeted: $vm.dropZoneTargeting) { providers in
-                interactionNonce = .init()
-                vm.dropEvent = true
-                if selectedProvider.id == "LocalSend" {
-                    pendingDropProviders = providers
-                    showLocalSendPicker = true
-                } else {
-                    Task { await handleDrop(providers) }
+            .contextMenu {
+                Button(String(localized: "Share Clipboard")) {
+                    let payload = ShelfDropService.PasteboardPayload.extract(from: .general)
+                    guard !payload.isEmpty else { return }
+                    if selectedProvider.id == "LocalSend" {
+                        pendingDropPayload = payload
+                        showLocalSendPicker = true
+                    } else {
+                        Task { await handleDrop(payload) }
+                    }
                 }
-                return true
-            }
-            .onTapGesture {
-                guard quickShare.availableProviders.first(where: { $0.id == quickShareProvider }) != nil else { return }
-                // Only open picker on taps when AirDrop or LocalSend is selected
-                if quickShareProvider == "AirDrop" || quickShareProvider == "LocalSend" {
+                Button(String(localized: "Choose Files…")) {
                     Task { await handleClick() }
                 }
             }
@@ -100,7 +118,6 @@ struct FileShareView: View {
                             vm.dropZoneTargeting ? 0.11 : 0.09
                         ))
                         .frame(width: 55, height: 55)
-                    Image(systemName: "square.and.arrow.up")
                     Group {
                         if let imgData = selectedProvider.imageData, let nsImg = NSImage(data: imgData) {
                             Image(nsImage: nsImg)
@@ -283,17 +300,23 @@ struct FileShareView: View {
                     onDeviceSelected: { device in
                         localSend.selectedDeviceID = device.id
                         if let providers = pendingDropProviders {
-                            // Close the picker first since handleDrop will use quickShare properly
                             showLocalSendPicker = false
                             Task {
                                 await handleDrop(providers)
                                 pendingDropProviders = nil
+                            }
+                        } else if let payload = pendingDropPayload {
+                            showLocalSendPicker = false
+                            Task {
+                                await handleDrop(payload)
+                                pendingDropPayload = nil
                             }
                         }
                     },
                     onDismiss: {
                         showLocalSendPicker = false
                         pendingDropProviders = nil
+                        pendingDropPayload = nil
                     }
                 )
             } else {
@@ -309,24 +332,92 @@ struct FileShareView: View {
         defer { isProcessing = false }
         await quickShare.shareDroppedFiles(providers, using: selectedProvider, from: hostView)
     }
+
+    private func handleDrop(_ payload: ShelfDropService.PasteboardPayload) async {
+        isProcessing = true
+        defer { isProcessing = false }
+        await quickShare.sharePasteboardPayload(payload, using: selectedProvider, from: hostView)
+    }
     
     private func handleClick() async {
         await quickShare.showFilePicker(for: selectedProvider, from: hostView)
     }
 }
 
-// MARK: - Host NSView extractor for anchoring share sheet
+// MARK: - Host NSView with AppKit NSDraggingDestination for macOS 27 drop reliability
 
-private struct NSViewHost: NSViewRepresentable {
+private struct FileShareDropHost: NSViewRepresentable {
     @Binding var view: NSView?
-    
-    func makeNSView(context: Context) -> NSView {
-        let v = NSView(frame: .zero)
-        DispatchQueue.main.async { self.view = v }
+    let onDropPayload: (ShelfDropService.PasteboardPayload) -> Void
+    let onTap: () -> Void
+
+    func makeNSView(context: Context) -> DropHostView {
+        let v = DropHostView(frame: .zero)
+        v.onDropPayload = onDropPayload
+        v.onTap = onTap
+        DispatchQueue.main.async {
+            self.view = v
+            v.syncDropRegistration()
+        }
         return v
     }
-    
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { self.view = nsView }
+
+    func updateNSView(_ nsView: DropHostView, context: Context) {
+        nsView.onDropPayload = onDropPayload
+        nsView.onTap = onTap
+        DispatchQueue.main.async {
+            self.view = nsView
+            nsView.syncDropRegistration()
+        }
+    }
+
+    static func dismantleNSView(_ nsView: DropHostView, coordinator: ()) {
+        NotchQuickShareDropRegistry.shared.unregister(view: nsView)
+    }
+
+    final class DropHostView: NSView {
+        var onDropPayload: ((ShelfDropService.PasteboardPayload) -> Void)?
+        var onTap: (() -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            syncDropRegistration()
+        }
+
+        func syncDropRegistration() {
+            if window != nil, let onDropPayload {
+                NotchQuickShareDropRegistry.shared.register(view: self, onDrop: onDropPayload)
+            } else {
+                NotchQuickShareDropRegistry.shared.unregister(view: self)
+            }
+        }
+
+        /// Leave the top-trailing corner clear for the SwiftUI Quick Share switch button.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let superview else { return nil }
+            let local = convert(point, from: superview)
+            guard bounds.contains(local) else { return nil }
+            let topRightCorner = NSRect(
+                x: bounds.maxX - 38,
+                y: bounds.maxY - 38,
+                width: 38,
+                height: 38
+            )
+            if topRightCorner.contains(local) {
+                return nil
+            }
+            return self
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            let local = convert(event.locationInWindow, from: nil)
+            if bounds.contains(local) {
+                onTap?()
+            }
+        }
     }
 }

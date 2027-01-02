@@ -69,6 +69,10 @@ struct ShelfMarqueeSelectionView: NSViewRepresentable {
         var onBackgroundClick: (() -> Void)?
         var onActiveChange: ((Bool) -> Void)?
 
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
+
         private var anchorPoint: NSPoint?
         private var currentRect: NSRect?
         private var isActive = false

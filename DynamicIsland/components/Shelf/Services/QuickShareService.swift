@@ -63,12 +63,20 @@ class QuickShareService: ObservableObject {
     func discoverAvailableProviders() async {
         // Move the heavy NSSharingService enumeration off the main thread
         let result: (providers: [QuickShareProvider], services: [String: NSSharingService]) = await Task.detached(priority: .userInitiated) {
-            let testItems: [Any] = [
-                URL(string: "https://apple.com")! as NSURL,
-                "Test Text" as NSString
+            let probeSets: [[Any]] = [
+                [URL(string: "https://apple.com")! as NSURL, "Test Text" as NSString],
+                [Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist") as NSURL],
+                [NSImage(size: NSSize(width: 16, height: 16))]
             ]
 
-            var nativeServices = NSSharingService.sharingServices(forItems: testItems)
+            var nativeServices: [NSSharingService] = []
+            for items in probeSets {
+                for service in NSSharingService.sharingServices(forItems: items) {
+                    if !nativeServices.contains(where: { $0.title == service.title }) {
+                        nativeServices.append(service)
+                    }
+                }
+            }
 
             // Manually inject essential system services that the static list may omit
             let manualServiceNames: [NSSharingService.Name] = [
@@ -216,17 +224,30 @@ class QuickShareService: ObservableObject {
     
     // MARK: - Sharing
     @MainActor
-    func shareFilesOrText(_ items: [Any], using provider: QuickShareProvider, from view: NSView?) async {
+    func shareFilesOrText(
+        _ items: [Any],
+        using provider: QuickShareProvider,
+        from view: NSView?,
+        temporaryURLsToClean: [URL] = []
+    ) async {
         let fileURLs = items.compactMap { $0 as? URL }.filter { $0.isFileURL }
         // Stop any previous sharing access
         stopSharingAccessingURLs()
         // Start security-scoped access for all file URLs
         sharingAccessingURLs = fileURLs.filter { $0.startAccessingSecurityScopedResource() }
 
+        let cleanupStagedFiles = {
+            for tempURL in temporaryURLsToClean {
+                TemporaryFileStorageService.shared.removeTemporaryFileIfNeeded(at: tempURL)
+            }
+        }
+
         if provider.id == "LocalSend" {
             SharingStateManager.shared.beginInteraction()
             defer {
                 SharingStateManager.shared.endInteraction()
+                stopSharingAccessingURLs()
+                cleanupStagedFiles()
             }
 
             do {
@@ -234,7 +255,6 @@ class QuickShareService: ObservableObject {
             } catch {
                 NSAlert.popError(error)
             }
-            stopSharingAccessingURLs()
             return
         }
 
@@ -242,21 +262,27 @@ class QuickShareService: ObservableObject {
         let delegate = SharingStateManager.shared.makeDelegate { [weak self] in
             self?.lifecycleDelegate = nil
             self?.stopSharingAccessingURLs()
+            cleanupStagedFiles()
         }
         lifecycleDelegate = delegate
 
-        if let svc = cachedServices[provider.id], svc.canPerform(withItems: items) {
+        let directService = NSSharingService.sharingServices(forItems: items)
+            .first(where: { $0.title == provider.id }) ?? cachedServices[provider.id]
+
+        if let svc = directService, svc.canPerform(withItems: items) {
             // For direct service path, explicitly mark service interaction start
             delegate.markServiceBegan()
             svc.delegate = delegate
             svc.perform(withItems: items)
-        } else {
+        } else if let view {
             let picker = NSSharingServicePicker(items: items)
             picker.delegate = delegate
             delegate.markPickerBegan()
-            if let view {
-                picker.show(relativeTo: .zero, of: view, preferredEdge: .minY)
-            }
+            picker.show(relativeTo: .zero, of: view, preferredEdge: .minY)
+        } else {
+            lifecycleDelegate = nil
+            stopSharingAccessingURLs()
+            cleanupStagedFiles()
         }
     }
 
@@ -272,15 +298,69 @@ class QuickShareService: ObservableObject {
 
 private class SharingServiceDelegate: NSObject {}
     
+    func sharePasteboardPayload(_ payload: ShelfDropService.PasteboardPayload, using shareProvider: QuickShareProvider, from view: NSView?) async {
+        if !payload.fileURLs.isEmpty {
+            var resolvedURLs: [URL] = []
+            for fileURL in payload.fileURLs {
+                let resolved = await resolveShelfItemBookmark(for: fileURL) ?? fileURL
+                resolvedURLs.append(resolved)
+            }
+            await shareFilesOrText(resolvedURLs, using: shareProvider, from: view)
+            return
+        }
+
+        if let pngData = payload.imagePNGData {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let filename = "Screenshot-\(formatter.string(from: Date())).png"
+            if let tempURL = await TemporaryFileStorageService.shared.createTempFile(
+                for: .data(pngData, suggestedName: filename)
+            ) {
+                await shareFilesOrText([tempURL], using: shareProvider, from: view, temporaryURLsToClean: [tempURL])
+            }
+            return
+        }
+
+        if !payload.webURLs.isEmpty {
+            await shareFilesOrText(payload.webURLs, using: shareProvider, from: view)
+            return
+        }
+
+        if let text = payload.text, !text.isEmpty {
+            if shareProvider.supportsRawText {
+                await shareFilesOrText([text], using: shareProvider, from: view)
+            } else if let tempTextURL = await TemporaryFileStorageService.shared.createTempFile(for: .text(text)) {
+                await shareFilesOrText([tempTextURL], using: shareProvider, from: view, temporaryURLsToClean: [tempTextURL])
+            } else {
+                await shareFilesOrText([text], using: shareProvider, from: view)
+            }
+        }
+    }
+
     func shareDroppedFiles(_ providers: [NSItemProvider], using shareProvider: QuickShareProvider, from view: NSView?) async {
         var itemsToShare: [Any] = []
+        var temporaryURLsToClean: [URL] = []
         var foundText: String?
 
         for provider in providers {
-            if let webURL = await provider.extractURL() {
-                itemsToShare.append(webURL)
+            if let fileURL = await provider.extractFileURL() {
+                let resolvedURL = await resolveShelfItemBookmark(for: fileURL) ?? fileURL
+                itemsToShare.append(resolvedURL)
+            } else if let webURL = await provider.extractURL() {
+                if webURL.isFileURL {
+                    let resolvedURL = await resolveShelfItemBookmark(for: webURL) ?? webURL
+                    itemsToShare.append(resolvedURL)
+                } else {
+                    itemsToShare.append(webURL)
+                }
             } else if foundText == nil, let text = await provider.extractText() {
                 foundText = text
+            } else if let data = await provider.loadData() {
+                let name = provider.suggestedName ?? "Shared-\(UUID().uuidString.prefix(8)).png"
+                if let tempURL = await TemporaryFileStorageService.shared.createTempFile(for: .data(data, suggestedName: name)) {
+                    itemsToShare.append(tempURL)
+                    temporaryURLsToClean.append(tempURL)
+                }
             } else if let itemFileURL = await provider.extractItem() {
                 let resolvedURL = await resolveShelfItemBookmark(for: itemFileURL) ?? itemFileURL
                 itemsToShare.append(resolvedURL)
@@ -289,18 +369,20 @@ private class SharingServiceDelegate: NSObject {}
 
         // If text was found, prioritize sharing it.
         if let text = foundText {
+            for tempURL in temporaryURLsToClean {
+                TemporaryFileStorageService.shared.removeTemporaryFileIfNeeded(at: tempURL)
+            }
             if shareProvider.supportsRawText {
                 await shareFilesOrText([text], using: shareProvider, from: view)
             } else {
                 if let tempTextURL = await TemporaryFileStorageService.shared.createTempFile(for: .text(text)) {
-                    await shareFilesOrText([tempTextURL], using: shareProvider, from: view)
-                    TemporaryFileStorageService.shared.removeTemporaryFileIfNeeded(at: tempTextURL)
+                    await shareFilesOrText([tempTextURL], using: shareProvider, from: view, temporaryURLsToClean: [tempTextURL])
                 } else {
                     await shareFilesOrText([text], using: shareProvider, from: view)
                 }
             }
         } else if !itemsToShare.isEmpty {
-            await shareFilesOrText(itemsToShare, using: shareProvider, from: view)
+            await shareFilesOrText(itemsToShare, using: shareProvider, from: view, temporaryURLsToClean: temporaryURLsToClean)
         }
     }
 
