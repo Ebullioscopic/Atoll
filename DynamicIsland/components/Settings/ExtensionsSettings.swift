@@ -25,6 +25,10 @@ struct ExtensionsSettingsView: View {
     @State private var searchText = ""
     @State private var selectedEntry: ExtensionAuthorizationEntry?
     @State private var showingRemoveConfirmation = false
+    @Default(.extensionTabHeightLimitEnabled) private var extensionTabHeightLimitEnabled
+    @Default(.extensionTabHeightLimit) private var extensionTabHeightLimit
+    @Default(.enableExtensionNotchExperiences) private var enableExtensionNotchExperiences
+    @Default(.enableExtensionNotchTabs) private var enableExtensionNotchTabs
     
     private func highlightID(_ title: String) -> String {
         "extensions-\(title)"
@@ -117,9 +121,24 @@ struct ExtensionsSettingsView: View {
                                                 Defaults.Toggle(String(localized:"Allow extension notch experiences"), key: .enableExtensionNotchExperiences)
                     .settingsHighlight(id: highlightID("Allow extension notch experiences"))
 
-                if Defaults[.enableExtensionNotchExperiences] {
+                if enableExtensionNotchExperiences {
                     Defaults.Toggle(String(localized:"Show extension tabs"), key: .enableExtensionNotchTabs)
                         .tint(.accentColor)
+                    if enableExtensionNotchTabs {
+                        Defaults.Toggle(String(localized:"Limit extension tab height"), key: .extensionTabHeightLimitEnabled)
+                            .settingsHighlight(id: highlightID("Limit extension tab height"))
+                        if extensionTabHeightLimitEnabled {
+                            Slider(value: $extensionTabHeightLimit, in: 360...1200, step: 20) {
+                                HStack {
+                                    Text("Maximum tab height")
+                                    Spacer()
+                                    Text("\(Int(extensionTabHeightLimit)) pt")
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .settingsHighlight(id: highlightID("Maximum tab height"))
+                        }
+                    }
                     Defaults.Toggle(String(localized:"Allow minimalistic overrides"), key: .enableExtensionNotchMinimalisticOverrides)
                         .tint(.accentColor)
                     Defaults.Toggle(String(localized:"Allow interactive web content"), key: .enableExtensionNotchInteractiveWebViews)

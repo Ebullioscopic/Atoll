@@ -853,6 +853,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }.store(in: &cancellables)
 
+        // Extension tab payloads often arrive one run-loop turn after the tab
+        // becomes current. The first resize therefore resolves the base notch
+        // height, leaving the window shorter than the extension web surface.
+        // Resize again whenever the active extension payload changes.
+        ExtensionNotchExperienceManager.shared.$activeExperiences
+            .dropFirst()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self,
+                          self.coordinator.currentView == .extensionExperience
+                            || (self.coordinator.currentView == .home && Defaults[.enableMinimalisticUI])
+                    else { return }
+                    self.updateWindowSizeForTabSwitch()
+                }
+            }
+            .store(in: &cancellables)
+
+        // Switching between two extension tabs keeps currentView on
+        // `.extensionExperience`, so its observer cannot see the change. The
+        // selected experience ID is the only signal that the requested notch
+        // shape height changed; resize the window for the new payload.
+        coordinator.$selectedExtensionExperienceID
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard let self,
+                          self.coordinator.currentView == .extensionExperience
+                            || (self.coordinator.currentView == .home && Defaults[.enableMinimalisticUI])
+                    else { return }
+                    self.updateWindowSizeForTabSwitch()
+                }
+            }
+            .store(in: &cancellables)
+
         networkConnectivityManager.$hudState
             .removeDuplicates()
             .sink { [weak self] _ in
@@ -940,6 +975,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Defaults.publisher(.openNotchWidth, options: []).sink { [weak self] _ in
             self?.debouncedUpdateWindowSize()
         }.store(in: &cancellables)
+
+        // The extension tab height limit narrows the screen clamp live while
+        // an extension tab is showing. Both the toggle and the slider drive it.
+        let extensionTabHeightLimitPreferences: [AnyPublisher<Void, Never>] = [
+            Defaults.publisher(.extensionTabHeightLimitEnabled, options: []).map { _ in () }.eraseToAnyPublisher(),
+            Defaults.publisher(.extensionTabHeightLimit, options: []).map { _ in () }.eraseToAnyPublisher()
+        ]
+        Publishers.MergeMany(extensionTabHeightLimitPreferences)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    guard self?.coordinator.currentView == .extensionExperience else { return }
+                    self?.updateWindowSizeForTabSwitch()
+                }
+            }
+            .store(in: &cancellables)
 
         // The island's top margin is part of the window height on non-notch displays.
         Defaults.publisher(.dynamicIslandTopMargin, options: []).sink { [weak self] _ in
@@ -1659,6 +1709,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if screensChanged {
             cleanupWindows()
             adjustWindowPosition()
+        }
+
+        // Extension tabs and the minimalistic home resolve their height from
+        // the screen's usable height, which can change without any screen
+        // frame changing (Dock or menu bar resize). Recalculate the window so
+        // the height clamp follows the new visibleFrame, for rebuilt and
+        // surviving windows alike.
+        if coordinator.currentView == .extensionExperience
+            || (coordinator.currentView == .home && Defaults[.enableMinimalisticUI]) {
+            updateWindowSizeForTabSwitch()
         }
     }
     

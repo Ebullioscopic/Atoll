@@ -18,9 +18,9 @@
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/Ebullioscopic/Atoll/main/Updates/appcast.xml</string>
+	<string>https://raw.githubusercontent.com/iuin8/Atoll/update-channel/Updates/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string>q2YQaJ1umGkaIJWMGN9Isj5fx/YlUtxnzHEBqFtfZcg=</string>
+	<string>IoS35LyJXfkpX9GDKEXWr4zbu/XwO66H5Th0HEW5PNo=</string>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict/>

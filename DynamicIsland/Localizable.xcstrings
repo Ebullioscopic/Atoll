@@ -101733,6 +101733,57 @@
           }
         }
       }
+    },
+    "Limit extension tab height" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "限制扩展标签页高度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "限制延伸功能分頁高度"
+          }
+        }
+      }
+    },
+    "Maximum tab height" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最大标签页高度"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最大分頁高度"
+          }
+        }
+      }
+    },
+    "Updates published from the iuin8/Atoll fork" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "来自 iuin8/Atoll fork 的更新"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "來自 iuin8/Atoll fork 的更新"
+          }
+        }
+      }
     }
   },
   "version" : "1.2"

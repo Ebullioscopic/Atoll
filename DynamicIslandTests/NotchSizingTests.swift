@@ -9,6 +9,8 @@
  */
 
 import XCTest
+import AtollExtensionKit
+import Defaults
 @testable import Atoll
 
 final class NotchSizingTests: XCTestCase {
@@ -81,5 +83,104 @@ final class NotchSizingTests: XCTestCase {
     func testTimerTabCapsThePresetListAndDropsItWhileATimerRuns() {
         XCTAssertEqual(timerTabHeight(presets: true, count: 12), 32 + 36 + 3.5 * 48)
         XCTAssertEqual(timerTabHeight(active: true, presets: true, count: 12), base.height)
+    }
+
+    func testExtensionTabHasItsOwnTallerHeightCeiling() {
+        // 420 is no longer the host's ceiling: 600 and 900 fit on a 1000pt
+        // safe screen (1000 - 18pt shadow - 6pt top inset = 976pt).
+        XCTAssertEqual(extensionTabClampedPreferredHeight(320, baseHeight: base.height, screenHeight: 1000, topInset: 6), 320)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 1000, topInset: 6), 420)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(600, baseHeight: base.height, screenHeight: 1000, topInset: 6), 600)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(900, baseHeight: base.height, screenHeight: 1000, topInset: 6), 900)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(100, baseHeight: base.height, screenHeight: 1000, topInset: 6), base.height)
+    }
+
+    func testExtensionTabHeightClampsOnlyToTheScreen() {
+        // 1000 - 18pt shadow - 6pt top inset = 976.
+        XCTAssertEqual(extensionTabClampedPreferredHeight(1200, baseHeight: base.height, screenHeight: 1000, topInset: 6), 976)
+        // 400 - 18pt shadow - 6pt top inset = 376.
+        XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 400, topInset: 6), 376)
+        // A screen too short for even the base keeps the base as its floor.
+        XCTAssertEqual(extensionTabClampedPreferredHeight(420, baseHeight: base.height, screenHeight: 180, topInset: 6), base.height)
+    }
+
+    func testExtensionTabUserHeightLimitNarrowsTallRequests() {
+        // A 600pt user limit on a 1000pt screen (976pt available) wins for a
+        // taller request, leaves shorter requests alone, and never drops below base.
+        XCTAssertEqual(extensionTabClampedPreferredHeight(760, baseHeight: base.height, screenHeight: 1000, topInset: 6, userMaxHeight: 600), 600)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(530, baseHeight: base.height, screenHeight: 1000, topInset: 6, userMaxHeight: 600), 530)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(200, baseHeight: base.height, screenHeight: 1000, topInset: 6, userMaxHeight: 600), 200)
+    }
+
+    func testExtensionTabUserHeightLimitNeverBeatsTheScreenCeiling() {
+        // 1000 - 18pt shadow - 6pt top inset = 976, even when the user allows 1400.
+        XCTAssertEqual(extensionTabClampedPreferredHeight(1400, baseHeight: base.height, screenHeight: 1000, topInset: 6, userMaxHeight: 1400), 976)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(1200, baseHeight: base.height, screenHeight: 1000, topInset: 6, userMaxHeight: 760), 760)
+    }
+
+    func testExtensionTabUserHeightLimitBoundaries() {
+        // A limit below the base still returns the base height.
+        XCTAssertEqual(extensionTabClampedPreferredHeight(760, baseHeight: base.height, screenHeight: 1000, topInset: 6, userMaxHeight: 100), base.height)
+        // nil leaves the screen ceiling in charge, same as omitting the limit.
+        XCTAssertEqual(extensionTabClampedPreferredHeight(1200, baseHeight: base.height, screenHeight: 1000, topInset: 6, userMaxHeight: nil), 976)
+        XCTAssertEqual(extensionTabClampedPreferredHeight(760, baseHeight: base.height, screenHeight: 1000, topInset: 6), 760)
+    }
+
+    func testExtensionTabHeightLimitDefaultsToOffAt760() {
+        XCTAssertFalse(Defaults.Keys.extensionTabHeightLimitEnabled.defaultValue)
+        XCTAssertEqual(Defaults.Keys.extensionTabHeightLimit.defaultValue, 760)
+    }
+
+    private func extensionDescriptor(
+        preferredHeight: CGFloat?,
+        title: String = "A股",
+        footnote: String? = nil
+    ) -> AtollNotchExperienceDescriptor {
+        AtollNotchExperienceDescriptor(
+            id: "test.extension",
+            bundleIdentifier: "com.example.atoll-test",
+            tab: .init(title: title, preferredHeight: preferredHeight, footnote: footnote)
+        )
+    }
+
+    func testExtensionTabPositiveFiniteHeightsPassKitAndHostValidation() {
+        for height in [100, 420, 460, 600, 900, 2000] as [CGFloat] {
+            let descriptor = extensionDescriptor(preferredHeight: height)
+            XCTAssertTrue(descriptor.isValid, "kit should accept positive finite height \(height)")
+            XCTAssertNoThrow(try ExtensionDescriptorValidator.validate(descriptor))
+            XCTAssertEqual(descriptor.tab?.preferredHeight, height)
+        }
+    }
+
+    func testExtensionTabRejectsInvalidHeightsAndOtherFields() {
+        for height in [0, -1, CGFloat.infinity, CGFloat.nan] as [CGFloat] {
+            let descriptor = extensionDescriptor(preferredHeight: height)
+            XCTAssertFalse(descriptor.isValid, "kit should reject height \(height)")
+            XCTAssertThrowsError(try ExtensionDescriptorValidator.validate(descriptor))
+        }
+        XCTAssertThrowsError(try ExtensionDescriptorValidator.validate(
+            extensionDescriptor(preferredHeight: 600, title: "")
+        ))
+        XCTAssertThrowsError(try ExtensionDescriptorValidator.validate(
+            extensionDescriptor(preferredHeight: 600, footnote: String(repeating: "x", count: 141))
+        ))
+    }
+}
+
+final class ForkUpdateChannelTests: XCTestCase {
+    private let forkFeed = "https://raw.githubusercontent.com/iuin8/Atoll/update-channel/Updates/appcast.xml"
+
+    func testForkIsTheOnlyAvailableChannelAndDefault() {
+        XCTAssertEqual(UpdateChannel.availableChannels, [.fork])
+        XCTAssertEqual(UpdateChannel.buildChannel, .fork)
+        XCTAssertEqual(Defaults.Keys.updateChannel.defaultValue, .fork)
+    }
+
+    func testEveryChannelValueResolvesToTheForkOwnedFeed() {
+        XCTAssertEqual(UpdateChannel.fork.feedURL.absoluteString, forkFeed)
+        for channel in UpdateChannel.allCases {
+            XCTAssertEqual(channel.feedURL.absoluteString, forkFeed, "legacy saved channel \(channel) must not reach upstream")
+            XCTAssertFalse(channel.feedURL.absoluteString.contains("Ebullioscopic"), "upstream feed leaked for \(channel)")
+        }
     }
 }

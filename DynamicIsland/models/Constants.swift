@@ -1053,7 +1053,7 @@ enum LockScreenLiveActivityIconStyle: String, Defaults.Serializable {
 
 extension Defaults.Keys {
         // MARK: General
-    static let updateChannel = Key<UpdateChannel>("updateChannel", default: .stable)
+    static let updateChannel = Key<UpdateChannel>("updateChannel", default: .fork)
     static let logLevel = Key<LogLevel>("logLevel", default: .none)
     static let menubarIcon = Key<Bool>("menubarIcon", default: true)
     static let showOnAllDisplays = Key<Bool>("showOnAllDisplays", default: false)
@@ -1512,6 +1512,9 @@ extension Defaults.Keys {
     static let enableExtensionNotchTabs = Key<Bool>("enableExtensionNotchTabs", default: true)
     static let enableExtensionNotchMinimalisticOverrides = Key<Bool>("enableExtensionNotchMinimalisticOverrides", default: true)
     static let enableExtensionNotchInteractiveWebViews = Key<Bool>("enableExtensionNotchInteractiveWebViews", default: true)
+    /// When enabled, extension tabs are also capped at ``extensionTabHeightLimit`` points.
+    static let extensionTabHeightLimitEnabled = Key<Bool>("extensionTabHeightLimitEnabled", default: false)
+    static let extensionTabHeightLimit = Key<Double>("extensionTabHeightLimit", default: 760)
     static let extensionAuthorizationEntries = Key<[ExtensionAuthorizationEntry]>("extensionAuthorizationEntries", default: [])
     static let extensionRateLimitRecords = Key<[ExtensionRateLimitRecord]>("extensionRateLimitRecords", default: [])
     static let extensionDiagnosticsLoggingEnabled = Key<Bool>("extensionDiagnosticsLoggingEnabled", default: true)

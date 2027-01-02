@@ -199,9 +199,41 @@ func extensionTabPreferredHeight(baseSize: CGSize) -> CGFloat? {
     guard let preferred = currentExtensionTabPayload()?.descriptor.tab?.preferredHeight else {
         return nil
     }
-    let minHeight = baseSize.height
-    let maxHeight = baseSize.height + statsAdditionalRowHeight
-    return min(max(preferred, minHeight), maxHeight)
+    // One window size serves every display, so stay within the shortest
+    // screen's safe usable height (menu bar and Dock excluded). The window
+    // adds its shadow padding and top inset (or screen bleed) outside the
+    // shape; the shape must fit in what remains.
+    let screenHeight = NSScreen.screens.map(\.visibleFrame.height).min()
+        ?? NSScreen.main?.frame.height
+        ?? 800
+    // The optional user limit narrows the screen ceiling; it never overrides it.
+    let userMaxHeight: CGFloat? = Defaults[.extensionTabHeightLimitEnabled]
+        ? CGFloat(Defaults[.extensionTabHeightLimit])
+        : nil
+    return extensionTabClampedPreferredHeight(
+        preferred,
+        baseHeight: baseSize.height,
+        screenHeight: screenHeight,
+        topInset: max(notchTopScreenBleedAmount, dynamicIslandTopOffset),
+        userMaxHeight: userMaxHeight
+    )
+}
+
+/// Clamps an extension tab's requested shape height between the standard open
+/// notch and the tallest shape the screen can show after the window's shadow
+/// and top inset, optionally narrowed by a user-set maximum. The screen
+/// ceiling always wins; a screen too short for even the base keeps the base.
+func extensionTabClampedPreferredHeight(
+    _ preferred: CGFloat,
+    baseHeight: CGFloat,
+    screenHeight: CGFloat,
+    topInset: CGFloat,
+    userMaxHeight: CGFloat? = nil
+) -> CGFloat {
+    let minHeight = baseHeight
+    let screenAvailable = screenHeight - notchShadowPaddingStandard - topInset
+    let effectiveMax = max(minHeight, min(screenAvailable, userMaxHeight ?? screenAvailable))
+    return min(max(preferred, minHeight), effectiveMax)
 }
 
 @MainActor

@@ -21,6 +21,8 @@ import Defaults
 
 /// The update channel determines which Sparkle appcast feed the app checks.
 enum UpdateChannel: String, CaseIterable, Identifiable, Codable, Defaults.Serializable {
+    /// Self-hosted update channel owned by the iuin8/Atoll fork.
+    case fork
     case stable
     case beta
     case alpha
@@ -31,6 +33,7 @@ enum UpdateChannel: String, CaseIterable, Identifiable, Codable, Defaults.Serial
 
     var displayName: String {
         switch self {
+        case .fork:    return "Fork (iuin8/Atoll)"
         case .stable:  return String(localized: "Stable")
         case .beta:    return String(localized: "Beta")
         case .alpha:   return String(localized: "Alpha")
@@ -41,6 +44,7 @@ enum UpdateChannel: String, CaseIterable, Identifiable, Codable, Defaults.Serial
 
     var description: String {
         switch self {
+        case .fork:    return String(localized: "Updates published from the iuin8/Atoll fork")
         case .stable:  return String(localized: "Production releases, thoroughly tested")
         case .beta:    return String(localized: "Pre-release builds, mostly stable")
         case .alpha:   return String(localized: "Early testing builds, may have issues")
@@ -50,19 +54,16 @@ enum UpdateChannel: String, CaseIterable, Identifiable, Codable, Defaults.Serial
     }
 
     var feedURL: URL {
-        let base = "https://raw.githubusercontent.com/Ebullioscopic/Atoll/main/Updates"
-        switch self {
-        case .stable:  return URL(string: "\(base)/appcast.xml")!
-        case .beta:    return URL(string: "\(base)/appcast-beta.xml")!
-        case .alpha:   return URL(string: "\(base)/appcast-alpha.xml")!
-        case .nightly: return URL(string: "\(base)/appcast-nightly.xml")!
-        case .dev:     return URL(string: "\(base)/appcast-nightly.xml")!
-        }
+        // Every build of this fork resolves to our own channel branch. Legacy
+        // saved channel values (stable/beta/alpha/nightly/dev) map here too so
+        // an old preference can never pull an upstream build.
+        return URL(string: "https://raw.githubusercontent.com/iuin8/Atoll/update-channel/Updates/appcast.xml")!
     }
 
     /// A color used for the channel badge in the UI.
     var badgeColor: NSColor {
         switch self {
+        case .fork:    return .systemTeal
         case .stable:  return .systemGreen
         case .beta:    return .systemBlue
         case .alpha:   return .systemOrange
@@ -74,6 +75,7 @@ enum UpdateChannel: String, CaseIterable, Identifiable, Codable, Defaults.Serial
     /// An SF Symbol icon for the channel badge.
     var badgeIcon: String {
         switch self {
+        case .fork:    return "arrow.triangle.branch"
         case .stable:  return "checkmark.seal.fill"
         case .beta:    return "testtube.2"
         case .alpha:   return "flask.fill"
@@ -82,26 +84,15 @@ enum UpdateChannel: String, CaseIterable, Identifiable, Codable, Defaults.Serial
         }
     }
 
-    /// The channel this build was compiled for.
-    /// Debug builds (run from Xcode) are always identified as `.dev`.
-    /// Release builds use the `-D` compiler flags set by CI.
+    /// The channel this fork build belongs to. The fork ships only its own feed;
+    /// legacy channel cases remain only so old saved values still decode and
+    /// then resolve to the same fork-owned feed.
     static var buildChannel: UpdateChannel {
-        #if DEBUG
-        return .dev
-        #elseif NIGHTLY
-        return .nightly
-        #elseif ALPHA
-        return .alpha
-        #elseif BETA
-        return .beta
-        #else
-        return .stable
-        #endif
+        return .fork
     }
 
-    /// Channels available for the user to select in Settings.
-    /// Dev is excluded since it's only a build-time indicator, not a selectable feed.
+    /// The fork exposes only its own channel; upstream channels are not selectable.
     static var availableChannels: [UpdateChannel] {
-        return UpdateChannel.allCases.filter { $0 != .dev }
+        return [.fork]
     }
 }
