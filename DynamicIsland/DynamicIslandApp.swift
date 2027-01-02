@@ -441,7 +441,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         -> NSWindow
     {
         // Use the current required size instead of always using openNotchSize
-        let baseSize = calculateRequiredNotchSize()
+        let baseSize = calculateRequiredNotchSize(for: screen, viewModel: viewModel)
         let requiredSize = adjustedSizeForScreen(baseSize, screen: screen)
         let roundedWidth = requiredSize.width.rounded()
         let roundedHeight = requiredSize.height.rounded()
@@ -480,26 +480,35 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return window
     }
 
-    private func positionWindow(_ window: NSWindow, on screen: NSScreen, changeAlpha: Bool = false)
-    {
+    private func positionWindow(
+        _ window: NSWindow,
+        on screen: NSScreen,
+        viewModel: DynamicIslandViewModel,
+        changeAlpha: Bool = false
+    ) {
         if changeAlpha {
             window.alphaValue = 0
         }
-        
+
+        let requiredSize = adjustedSizeForScreen(
+            calculateRequiredNotchSize(for: screen, viewModel: viewModel),
+            screen: screen
+        )
         let screenFrame = screen.frame
         let topBleed = notchTopScreenBleed(for: screen.localizedName)
         let centerX = screenFrame.origin.x + (screenFrame.width / 2)
-        let roundedWidth = window.frame.width.rounded()
-        let roundedHeight = window.frame.height.rounded()
+        let roundedWidth = min(requiredSize.width, screenFrame.width).rounded()
+        let roundedHeight = min(requiredSize.height, screenFrame.height + topBleed).rounded()
         let newX = (centerX - (roundedWidth / 2)).rounded()
         let newY = (screenFrame.maxY + topBleed - roundedHeight).rounded()
+        let sizeChanged = window.frame.width != roundedWidth || window.frame.height != roundedHeight
 
         window.setFrame(NSRect(
             x: newX,
             y: newY,
             width: roundedWidth,
             height: roundedHeight
-        ), display: false)
+        ), display: sizeChanged)
         
         if changeAlpha {
             window.alphaValue = 1
@@ -507,42 +516,36 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     private func updateWindowSizeIfNeeded() {
-        // Calculate required size based on current state
-        let requiredSize = calculateRequiredNotchSize()
-        let animateResize = shouldAnimateResize(for: requiredSize)
-        resizeWindows(to: requiredSize, animated: animateResize, force: false)
+        resizeAllWindows(force: false) { screen, viewModel in
+            calculateRequiredNotchSize(for: screen, viewModel: viewModel)
+        }
     }
 
     private func updateWindowSizeForTabSwitch() {
-        let requiredSize = calculateRequiredNotchSize()
-        resizeWindows(to: requiredSize, animated: false, force: true)
+        resizeAllWindows(force: true) { screen, viewModel in
+            calculateRequiredNotchSize(for: screen, viewModel: viewModel)
+        }
     }
     
-    private func calculateRequiredNotchSize() -> CGSize {
-        if NetworkConnectivityHUDMetrics.isPresented(
-            state: networkConnectivityManager.hudState,
-            notchState: vm.notchState,
-            hideOnClosed: vm.hideOnClosed,
-            isLocked: LockScreenManager.shared.isLocked
-        ),
-           let connectivitySize = NetworkConnectivityHUDMetrics.size(
-               for: networkConnectivityManager.hudState,
-               closedNotchSize: vm.closedNotchSize,
-               effectiveClosedNotchHeight: vm.effectiveClosedNotchHeight
-           ) {
-            return addShadowPadding(
-                to: connectivitySize,
-                isMinimalistic: Defaults[.enableMinimalisticUI]
+    private func calculateRequiredNotchSize(
+        for screen: NSScreen,
+        viewModel: DynamicIslandViewModel
+    ) -> CGSize {
+        let standardSize = standardNotchWindowSize(for: screen, viewModel: viewModel)
+        func enforcingFloor(_ candidate: CGSize) -> CGSize {
+            CGSize(
+                width: max(candidate.width, standardSize.width),
+                height: max(candidate.height, standardSize.height)
             )
         }
 
         // Check if inline sneak peek is showing and notch is closed
-        let airPodsListeningModeSneakActive = vm.notchState == .closed &&
+        let airPodsListeningModeSneakActive = viewModel.notchState == .closed &&
                                       coordinator.sneakPeek.show &&
                                       coordinator.sneakPeek.type == .bluetoothAudio &&
                                       coordinator.sneakPeek.value < 0 &&
                                       AirPodsListeningMode.fromHUDSymbol(coordinator.sneakPeek.icon) != nil
-        let isInlineSneakPeekActive = vm.notchState == .closed && 
+        let isInlineSneakPeekActive = viewModel.notchState == .closed &&
                                       Defaults[.enableSneakPeek] &&
                                       (
                                           coordinator.expandingView.show &&
@@ -557,35 +560,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             // Album art (~32) + Middle section (380) + Visualizer (~32) + horizontal padding (28) + clip shape margin (12)
             let inlineSneakPeekWidth: CGFloat = 460
             let inlineSize = addShadowPadding(
-                to: withClosedHUDAllowance(CGSize(width: inlineSneakPeekWidth, height: vm.effectiveClosedNotchHeight)),
+                to: withClosedHUDAllowance(CGSize(width: inlineSneakPeekWidth, height: viewModel.effectiveClosedNotchHeight)),
                 isMinimalistic: Defaults[.enableMinimalisticUI]
             )
             // The hosting view no longer grows the window (`sizingOptions = []`), so a window
             // smaller than the normal one clipped the music/timer wings, hover growth and shadow.
-            let standardSize = standardNotchWindowSize()
-            return CGSize(
-                width: max(inlineSize.width, standardSize.width),
-                height: max(inlineSize.height, standardSize.height)
+            return enforcingFloor(inlineSize)
+        }
+
+        if let recordingHUDSize = recordingHUDLayoutForSizing(for: viewModel).size(
+            closedNotchSize: viewModel.closedNotchSize,
+            effectiveClosedNotchHeight: viewModel.effectiveClosedNotchHeight
+        ) {
+            return enforcingFloor(
+                addShadowPadding(to: withClosedHUDAllowance(recordingHUDSize), isMinimalistic: Defaults[.enableMinimalisticUI])
             )
         }
 
-        if let recordingHUDSize = recordingHUDLayoutForSizing().size(
-            closedNotchSize: vm.closedNotchSize,
-            effectiveClosedNotchHeight: vm.effectiveClosedNotchHeight
-        ) {
-            return addShadowPadding(to: withClosedHUDAllowance(recordingHUDSize), isMinimalistic: Defaults[.enableMinimalisticUI])
-        }
-
         // Check for battery HUD expansion
-        if vm.notchState == .closed && 
-           coordinator.expandingView.show && 
+        if viewModel.notchState == .closed &&
+           coordinator.expandingView.show &&
            coordinator.expandingView.type == .battery &&
            Defaults[.showPowerStatusNotifications] {
             
             let batteryModel = BatteryStatusViewModel.shared
             if let kind = batteryModel.activeTemporaryHUDKind {
-                let closedNotchHeight = vm.effectiveClosedNotchHeight
-                let closedNotchWidth = vm.closedNotchSize.width
+                let closedNotchHeight = viewModel.effectiveClosedNotchHeight
+                let closedNotchWidth = viewModel.closedNotchSize.width
                 
                 let style: BatteryNotificationStyle = {
                     switch kind {
@@ -600,16 +601,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     closedNotchWidth: closedNotchWidth,
                     baseHeight: closedNotchHeight
                 )
-                return addShadowPadding(to: withClosedHUDAllowance(hudSize), isMinimalistic: Defaults[.enableMinimalisticUI])
+                return enforcingFloor(
+                    addShadowPadding(to: withClosedHUDAllowance(hudSize), isMinimalistic: Defaults[.enableMinimalisticUI])
+                )
             }
         }
 
-        return standardNotchWindowSize()
+        return standardSize
     }
 
-    private func standardNotchWindowSize() -> CGSize {
+    private func standardNotchWindowSize(
+        for screen: NSScreen,
+        viewModel: DynamicIslandViewModel
+    ) -> CGSize {
         // Use minimalistic or normal size based on settings
-        let baseSize = Defaults[.enableMinimalisticUI] ? minimalisticOpenNotchSize(isDynamicIslandMode: shouldUseDynamicIslandMode(for: vm.screen)) : openNotchSize
+        let baseSize = Defaults[.enableMinimalisticUI]
+            ? minimalisticOpenNotchSize(isDynamicIslandMode: shouldUseDynamicIslandMode(for: screen.localizedName))
+            : openNotchSize
         
         // Sized for the open tab even while closed (#956), so opening and
         // closing never resize the window under the animating notch. Growing
@@ -617,23 +625,39 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // state) moved the window's origin mid-animation, and a quick re-open
         // grew detached from the top edge; closing shrank it under the still
         // tall notch and cut it flat. The window is transparent outside the
-        // notch. This also keeps a closed primary from shrinking an open notch
-        // on another display, as one size serves every window.
+        // notch.
         let adjustedContentSize = notchTabContentSize(
             from: baseSize,
             view: coordinator.currentView,
             isNotchOpen: true,
             statsSecondRowProgress: coordinator.statsSecondRowExpansion,
-            // One size serves every window, so make room for the tallest header.
-            closedNotchHeight: ([vm] + Array(viewModels.values)).map(\.effectiveClosedNotchHeight).max() ?? 0
+            closedNotchHeight: viewModel.effectiveClosedNotchHeight
         )
 
         let result = addShadowPadding(
             to: adjustedContentSize,
             isMinimalistic: Defaults[.enableMinimalisticUI]
         )
+        let connectivityWindowSize = connectivityHUDWindowFloor(for: viewModel)
 
-        return result
+        return CGSize(
+            width: max(result.width, connectivityWindowSize.width),
+            height: max(result.height, connectivityWindowSize.height)
+        )
+    }
+
+    private func connectivityHUDWindowFloor(for viewModel: DynamicIslandViewModel) -> CGSize {
+        // Reserve for the visible closed height so Space switches out of
+        // fullscreen (while `hideOnClosed` is still temporarily true) do not
+        // undersize the window before the connectivity HUD becomes visible.
+        let reserved = NetworkConnectivityHUDMetrics.reservedSize(
+            closedNotchSize: viewModel.closedNotchSize,
+            effectiveClosedNotchHeight: max(viewModel.closedNotchSize.height, viewModel.effectiveClosedNotchHeight)
+        )
+        return addShadowPadding(
+            to: reserved,
+            isMinimalistic: Defaults[.enableMinimalisticUI]
+        )
     }
 
     private func withClosedHUDAllowance(_ size: CGSize) -> CGSize {
@@ -643,14 +667,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    private func recordingHUDLayoutForSizing() -> RecordingHUDLayout {
+    private func recordingHUDLayoutForSizing(for viewModel: DynamicIslandViewModel) -> RecordingHUDLayout {
         makeRecordingHUDLayout(
-            notchState: vm.notchState,
+            notchState: viewModel.notchState,
             screenRecordingDetectionEnabled: Defaults[.enableScreenRecordingDetection],
             showRecordingIndicator: Defaults[.showRecordingIndicator],
-            hideOnClosed: vm.hideOnClosed,
+            hideOnClosed: viewModel.hideOnClosed,
             isRecording: ScreenRecordingManager.shared.isRecording,
-            closedMusicPairingEligible: closedMusicPairingEligibleForSizing(),
+            closedMusicPairingEligible: closedMusicPairingEligibleForSizing(for: viewModel),
             recordingControlMode: Defaults[.recordingControlMode],
             canStopFromHUD: ScreenRecordingManager.shared.shouldShowStopControlsInHUD,
             enableMinimalisticUI: Defaults[.enableMinimalisticUI],
@@ -660,18 +684,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
-    private func closedMusicPairingEligibleForSizing() -> Bool {
+    private func closedMusicPairingEligibleForSizing(for viewModel: DynamicIslandViewModel) -> Bool {
         let musicManager = MusicManager.shared
         let hasMusicMetadata = !musicManager.songTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !musicManager.artistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasActiveMusicSnapshot = musicManager.isPlaying || (!musicManager.isPlayerIdle && hasMusicMetadata)
 
         return isClosedMusicPairingEligible(
-            notchState: vm.notchState,
+            notchState: viewModel.notchState,
             hasActiveMusicSnapshot: hasActiveMusicSnapshot,
             musicLiveActivityEnabled: coordinator.musicLiveActivityEnabled,
             closedMusicContentEnabled: Defaults[.enableMinimalisticUI] || Defaults[.showStandardMediaControls],
-            hideOnClosed: vm.hideOnClosed,
+            hideOnClosed: viewModel.hideOnClosed,
             isLocked: LockScreenManager.shared.isLocked,
             isDeferredAfterUnlock: LockScreenManager.shared.shouldDelayPostUnlockMusicHUD
         )
@@ -695,20 +719,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func resizeWindows(to size: CGSize, animated: Bool, force: Bool) {
         guard size.width > 0, size.height > 0 else { return }
+        resizeAllWindows(force: force) { screen, model in
+            let floor = standardNotchWindowSize(for: screen, viewModel: model)
+            return CGSize(
+                width: max(size.width, floor.width),
+                height: max(size.height, floor.height)
+            )
+        }
+    }
 
+    private func resizeAllWindows(
+        force: Bool,
+        sizeForScreen: (NSScreen, DynamicIslandViewModel) -> CGSize
+    ) {
         if Defaults[.showOnAllDisplays] {
             for (screen, window) in windows {
-                let screenSize = adjustedSizeForScreen(size, screen: screen)
+                let model = viewModels[screen] ?? vm
+                let screenSize = adjustedSizeForScreen(sizeForScreen(screen, model), screen: screen)
                 if force || window.frame.size != screenSize {
-                    resizeWindow(window, on: screen, to: screenSize, animated: animated)
+                    resizeWindow(window, on: screen, to: screenSize, animated: false)
                 }
             }
         } else if let window {
             let screen = window.screen ?? NSScreen.screens.first { $0.frame.intersects(window.frame) } ?? NSScreen.main ?? NSScreen.screens.first
             guard let screen else { return }
-            let screenSize = adjustedSizeForScreen(size, screen: screen)
+            let screenSize = adjustedSizeForScreen(sizeForScreen(screen, vm), screen: screen)
             if force || window.frame.size != screenSize {
-                resizeWindow(window, on: screen, to: screenSize, animated: animated)
+                resizeWindow(window, on: screen, to: screenSize, animated: false)
             }
         }
     }
@@ -730,13 +767,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // transaction. Avoiding that no-op matters during hover/click opens.
         guard window.frame != targetFrame else { return }
         window.setFrame(targetFrame, display: true)
-    }
-
-    private func shouldAnimateResize(for newSize: CGSize) -> Bool {
-        if Defaults[.enableMinimalisticUI] && !ReminderLiveActivityManager.shared.activeWindowReminders.isEmpty {
-            return false
-        }
-        return true
     }
     
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -852,17 +882,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.updateWindowSizeForTabSwitch()
             }
         }.store(in: &cancellables)
-
-        networkConnectivityManager.$hudState
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                // @Published emits before assigning the new state, so calculate
-                // the target dimensions on the next main-run-loop turn.
-                DispatchQueue.main.async {
-                    self?.updateWindowSizeIfNeeded()
-                }
-            }
-            .store(in: &cancellables)
 
         MusicManager.shared.$isAdvertisement
             .removeDuplicates()
@@ -1676,17 +1695,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             
+            for screen in currentScreens where viewModels[screen] == nil {
+                viewModels[screen] = DynamicIslandViewModel(screen: screen.localizedName)
+            }
+
             for screen in currentScreens {
+                guard let viewModel = viewModels[screen] else { continue }
+                let closedSize = getClosedNotchSize(screen: screen.localizedName)
+                if viewModel.closedNotchSize != closedSize {
+                    viewModel.closedNotchSize = closedSize
+                }
                 if windows[screen] == nil {
-                    let viewModel = DynamicIslandViewModel(screen: screen.localizedName)
-                    let window = createDynamicIslandWindow(for: screen, with: viewModel)
-                    
-                    windows[screen] = window
-                    viewModels[screen] = viewModel
+                    windows[screen] = createDynamicIslandWindow(for: screen, with: viewModel)
                 }
                 
-                if let window = windows[screen], let viewModel = viewModels[screen] {
-                    positionWindow(window, on: screen, changeAlpha: changeAlpha)
+                if let window = windows[screen] {
+                    positionWindow(window, on: screen, viewModel: viewModel, changeAlpha: changeAlpha)
                     
                     if viewModel.notchState == .closed {
                         viewModel.close()
@@ -1702,14 +1726,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             coordinator.selectedScreen = selectedScreen.localizedName
             
+            let closedSize = getClosedNotchSize(screen: selectedScreen.localizedName)
             vm.screen = selectedScreen.localizedName
-            vm.notchSize = getClosedNotchSize(screen: selectedScreen.localizedName)
+            vm.notchSize = closedSize
+            if vm.closedNotchSize != closedSize {
+                vm.closedNotchSize = closedSize
+            }
             
             if window == nil {
                 window = createDynamicIslandWindow(for: selectedScreen, with: vm)
             }
             if let window = window {
-                positionWindow(window, on: selectedScreen, changeAlpha: changeAlpha)
+                positionWindow(window, on: selectedScreen, viewModel: vm, changeAlpha: changeAlpha)
 
                 if vm.notchState == .closed {
                     vm.close()

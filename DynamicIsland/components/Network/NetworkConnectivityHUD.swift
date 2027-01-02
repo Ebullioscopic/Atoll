@@ -43,6 +43,26 @@ enum NetworkConnectivityHUDMetrics {
             )
         }
     }
+
+    static func reservedSize(
+        closedNotchSize: CGSize,
+        effectiveClosedNotchHeight: CGFloat
+    ) -> CGSize {
+        let connected = size(
+            for: .wifi(name: ""),
+            closedNotchSize: closedNotchSize,
+            effectiveClosedNotchHeight: effectiveClosedNotchHeight
+        ) ?? .zero
+        let offline = size(
+            for: .noConnection,
+            closedNotchSize: closedNotchSize,
+            effectiveClosedNotchHeight: effectiveClosedNotchHeight
+        ) ?? .zero
+        return CGSize(
+            width: max(connected.width, offline.width),
+            height: max(connected.height, offline.height)
+        )
+    }
 }
 
 struct NetworkConnectivityHUD: View {
@@ -63,7 +83,6 @@ struct NetworkConnectivityHUD: View {
             content
                 .frame(width: size.width, height: size.height)
                 .accessibilityElement(children: .contain)
-                .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
         }
     }
 
@@ -74,10 +93,13 @@ struct NetworkConnectivityHUD: View {
             EmptyView()
         case .noConnection:
             noConnectionContent
+                .transition(.opacity)
         case .wifi(let name):
             connectedNetworkContent(name: name, isHotspot: false)
+                .transition(.opacity)
         case .hotspot(let name):
             connectedNetworkContent(name: name, isHotspot: true)
+                .transition(.opacity)
         }
     }
 
@@ -180,6 +202,8 @@ struct NetworkConnectivityHUD: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
                     .truncationMode(.tail)
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.2), value: name)
             }
             .padding(.trailing, 18)
             .frame(
