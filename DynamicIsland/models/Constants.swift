@@ -1390,6 +1390,7 @@ extension Defaults.Keys {
     static let enableNewAPIProvider = Key<Bool>("enableNewAPIProvider", default: false)
     static let enableOpenRouterProvider = Key<Bool>("enableOpenRouterProvider", default: false)
     static let enableDeepSeekProvider = Key<Bool>("enableDeepSeekProvider", default: false)
+    static let enableAnubisRouterProvider = Key<Bool>("enableAnubisRouterProvider", default: false)
     static let openRouterUsageAnalytics = Key<Bool>("openRouterUsageAnalytics", default: false)
     static let newAPIAccounts = Key<[NewAPIAccount]>("newAPIAccounts", default: [])
     static let autoStartStatsMonitoring = Key<Bool>("autoStartStatsMonitoring", default: true)

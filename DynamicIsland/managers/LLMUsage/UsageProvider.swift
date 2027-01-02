@@ -2,7 +2,7 @@ import Foundation
 import Defaults
 
 enum ProviderID: String, CaseIterable, Identifiable {
-    case claude, codex, cursor, copilot, antigravity, newAPI, openrouter, deepseek
+    case claude, codex, cursor, copilot, antigravity, newAPI, openrouter, deepseek, anubisRouter
     var id: String { rawValue }
     var displayName: String {
         switch self {
@@ -14,6 +14,7 @@ enum ProviderID: String, CaseIterable, Identifiable {
         case .newAPI: return "New API"
         case .openrouter: return "OpenRouter"
         case .deepseek: return "DeepSeek"
+        case .anubisRouter: return "Anubis Router"
         }
     }
     var enabledKey: Defaults.Key<Bool> {
@@ -26,6 +27,7 @@ enum ProviderID: String, CaseIterable, Identifiable {
         case .newAPI: return .enableNewAPIProvider
         case .openrouter: return .enableOpenRouterProvider
         case .deepseek: return .enableDeepSeekProvider
+        case .anubisRouter: return .enableAnubisRouterProvider
         }
     }
 }
@@ -73,6 +75,7 @@ struct UsageSnapshot: Equatable {
     var newAPIAccounts: [NewAPIAccountSnapshot] = []
     var copilotQuotas: [CopilotQuota] = []
     var deepSeekBalance: DeepSeekBalanceResponse? = nil
+    var anubisRouterWallet: AnubisRouterWallet? = nil
     var lastUpdated: Date = .distantPast
 }
 
