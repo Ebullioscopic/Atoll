@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Clipboard:** New "Open at pointer" option opens the clipboard panel next to the mouse pointer on that display and closes it when you click elsewhere. (#960)
 
 ### Changed
+- **Performance:** With the volume or brightness HUD enabled, Atoll watches for the macOS HUD helper to exit and stops polling it once it is suspended.
 - **Onboarding:** The welcome flow is redesigned as a native macOS setup: it shows what Atoll does, explains each permission before asking (each can be skipped), lets you pick the standard or minimalistic layout, and has Back and Continue buttons with a progress indicator.
 - **Media:** The floating media controls now share the notch's shape, with curved top edges and small bottom corners, and flow out of the top of the screen like a drop of liquid, then pull back in when they hide. With Reduce Motion on, they fade instead.
 - **Settings:** The Settings window looks and reads more like System Settings, with matching sidebar icons, tidier grouping and sentence-case section headings.
