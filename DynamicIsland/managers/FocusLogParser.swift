@@ -200,9 +200,10 @@ struct FocusLogStateTracker {
         switch event {
         case .deactivated(let endedIdentifier):
             let normalizedEnded = FocusMetadataDecoder.normalizedIdentifier(endedIdentifier)
-            if let ended = normalizedEnded,
-               let current = FocusMetadataDecoder.normalizedIdentifier(lastIdentifier),
-               current.caseInsensitiveCompare(ended) != .orderedSame {
+            guard Self.shouldDeactivate(
+                endedIdentifier: normalizedEnded,
+                currentIdentifier: lastIdentifier ?? ""
+            ) else {
                 return nil
             }
             lastIdentifier = nil

@@ -147,6 +147,22 @@ struct FocusLogRegression {
             "Switching from Gaming to Work (no name) must drop stale Gaming name"
         )
 
+        // 9b. Generic ON followed by specific OFF must clear the tracker consistently with shouldDeactivate.
+        tracker.clear()
+        let genericOnLine = "duetexpertd[707:1] semanticModeIdentifier: com.apple.focus, semanticType: Gaming, starting: 1"
+        expectEqual(
+            tracker.apply(FocusLogLineParser.parse(genericOnLine)!),
+            .metadata(identifier: "com.apple.focus", name: "Gaming", isActive: true),
+            "Tracker should record generic Focus ON"
+        )
+        expectEqual(
+            tracker.apply(FocusLogLineParser.parse(gamingOffLine)!),
+            .deactivated(identifier: "com.apple.focus.gaming"),
+            "Specific Gaming OFF must deactivate generic com.apple.focus in tracker"
+        )
+        expectEqual(tracker.lastIdentifier, nil, "Tracker must clear lastIdentifier after generic ON -> specific OFF")
+        expectEqual(tracker.lastName, nil, "Tracker must clear lastName after generic ON -> specific OFF")
+
         // 10. Manager deactivation guard for out-of-order events when tracker had nil state (e.g. startup log-initial).
         expectEqual(
             FocusLogStateTracker.shouldDeactivate(endedIdentifier: "com.apple.focus.gaming", currentIdentifier: "com.apple.focus.work"),
