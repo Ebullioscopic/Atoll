@@ -496,6 +496,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
 
         notchSize = targetSize
         notchState = .open
+        ExtensionNotchAutoCloseManager.shared.notchDidOpen(self)
 
         NotchSeekKeyMonitor.shared.start(owner: seekMonitorOwner)
 
@@ -525,6 +526,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     }
 
     func close() {
+        // Also called on a notch that is already closed (window repositioning does
+        // that for every display); only a notch that was open ends a session.
+        let wasOpen = notchState == .open
         returnKeyboardFocusIfNeeded()
         let targetSize = getClosedNotchSize(screen: screen)
         notchSize = targetSize
@@ -535,6 +539,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         NotchSeekKeyMonitor.shared.stop(owner: seekMonitorOwner)
         resetScrollGestureSuppression()
         resetAutoCloseSuppression()
+        if wasOpen {
+            ExtensionNotchAutoCloseManager.shared.notchDidClose(self)
+        }
 
         // Set the current view to shelf if it contains files and the user enables openShelfByDefault
         // Otherwise, if the user has not enabled openLastShelfByDefault, set the view to home
@@ -571,6 +578,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     }
 
     func closeForLockScreen() {
+        let wasOpen = notchState == .open
         let targetSize = getClosedNotchSize(screen: screen)
         withAnimation(.none) {
             notchSize = targetSize
@@ -579,6 +587,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
             NotchSeekKeyMonitor.shared.stop(owner: seekMonitorOwner)
             resetScrollGestureSuppression()
             resetAutoCloseSuppression()
+            if wasOpen {
+                ExtensionNotchAutoCloseManager.shared.notchDidClose(self)
+            }
         }
     }
 

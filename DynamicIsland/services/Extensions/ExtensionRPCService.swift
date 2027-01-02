@@ -27,11 +27,15 @@ import UniformTypeIdentifiers
 @MainActor
 final class ExtensionRPCService {
     let bundleIdentifier: String
+    /// The WebSocket connection this request arrived on; state a client takes
+    /// (auto-close holds) is released when that connection closes.
+    let connectionID: UUID
     private weak var server: ExtensionRPCServer?
 
     private let liveActivityManager = ExtensionLiveActivityManager.shared
     private let widgetManager = ExtensionLockScreenWidgetManager.shared
     private let notchManager = ExtensionNotchExperienceManager.shared
+    private let autoCloseManager = ExtensionNotchAutoCloseManager.shared
     private let authorizationManager = ExtensionAuthorizationManager.shared
 
     private let decoder = JSONDecoder()
@@ -49,8 +53,9 @@ final class ExtensionRPCService {
         "text", "icon", "progress", "graph", "gauge", "spacer", "divider", "webView"
     ]
 
-    init(bundleIdentifier: String, server: ExtensionRPCServer) {
+    init(bundleIdentifier: String, connectionID: UUID, server: ExtensionRPCServer) {
         self.bundleIdentifier = bundleIdentifier
+        self.connectionID = connectionID
         self.server = server
     }
 
@@ -95,6 +100,9 @@ final class ExtensionRPCService {
 
         case "atoll.dismissNotchExperience":
             result = handleDismissNotchExperience(params: request.params, id: request.id)
+
+        case "atoll.setNotchAutoCloseSuppressed":
+            result = handleSetNotchAutoCloseSuppressed(params: request.params, id: request.id)
 
         // MARK: File Sharing
         case "atoll.getShelfItems":
@@ -324,6 +332,50 @@ final class ExtensionRPCService {
         let bi = params?["bundleIdentifier"]?.stringValue ?? bundleIdentifier
         notchManager.dismiss(experienceID: experienceID, bundleIdentifier: bi)
         logDiagnostics("RPC: Dismissed notch experience \(experienceID) for \(bi)")
+        return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
+    }
+
+    /// Keeps the open notch from closing on hover exit while the extension shows
+    /// UI outside it, e.g. a native menu popped from its notch tab.
+    ///
+    /// Params: `experienceID` (a notch experience this client presented) and
+    /// `suppressed` (JSON bool). A hold can only be taken while the notch is
+    /// open: one taken while it is closed would keep the next session open.
+    ///
+    /// The hold belongs to the calling connection and to the bundle identifier
+    /// that connection declared in its first message (a `bundleIdentifier` param
+    /// on this call is ignored), so a connection can only release its own holds.
+    /// See `ExtensionNotchAutoCloseManager` for when a hold ends by itself.
+    private func handleSetNotchAutoCloseSuppressed(params: RPCParams?, id: String) -> Codable {
+        guard let experienceID = params?["experienceID"]?.stringValue else {
+            return errorResponse(code: RPCErrorCode.invalidParams, message: "Missing experienceID", id: id)
+        }
+        guard let suppressed = params?["suppressed"]?.boolValue else {
+            return errorResponse(code: RPCErrorCode.invalidParams, message: "Missing suppressed", id: id)
+        }
+        let hold = ExtensionNotchAutoCloseManager.Hold(
+            connectionID: connectionID,
+            bundleIdentifier: bundleIdentifier,
+            experienceID: experienceID
+        )
+
+        // Releasing is always allowed, so a revoked extension cannot be left holding.
+        if suppressed {
+            guard authorizationManager.canProcessNotchExperienceRequest(from: bundleIdentifier) else {
+                return errorResponse(code: RPCErrorCode.unauthorized, message: "Extension not authorized for notch experiences", id: id)
+            }
+            guard notchManager.activeExperiences.contains(where: {
+                $0.descriptor.id == experienceID && $0.bundleIdentifier == bundleIdentifier
+            }) else {
+                return errorResponse(code: RPCErrorCode.invalidParams, message: "No active notch experience \(experienceID)", id: id)
+            }
+            guard autoCloseManager.isAnyNotchOpen else {
+                return errorResponse(code: RPCErrorCode.unsupported, message: "The notch is not open", id: id)
+            }
+        }
+
+        autoCloseManager.setHold(suppressed, hold)
+        logDiagnostics("RPC: Notch auto-close \(suppressed ? "suppressed" : "released") by \(experienceID) for \(bundleIdentifier)")
         return RPCSuccessResponse(result: ["success": .bool(true)], id: id)
     }
 

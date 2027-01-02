@@ -202,6 +202,11 @@ struct ContentView: View {
     
 
     @State private var hoverTask: Task<Void, Never>?
+    /// A hover exit found an extension holding this notch open and left it open;
+    /// only then does the end of the hold get to close it.
+    @State private var hoverExitDeferredByExtension = false
+    /// The same for a clipboard drag, whose end is shared by every display's view.
+    @State private var hoverExitDeferredByClipboardDrag = false
     @State private var isHovering: Bool = false
     @State private var lastHapticTime: Date = Date()
     @State private var hoverClickMonitor: Any?
@@ -793,6 +798,8 @@ struct ContentView: View {
                 if newState == .closed {
                     removeStickyTerminalClickMonitor()
                     stopRetainedHoverExitWatchdog()
+                    hoverExitDeferredByExtension = false
+                    hoverExitDeferredByClipboardDrag = false
                 } else {
                     // Install the outside-click monitor for terminal opens that don't
                     // change `currentView` (e.g. shortcut re-opening with the terminal
@@ -802,31 +809,47 @@ struct ContentView: View {
             }
             .onChange(of: vm.isBatteryPopoverActive) { _, newPopoverState in
                 runAfter(0.1) {
-                    if !newPopoverState && !isHovering && vm.notchState == .open && !shouldPreventAutoClose() {
-                        vm.close()
+                    if !newPopoverState {
+                        closeIfCursorLeftAfterSuppressorEnded()
                     }
                 }
             }
             .onChange(of: vm.isStatsPopoverActive) { _, newPopoverState in
                 runAfter(0.1) {
-                    if !newPopoverState && !isHovering && vm.notchState == .open && !shouldPreventAutoClose() {
-                        vm.close()
+                    if !newPopoverState {
+                        closeIfCursorLeftAfterSuppressorEnded()
                     }
                 }
             }
             .onChange(of: vm.shouldRecheckHover) { _, _ in
                 // Recheck hover state when popovers are closed
                 runAfter(0.1) {
-                    if vm.notchState == .open && !shouldPreventAutoClose() && !isHovering {
-                        vm.close()
-                    }
+                    closeIfCursorLeftAfterSuppressorEnded()
+                }
+            }
+            .onReceive(ClipboardManager.shared.$isDraggingItem.removeDuplicates().dropFirst()) { dragging in
+                // `.onDrag` has no end callback, so the flag drops on a timer and
+                // nothing else re-runs the close it was blocking. A button still
+                // held means the drag outlived the timer: closing now would tear
+                // down its source, so leave the notch open as before. Only the
+                // view whose exit the drag deferred acts: another display's notch,
+                // say one opened by shortcut, stays open.
+                guard !dragging else { return }
+                runAfter(0.1) {
+                    guard hoverExitDeferredByClipboardDrag else { return }
+                    guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+                    hoverExitDeferredByClipboardDrag = false
+                    closeIfCursorLeftAfterSuppressorEnded()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .sharingDidFinish)) { _ in
                 runAfter(0.1) {
-                    if vm.notchState == .open && !isHovering && !shouldPreventAutoClose() {
-                        vm.close()
-                    }
+                    closeIfCursorLeftAfterSuppressorEnded()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .extensionNotchAutoCloseHoldsDidEnd)) { _ in
+                runAfter(0.1) {
+                    recheckHoverAfterExtensionHold()
                 }
             }
             .onChange(of: coordinator.sneakPeek.show) { _, sneakPeekShowing in
@@ -908,6 +931,12 @@ struct ContentView: View {
                 // Deterministic teardown for borderless panels (`.onDisappear` is
                 // unreliable); the window-cleanup path calls this before closing.
                 vm.onViewTeardown = { performViewTeardown() }
+                // A display change rebuilds the window around a view model that is
+                // still open without reopening it, and the old window's teardown has
+                // just reported that notch closed.
+                if vm.notchState == .open {
+                    ExtensionNotchAutoCloseManager.shared.notchDidOpen(vm)
+                }
             }
             .onChange(of: terminalStickyMode) { _, _ in
                 syncStickyTerminalOutsideClickMonitor()
@@ -2332,6 +2361,9 @@ struct ContentView: View {
         stopHiddenEdgeHoverPolling()
         stopFullscreenPointerMonitor()
         stopRetainedHoverExitWatchdog()
+        // The window can go away with the notch still open (toggling "show on all
+        // displays" does not close it first), which would leave it counted as open.
+        ExtensionNotchAutoCloseManager.shared.notchDidClose(vm)
         cancelMusicControlWindowSync()
         hideMusicControlWindow()
         cancelMusicControlVisibilityTimer()
@@ -2546,6 +2578,8 @@ struct ContentView: View {
 
         if hovering {
             stopRetainedHoverExitWatchdog()
+            hoverExitDeferredByExtension = false
+            hoverExitDeferredByClipboardDrag = false
             withAnimation(.bouncy.speed(1.2)) {
                 isHovering = true
             }
@@ -2594,6 +2628,47 @@ struct ContentView: View {
         }
     }
 
+    /// An extension stopped holding the notch open (say, its menu closed). The
+    /// hover exit it suppressed has already been handled, and AppKit may not
+    /// report the cursor coming back, so decide by where the cursor is now: off
+    /// the panel finishes the exit, on it hands over to the retained-exit
+    /// watchdog, which closes once the cursor really leaves.
+    ///
+    /// Only a notch whose exit the hold actually deferred is touched: another
+    /// display's notch, or one opened by shortcut that the cursor never left,
+    /// stays as it is.
+    ///
+    /// If another suppressor (a drag, a popover) still blocks the close, the
+    /// deferral is dropped rather than kept: that suppressor handles its own end,
+    /// and a stale flag would let a later, unrelated hold release close the notch.
+    private func recheckHoverAfterExtensionHold() {
+        guard hoverExitDeferredByExtension else { return }
+        // A new hold was taken in the meantime: its release rechecks again.
+        guard !ExtensionNotchAutoCloseManager.shared.isSuppressingAutoClose else { return }
+        hoverExitDeferredByExtension = false
+        guard vm.notchState == .open, !shouldPreventAutoClose() else { return }
+        if shouldRetainHoverExit() {
+            startRetainedHoverExitWatchdog()
+        } else {
+            hoverTask?.cancel()
+            stopRetainedHoverExitWatchdog()
+            stopHoverClickMonitor()
+            finishHoverExit()
+        }
+    }
+
+    /// A suppressor (popover, drag, share sheet) ended with the cursor already off
+    /// the notch: close now, or, if an extension hold is what still blocks it,
+    /// leave the close to the end of that hold.
+    private func closeIfCursorLeftAfterSuppressorEnded() {
+        guard vm.notchState == .open, !isHovering else { return }
+        if !shouldPreventAutoClose() {
+            vm.close()
+        } else if ExtensionNotchAutoCloseManager.shared.isSuppressingAutoClose {
+            hoverExitDeferredByExtension = true
+        }
+    }
+
     private func finishHoverExit() {
         withAnimation(.bouncy.speed(1.2)) {
             isHovering = false
@@ -2607,6 +2682,13 @@ struct ContentView: View {
             // Re-sync monitor state through one code path to avoid
             // monitor lifecycle races between hover and state updates.
             syncStickyTerminalOutsideClickMonitor()
+        }
+
+        if vm.notchState == .open && ExtensionNotchAutoCloseManager.shared.isSuppressingAutoClose {
+            hoverExitDeferredByExtension = true
+        }
+        if vm.notchState == .open && ClipboardManager.shared.isDraggingItem {
+            hoverExitDeferredByClipboardDrag = true
         }
     }
 
@@ -2774,7 +2856,7 @@ struct ContentView: View {
         // Without this, the hover-exit timer closes the panel mid-drag, tearing
         // down the NSView that is acting as the drag source and cancelling the
         // session — an independent second cause of "drag-out doesn't work".
-        coordinator.firstLaunch || hasAnyActivePopovers() || vm.isAutoCloseSuppressed || ShelfSelectionModel.shared.isDragging || ClipboardManager.shared.isDraggingItem || SharingStateManager.shared.preventNotchClose || (Defaults[.terminalStickyMode] && coordinator.currentView == .terminal)
+        coordinator.firstLaunch || hasAnyActivePopovers() || vm.isAutoCloseSuppressed || ShelfSelectionModel.shared.isDragging || ClipboardManager.shared.isDraggingItem || SharingStateManager.shared.preventNotchClose || ExtensionNotchAutoCloseManager.shared.isSuppressingAutoClose || (Defaults[.terminalStickyMode] && coordinator.currentView == .terminal)
     }
     
     // Helper to prevent rapid haptic feedback
