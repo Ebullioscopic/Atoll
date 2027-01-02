@@ -198,23 +198,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // why they are retained in `audioTapObserverTokens`.
         tearDownAudioTapMusicObservers()
 
-        // Listen for app launches to restart capture when music apps are opened
-        let targetBundleIDs = [
-            "com.apple.Music",
-            "com.spotify.client",
-            "com.amazon.music",
-            "com.netease.163music",
-            "com.tencent.QQMusicMac",
-            "sh.cider.genten.mac",
-            "com.apple.Safari",
-            "com.tidal.desktop",
-            "tv.plex.plexamp",
-            "com.roon.Roon",
-            "com.audirvana.Audirvana-Studio",
-            "com.vox.vox",
-            "com.coppertino.Vox",
-        ]
-        
+        // Listen for top-level target application launches/terminations only;
+        // late-spawning CoreAudio helpers (e.g. WebKit.GPU, Chrome helpers)
+        // are tracked by AudioTap's kAudioHardwarePropertyProcessObjectList
+        // listener so helper churn does not trigger redundant tap restarts.
         let launchToken = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
             object: nil,
@@ -222,7 +209,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ) { notification in
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   let bundleID = app.bundleIdentifier,
-                  targetBundleIDs.contains(bundleID) else { return }
+                  AudioTapTargetMatcher.isTargetApplication(
+                    bundleID,
+                    among: AudioTap.targetBundleIDs
+                  ) else { return }
             
             // A target music app was launched, restart capture to include it
             if Defaults[.enableRealTimeWaveform] {
@@ -242,7 +232,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ) { notification in
             guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
                   let bundleID = app.bundleIdentifier,
-                  targetBundleIDs.contains(bundleID) else { return }
+                  AudioTapTargetMatcher.isTargetApplication(
+                    bundleID,
+                    among: AudioTap.targetBundleIDs
+                  ) else { return }
             
             // A target music app was terminated, restart capture to update the list
             if Defaults[.enableRealTimeWaveform] {

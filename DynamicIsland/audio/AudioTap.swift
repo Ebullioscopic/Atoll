@@ -89,19 +89,96 @@ private func getPID(for audioProcessObject: AudioObjectID) -> pid_t? {
 }
 
 enum AudioTapTargetMatcher {
+    /// Per-client WebKit XPC audio helpers whose bundle IDs do not carry the
+    /// parent app's prefix. Each WKWebView host app (including Safari) spawns
+    /// its own `com.apple.WebKit.GPU` XPC service parented to launchd
+    /// (`ppid == 1`) with the same generic bundle identifier.
+    private static let sharedHelperBundleIdentifiersByTarget: [String: Set<String>] = [
+        "com.apple.safari": [
+            "com.apple.webkit.gpu",
+        ],
+    ]
+
+    /// Pre-lowercased target list for loops that match many processes against
+    /// the same configured targets without repeated lowercasing.
+    struct NormalizedTargets {
+        fileprivate let entries: [(original: String, normalized: String)]
+
+        init(_ targetBundleIdentifiers: [String]) {
+            entries = targetBundleIdentifiers.compactMap { targetIdentifier in
+                let normalized = targetIdentifier.lowercased()
+                guard !normalized.isEmpty else { return nil }
+                return (original: targetIdentifier, normalized: normalized)
+            }
+        }
+    }
+
+    /// Returns true only when `bundleIdentifier` matches a top-level target
+    /// application exactly (case-insensitively), excluding helper/XPC IDs.
+    static func isTargetApplication(
+        _ bundleIdentifier: String,
+        among targetBundleIdentifiers: [String]
+    ) -> Bool {
+        let normalizedIdentifier = bundleIdentifier.lowercased()
+        guard !normalizedIdentifier.isEmpty else { return false }
+        return targetBundleIdentifiers.contains { targetIdentifier in
+            let normalizedTarget = targetIdentifier.lowercased()
+            return !normalizedTarget.isEmpty && normalizedIdentifier == normalizedTarget
+        }
+    }
+
     /// CoreAudio exposes helper processes separately from their parent app. A
     /// player such as TIDAL therefore appears as `com.tidal.desktop.player`
-    /// even though the app selected by the user is `com.tidal.desktop`.
+    /// and Chrome as `com.google.Chrome.helper`, while Safari uses a
+    /// per-client `com.apple.WebKit.GPU` XPC service.
+    ///
+    /// When `runningBundleIdentifiers` is provided, generic WebKit helper
+    /// processes only match if their owning target app is currently running,
+    /// avoiding unrelated WKWebView audio when Safari is closed. Known
+    /// limitation: because all WKWebView clients share the
+    /// `com.apple.WebKit.GPU` bundle ID (`ppid == 1`), another WKWebView app
+    /// playing audio while Safari is open (even idle) will also be included
+    /// in the tap mixdown.
     static func targetBundleIdentifier(
         for audioProcessBundleIdentifier: String,
-        among targetBundleIdentifiers: [String]
+        among targetBundleIdentifiers: [String],
+        runningBundleIdentifiers: Set<String>? = nil
+    ) -> String? {
+        let normalizedRunning = runningBundleIdentifiers.map {
+            Set($0.map { $0.lowercased() })
+        }
+        return targetBundleIdentifier(
+            for: audioProcessBundleIdentifier,
+            among: NormalizedTargets(targetBundleIdentifiers),
+            normalizedRunningBundleIdentifiers: normalizedRunning
+        )
+    }
+
+    /// Fast path for callers evaluating many processes against the same target
+    /// list and running-application snapshot without repeated allocations.
+    static func targetBundleIdentifier(
+        for audioProcessBundleIdentifier: String,
+        among targets: NormalizedTargets,
+        normalizedRunningBundleIdentifiers: Set<String>? = nil
     ) -> String? {
         let processIdentifier = audioProcessBundleIdentifier.lowercased()
-        return targetBundleIdentifiers.first { targetIdentifier in
-            let normalizedTarget = targetIdentifier.lowercased()
-            return processIdentifier == normalizedTarget
-                || processIdentifier.hasPrefix(normalizedTarget + ".")
+        guard !processIdentifier.isEmpty else { return nil }
+
+        if let directMatch = targets.entries.first(where: { entry in
+            processIdentifier == entry.normalized
+                || processIdentifier.hasPrefix(entry.normalized + ".")
+        }) {
+            return directMatch.original
         }
+
+        return targets.entries.first { entry in
+            if let normalizedRunningBundleIdentifiers,
+               !normalizedRunningBundleIdentifiers.contains(entry.normalized) {
+                return false
+            }
+            return sharedHelperBundleIdentifiersByTarget[entry.normalized]?
+                .contains(processIdentifier) == true
+        }?.original
     }
 }
 
@@ -126,7 +203,7 @@ class AudioTap: NSObject {
     // Debounce restart requests
     private var pendingRestartWorkItem: DispatchWorkItem?
 
-    private let targetBundleIDs = [
+    static let targetBundleIDs = [
         "com.apple.Music",
         "com.spotify.client",
         "com.amazon.music",
@@ -134,6 +211,7 @@ class AudioTap: NSObject {
         "com.tencent.QQMusicMac",
         "sh.cider.genten.mac",
         "com.apple.Safari",
+        "com.google.Chrome",
         "com.tidal.desktop",
         "tv.plex.plexamp",
         "com.roon.Roon",
@@ -141,6 +219,7 @@ class AudioTap: NSObject {
         "com.vox.vox",
         "com.coppertino.Vox",
     ]
+    private static let normalizedTargetBundleIDs = AudioTapTargetMatcher.NormalizedTargets(targetBundleIDs)
 
     private override init() {
         super.init()
@@ -334,16 +413,22 @@ class AudioTap: NSObject {
         // active, skip tapping Spotify to preserve media control — the visualizer stays live
         // for Spotify on wired/built-in output and for every other app on any output.
         let bluetoothOutputActive = AudioRouteManager.shared.isDefaultOutputBluetooth()
+        let runningApplications = NSWorkspace.shared.runningApplications
+        let normalizedRunningBundleIdentifiers = Set(
+            runningApplications.compactMap { $0.bundleIdentifier?.lowercased() }
+        )
 
         // Enumerate CoreAudio's process objects rather than relying only on
-        // NSRunningApplication. Electron players commonly render and play from
-        // nested helpers; TIDAL, for example, emits audio from
-        // `com.tidal.desktop.player`, while its main app PID has no audio object.
+        // NSRunningApplication. Electron/Chromium players commonly render and
+        // play from nested helpers (e.g. `com.tidal.desktop.player`,
+        // `com.google.Chrome.helper`), and Safari plays through a per-client
+        // `com.apple.WebKit.GPU` XPC service.
         for processObject in getAudioProcessObjectIDs() {
             guard let processBundleIdentifier = getBundleIdentifier(for: processObject),
                   let targetBundleIdentifier = AudioTapTargetMatcher.targetBundleIdentifier(
                     for: processBundleIdentifier,
-                    among: targetBundleIDs
+                    among: Self.normalizedTargetBundleIDs,
+                    normalizedRunningBundleIdentifiers: normalizedRunningBundleIdentifiers
                   ) else {
                 continue
             }
@@ -366,11 +451,15 @@ class AudioTap: NSObject {
 
         // Preserve the previous PID translation as a fallback for applications
         // whose CoreAudio process does not publish a bundle identifier.
-        for app in NSWorkspace.shared.runningApplications {
+        for app in runningApplications {
             guard let bundleIdentifier = app.bundleIdentifier,
-                  targetBundleIDs.contains(bundleIdentifier) else { continue }
+                  let targetBundleIdentifier = AudioTapTargetMatcher.targetBundleIdentifier(
+                    for: bundleIdentifier,
+                    among: Self.normalizedTargetBundleIDs,
+                    normalizedRunningBundleIdentifiers: normalizedRunningBundleIdentifiers
+                  ) else { continue }
             if shouldSkipSpotifyTap(
-                bundleIdentifier: bundleIdentifier,
+                bundleIdentifier: targetBundleIdentifier,
                 bluetoothOutputActive: bluetoothOutputActive
             ) {
                 continue
