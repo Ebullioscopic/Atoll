@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Check for /close command
         if: startsWith(github.event.comment.body, '/close')
-        uses: actions/github-script@v7
+        uses: actions/github-script@v7.1.0
         with:
           script: |
             await github.rest.issues.update({
@@ -26,7 +26,7 @@ jobs:
 
       - name: Check for /label command
         if: startsWith(github.event.comment.body, '/label ')
-        uses: actions/github-script@v7
+        uses: actions/github-script@v7.1.0
         with:
           script: |
             const firstLine = context.payload.comment.body.split(/\r?\n/)[0];
