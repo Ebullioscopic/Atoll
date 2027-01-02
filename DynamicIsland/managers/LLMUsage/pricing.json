@@ -324,30 +324,30 @@
       "id": "google/gemini-3.6-flash",
       "name": "Google: Gemini 3.6 Flash",
       "pricing": {
-        "prompt": "0.00000075",
-        "completion": "0.00000375",
-        "cache_read": "0.000000075",
-        "cache_write": "0.0000000416666666666667"
+        "prompt": "0.0000015",
+        "completion": "0.0000075",
+        "cache_read": "0.00000015",
+        "cache_write": "0.0000000833333333333333"
       }
     },
     {
       "id": "google/gemini-3.7-flash",
       "name": "Google: Gemini 3.7 Flash",
       "pricing": {
-        "prompt": "0.00000075",
-        "completion": "0.00000375",
-        "cache_read": "0.000000075",
-        "cache_write": "0.0000000416666666666667"
+        "prompt": "0.0000015",
+        "completion": "0.0000075",
+        "cache_read": "0.00000015",
+        "cache_write": "0.0000000833333333333333"
       }
     },
     {
       "id": "google/gemini-3.8-flash",
       "name": "Google: Gemini 3.8 Flash",
       "pricing": {
-        "prompt": "0.000000825",
-        "completion": "0.000004125",
-        "cache_read": "0.0000000825",
-        "cache_write": "0.0000000416666666666667"
+        "prompt": "0.00000165",
+        "completion": "0.00000825",
+        "cache_read": "0.000000165",
+        "cache_write": "0.0000000833333333333333"
       }
     },
     {
@@ -1004,12 +1004,12 @@
       "id": "openai/gpt-oss-safeguard-20b",
       "name": "OpenAI: gpt-oss-safeguard-20b",
       "pricing": {
-        "prompt": "0.00000017",
-        "completion": "0.00000036",
-        "cache_read": "0.00000009",
+        "prompt": "0.00000007",
+        "completion": "0.0000002",
+        "cache_read": "",
         "cache_write": ""
       }
     }
   ],
-  "last_updated": "2027-01-01T00:04:42Z"
+  "last_updated": "2027-01-02T00:03:35Z"
 }
