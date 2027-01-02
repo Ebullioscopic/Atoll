@@ -150,6 +150,12 @@ struct AntigravityUsageProvider: UsageProvider {
         let csrf: String
     }
 
+    struct UserStatusInfo: Equatable {
+        var modelIds: [String: String] = [:]
+        var email: String?
+        var plan: String?
+    }
+
     private func fetchFromLanguageServer(now: Date) async throws -> UsageSnapshot? {
         guard let (quota, endpoint) = try await fetchQuotaFromLanguageServer(now: now) else {
             Self.log.info("Antigravity LS: no endpoint answered the quota calls")
@@ -157,10 +163,15 @@ struct AntigravityUsageProvider: UsageProvider {
         }
         Self.log.info("Antigravity LS: quota via \(endpoint.scheme, privacy: .public):\(endpoint.port, privacy: .public)")
         var snapshot = quota
+
+        let userInfo = await fetchUserStatusInfo(endpoint: endpoint)
+        if snapshot.account == nil { snapshot.account = userInfo.email }
+        if snapshot.plan == nil { snapshot.plan = userInfo.plan }
+
         // Token usage is a separate, slower walk over conversation history; a failure or
         // timeout there must not take the quota gauges down with it.
         do {
-            if let usage = try await withTimeout(seconds: 10, operation: { try await self.fetchTokenUsage(endpoint: endpoint, now: now) }) {
+            if let usage = try await withTimeout(seconds: 10, operation: { try await self.fetchTokenUsage(endpoint: endpoint, modelIds: userInfo.modelIds, now: now) }) {
                 snapshot.today = usage.today
                 snapshot.week = usage.week
                 snapshot.session = usage.session
@@ -169,6 +180,51 @@ struct AntigravityUsageProvider: UsageProvider {
             Self.log.info("Antigravity token usage unavailable: \(String(describing: error), privacy: .public)")
         }
         return snapshot
+    }
+
+    private func fetchUserStatusInfo(endpoint: LSEndpoint) async -> UserStatusInfo {
+        do {
+            guard let statusData = try await withTimeout(seconds: 3, operation: {
+                try await self.callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: endpoint.csrf, method: "GetUserStatus")
+            }) else {
+                return UserStatusInfo()
+            }
+            return Self.parseUserStatusInfo(from: statusData)
+        } catch {
+            Self.log.info("Antigravity user status unavailable: \(String(describing: error), privacy: .public)")
+            return UserStatusInfo()
+        }
+    }
+
+    static func parseUserStatusInfo(from statusData: Data) -> UserStatusInfo {
+        guard let status = try? JSONSerialization.jsonObject(with: statusData) as? [String: Any],
+              let userStatus = status["userStatus"] as? [String: Any] else {
+            return UserStatusInfo()
+        }
+
+        var info = UserStatusInfo()
+
+        if let email = (userStatus["email"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !email.isEmpty {
+            info.email = email
+        }
+
+        let tierName = ((userStatus["userTier"] as? [String: Any])?["name"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let planInfo = (userStatus["planStatus"] as? [String: Any])?["planInfo"] as? [String: Any]
+        let planDisplay = (planInfo?["displayName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let planName = (planInfo?["planName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        info.plan = [tierName, planDisplay, planName].compactMap { $0 }.first { !$0.isEmpty }
+
+        if let configs = (userStatus["cascadeModelConfigData"] as? [String: Any])?["clientModelConfigs"] as? [[String: Any]] {
+            for c in configs {
+                let alias = c["modelOrAlias"] as? [String: Any]
+                guard let placeholder = (alias?["model"] as? String) ?? (alias?["alias"] as? String) else { continue }
+                if let id = c["modelId"] as? String, !id.isEmpty { info.modelIds[placeholder] = id }
+            }
+        }
+
+        return info
     }
 
     private func fetchQuotaFromLanguageServer(now: Date) async throws -> (UsageSnapshot, LSEndpoint)? {
@@ -493,21 +549,10 @@ struct AntigravityUsageProvider: UsageProvider {
     ///
     /// Model ids in those counters are opaque placeholders ("MODEL_PLACEHOLDER_M298");
     /// `GetUserStatus` maps them to public ids ("gemini-3.7-flash-high") for pricing.
-    private func fetchTokenUsage(endpoint: LSEndpoint, now: Date) async throws -> TokenUsageWindows? {
+    private func fetchTokenUsage(endpoint: LSEndpoint, modelIds: [String: String], now: Date) async throws -> TokenUsageWindows? {
         let weekStart = now.addingTimeInterval(-7 * 86400)
         let sessionStart = now.addingTimeInterval(-5 * 3600)
         let cal = Calendar.current
-
-        var modelIds: [String: String] = [:]
-        if let statusData = try await callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: endpoint.csrf, method: "GetUserStatus"),
-           let status = try? JSONSerialization.jsonObject(with: statusData) as? [String: Any],
-           let configs = ((status["userStatus"] as? [String: Any])?["cascadeModelConfigData"] as? [String: Any])?["clientModelConfigs"] as? [[String: Any]] {
-            for c in configs {
-                let alias = c["modelOrAlias"] as? [String: Any]
-                guard let placeholder = (alias?["model"] as? String) ?? (alias?["alias"] as? String) else { continue }
-                if let id = c["modelId"] as? String, !id.isEmpty { modelIds[placeholder] = id }
-            }
-        }
 
         Self.log.debug("Antigravity LS: \(modelIds.count, privacy: .public) model ids mapped")
         guard let listData = try await callLS(scheme: endpoint.scheme, port: endpoint.port, csrf: endpoint.csrf, method: "GetAllCascadeTrajectories") else {
@@ -646,7 +691,11 @@ struct AntigravityUsageProvider: UsageProvider {
             }
         }
 
-        return buildSnapshot(from: configs, now: now)
+        var snapshot = buildSnapshot(from: configs, now: now)
+        let info = Self.parseUserStatusInfo(from: data)
+        snapshot.account = info.email
+        snapshot.plan = info.plan
+        return snapshot
     }
 
     private func parseCommandModelConfigs(_ data: Data, now: Date) -> UsageSnapshot? {
