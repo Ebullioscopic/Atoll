@@ -54,6 +54,9 @@ jobs:
       - name: Validate timer alert behavior
         run: bash tests/run_timer_alert_regression.sh
 
+      - name: Validate focus log parsing
+        run: python3 -m unittest tests.test_focus_log
+
       - name: Download Metal Toolchain
         # The downloadable Metal Toolchain is an Xcode 26+ (macOS 26) component; older Xcode ships metal.
         run: |
