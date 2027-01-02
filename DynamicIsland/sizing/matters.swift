@@ -437,6 +437,15 @@ func addShadowPadding(to size: CGSize, isMinimalistic: Bool) -> CGSize {
 /// 2. The screen does NOT have a physical notch (safeAreaInsets.top == 0)
 ///
 /// Screens with a physical notch always use the standard notch shape.
+func shouldUseDynamicIslandMode(for screen: NSScreen) -> Bool {
+    guard Defaults[.externalDisplayStyle] == .dynamicIsland else {
+        return false
+    }
+
+    // Physical notch screens always use standard notch shape
+    return screen.safeAreaInsets.top <= 0
+}
+
 func shouldUseDynamicIslandMode(for screenName: String?) -> Bool {
     guard Defaults[.externalDisplayStyle] == .dynamicIsland else {
         return false
@@ -452,8 +461,7 @@ func shouldUseDynamicIslandMode(for screenName: String?) -> Bool {
         return false
     }
 
-    // Physical notch screens always use standard notch shape
-    return screen.safeAreaInsets.top <= 0
+    return shouldUseDynamicIslandMode(for: screen)
 }
 
 /// Corner radius insets for the Dynamic Island pill shape.
@@ -467,8 +475,78 @@ let dynamicIslandPillCornerRadiusInsets: (opened: CGFloat, closed: (standard: CG
 /// Extra window height past `screen.maxY` on physical-notch displays.
 let notchTopScreenBleedAmount: CGFloat = 4
 
+/// Returns the effective top screen bleed for a notch window on `screenFrame`
+/// in AppKit global coordinates (`+Y` up).
+///
+/// Returns `0` when the bleed strip directly above the window overlaps any
+/// frame in `otherScreenFrames`, preventing the black anti-gap strip from
+/// bleeding onto an upper display. Falls back to `screenFrame.width` when
+/// `windowWidth` is `nil` or non-positive.
+func notchTopScreenBleed(
+    for screenFrame: CGRect,
+    windowWidth: CGFloat? = nil,
+    otherScreenFrames: [CGRect],
+    baseBleed: CGFloat = notchTopScreenBleedAmount
+) -> CGFloat {
+    guard baseBleed > 0, screenFrame.width > 0, screenFrame.height > 0 else {
+        return max(0, baseBleed)
+    }
+
+    let spanWidth: CGFloat
+    if let windowWidth, windowWidth > 0 {
+        spanWidth = min(windowWidth.rounded(), screenFrame.width)
+    } else {
+        spanWidth = screenFrame.width
+    }
+
+    let bleedStrip = CGRect(
+        x: (screenFrame.midX - (spanWidth / 2)).rounded(),
+        y: screenFrame.maxY,
+        width: spanWidth,
+        height: baseBleed
+    )
+
+    return otherScreenFrames.contains { $0.intersects(bleedStrip) } ? 0 : baseBleed
+}
+
+/// Computes the rounded AppKit window frame anchored to the top-center of
+/// `screenFrame`, extending upward by `topBleed`.
+func notchWindowFrame(on screenFrame: CGRect, size: CGSize, topBleed: CGFloat) -> CGRect {
+    let clampedWidth = min(size.width, screenFrame.width).rounded()
+    let maxHeight = screenFrame.height + topBleed
+    let clampedHeight = min(size.height, maxHeight).rounded()
+    let newX = (screenFrame.midX - (clampedWidth / 2)).rounded()
+    let newY = (screenFrame.maxY + topBleed - clampedHeight).rounded()
+    return CGRect(x: newX, y: newY, width: clampedWidth, height: clampedHeight)
+}
+
+func notchTopScreenBleed(
+    for screen: NSScreen,
+    windowWidth: CGFloat? = nil,
+    allScreens: [NSScreen] = NSScreen.screens
+) -> CGFloat {
+    guard !shouldUseDynamicIslandMode(for: screen) else {
+        return 0
+    }
+
+    let otherFrames = allScreens
+        .filter { $0 !== screen && ($0.displayID == nil || $0.displayID != screen.displayID) }
+        .map(\.frame)
+
+    return notchTopScreenBleed(
+        for: screen.frame,
+        windowWidth: windowWidth,
+        otherScreenFrames: otherFrames,
+        baseBleed: notchTopScreenBleedAmount
+    )
+}
+
 func notchTopScreenBleed(for screenName: String?) -> CGFloat {
-    shouldUseDynamicIslandMode(for: screenName) ? 0 : notchTopScreenBleedAmount
+    let selectedScreen = screenName == nil ? NSScreen.main : NSScreen.screen(named: screenName)
+    guard let screen = selectedScreen else {
+        return notchTopScreenBleedAmount
+    }
+    return notchTopScreenBleed(for: screen)
 }
 
 /// Vertical offset from the top screen edge for the Dynamic Island pill.

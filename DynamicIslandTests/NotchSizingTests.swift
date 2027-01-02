@@ -83,3 +83,131 @@ final class NotchSizingTests: XCTestCase {
         XCTAssertEqual(timerTabHeight(active: true, presets: true, count: 12), base.height)
     }
 }
+
+final class NotchTopBleedTests: XCTestCase {
+    // Exact geometry reported in Ebullioscopic/Atoll#1022 (AppKit coordinates, +Y up).
+    private let builtIn = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+    private let upper4K = CGRect(x: -96, y: 1117, width: 1920, height: 1080)
+    private let baseWindowSize = CGSize(width: 690, height: 219)
+
+    func testSingleDisplayKeepsFullBleed() {
+        let bleed = notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [])
+        XCTAssertEqual(bleed, notchTopScreenBleedAmount)
+    }
+
+    func testUpperDisplayDirectlyAboveClearsLowerBleedAndEliminatesOverlap() {
+        let lowerBleed = notchTopScreenBleed(
+            for: builtIn,
+            windowWidth: baseWindowSize.width,
+            otherScreenFrames: [upper4K]
+        )
+        let upperBleed = notchTopScreenBleed(
+            for: upper4K,
+            windowWidth: baseWindowSize.width,
+            otherScreenFrames: [builtIn]
+        )
+        XCTAssertEqual(lowerBleed, 0)
+        XCTAssertEqual(upperBleed, notchTopScreenBleedAmount)
+
+        let windowSize = CGSize(width: baseWindowSize.width, height: baseWindowSize.height + lowerBleed)
+        let lowerFrame = notchWindowFrame(on: builtIn, size: windowSize, topBleed: lowerBleed)
+        XCTAssertEqual(lowerFrame, CGRect(x: 519, y: 898, width: 690, height: 219))
+        XCTAssertEqual(lowerFrame.maxY, builtIn.maxY)
+        XCTAssertTrue(lowerFrame.intersection(upper4K).isEmpty)
+    }
+
+    func testSideBySideDisplaysKeepFullBleed() {
+        let leftTall = CGRect(x: -1920, y: 0, width: 1920, height: 1440)
+        let rightTall = CGRect(x: 1728, y: 0, width: 1920, height: 1440)
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [leftTall, rightTall]),
+            notchTopScreenBleedAmount
+        )
+    }
+
+    func testDisplayBelowKeepsFullBleed() {
+        let below = CGRect(x: 0, y: -1080, width: 1920, height: 1080)
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [below]),
+            notchTopScreenBleedAmount
+        )
+    }
+
+    func testPartiallyOverlappingUpperDisplayClearsBleed() {
+        // Window spans x = [519, 1209].
+        let leftOverlap = CGRect(x: -480, y: 1117, width: 1000, height: 1080) // maxX = 520
+        let rightOverlap = CGRect(x: 1208, y: 1117, width: 1000, height: 1080) // minX = 1208
+        let leftTouchOnly = CGRect(x: -481, y: 1117, width: 1000, height: 1080) // maxX = 519
+        let rightTouchOnly = CGRect(x: 1209, y: 1117, width: 1000, height: 1080) // minX = 1209
+
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [leftOverlap]),
+            0
+        )
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [rightOverlap]),
+            0
+        )
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [leftTouchOnly]),
+            notchTopScreenBleedAmount
+        )
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [rightTouchOnly]),
+            notchTopScreenBleedAmount
+        )
+    }
+
+    func testDiagonallyOffsetUpperDisplayUsesWindowSpanAndFallsBackWhenWidthUnset() {
+        let farCorner = CGRect(x: 1600, y: 1117, width: 1920, height: 1080)
+        // Narrower notch window [519, 1209] clears the diagonally offset display.
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [farCorner]),
+            notchTopScreenBleedAmount
+        )
+        // Degenerate / unset widths fall back to the full display width [0, 1728].
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: nil, otherScreenFrames: [farCorner]),
+            0
+        )
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: 0, otherScreenFrames: [farCorner]),
+            0
+        )
+    }
+
+    func testMirroredDisplaysKeepFullBleed() {
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [builtIn]),
+            notchTopScreenBleedAmount
+        )
+    }
+
+    func testVerticalGapAndNegativeCoordinatesAndReconfiguration() {
+        // 1pt gap still intersects the 4pt strip; 4pt gap only touches its edge.
+        let onePointGap = CGRect(x: -96, y: 1118, width: 1920, height: 1080)
+        let fourPointGap = CGRect(x: -96, y: 1121, width: 1920, height: 1080)
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [onePointGap]),
+            0
+        )
+        XCTAssertEqual(
+            notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [fourPointGap]),
+            notchTopScreenBleedAmount
+        )
+
+        // Upper display set as primary (y = 0) with MacBook below it (y = -1117).
+        let negativeBuiltIn = CGRect(x: 0, y: -1117, width: 1728, height: 1117)
+        let primaryUpper = CGRect(x: -96, y: 0, width: 1920, height: 1080)
+        XCTAssertEqual(
+            notchTopScreenBleed(for: negativeBuiltIn, windowWidth: baseWindowSize.width, otherScreenFrames: [primaryUpper]),
+            0
+        )
+
+        // Dynamic reconfiguration: above -> side-by-side -> back above.
+        let sideBySide = CGRect(x: 1728, y: 0, width: 1920, height: 1080)
+        XCTAssertEqual(notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [upper4K]), 0)
+        XCTAssertEqual(notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [sideBySide]), notchTopScreenBleedAmount)
+        XCTAssertEqual(notchTopScreenBleed(for: builtIn, windowWidth: baseWindowSize.width, otherScreenFrames: [upper4K]), 0)
+    }
+}
