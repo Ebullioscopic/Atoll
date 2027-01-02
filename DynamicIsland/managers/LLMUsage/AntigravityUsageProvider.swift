@@ -61,12 +61,107 @@ struct AntigravityUsageProvider: UsageProvider {
             return lsSnapshot
         }
 
+        // The access token in the keychain expires within hours and only `agy` renews it,
+        // so let the CLI answer when it is installed.
+        if let executable = Self.cliExecutable(), await Self.hasSavedLogin(),
+           let cliSnapshot = await fetchFromCLI(executable: executable, now: now) {
+            return cliSnapshot
+        }
+
         let token = try await loadKeychainToken()
         guard let token else {
             throw UsageError.notConfigured("Antigravity not signed in")
         }
 
         return try await fetchFromCloudCode(token: token, now: now)
+    }
+
+    // MARK: - CLI
+
+    private static func cliExecutable() -> URL? {
+        // Apps opened from Finder don't inherit the shell's PATH.
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return ["\(home)/.local/bin/agy", "/opt/homebrew/bin/agy", "/usr/local/bin/agy"]
+            .first { FileManager.default.isExecutableFile(atPath: $0) }
+            .map { URL(fileURLWithPath: $0) }
+    }
+
+    /// Looks the item up without reading its secret, so a signed-out `agy` is never started
+    /// from a background refresh.
+    private static func hasSavedLogin() async -> Bool {
+        await run(URL(fileURLWithPath: "/usr/bin/security"),
+                  arguments: ["find-generic-password", "-a", "antigravity-unified", "-s", "gemini"], timeout: 3) != nil
+    }
+
+    func fetchFromCLI(executable: URL, now: Date, timeout: TimeInterval = 15) async -> UsageSnapshot? {
+        guard let data = await Self.run(executable, arguments: ["usage", "--output-format", "json"], timeout: timeout),
+              let snapshot = parseCLIUsage(data, now: now) else {
+            Self.log.info("Antigravity CLI: no usable quota from \(executable.path, privacy: .public)")
+            return nil
+        }
+        return snapshot
+    }
+
+    /// `agy usage` reports the same buckets as RetrieveUserQuotaSummary under snake_case names.
+    func parseCLIUsage(_ data: Data, now: Date) -> UsageSnapshot? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let usage = (obj["command"] as? [String: Any])?["data"] as? [String: Any],
+              let groups = usage["groups"] as? [[String: Any]] else { return nil }
+
+        let renamed = groups.map { group -> [String: Any] in
+            let buckets = group["buckets"] as? [[String: Any]] ?? []
+            return ["buckets": buckets.map { bucket -> [String: Any] in
+                var result: [String: Any] = [:]
+                result["bucketId"] = bucket["id"]
+                result["resetTime"] = bucket["reset_time"]
+                // Absent when the CLI doesn't know what is left; the parser then skips the bucket.
+                result["remainingFraction"] = bucket["remaining_fraction"]
+                return result
+            }]
+        }
+        guard let summary = try? JSONSerialization.data(withJSONObject: ["groups": renamed]),
+              let snapshot = parseQuotaSummary(summary, now: now),
+              !snapshot.models.isEmpty else { return nil }
+        return snapshot
+    }
+
+    /// Standard output of a command that exits successfully within `timeout`, otherwise nil.
+    private static func run(_ executable: URL, arguments: [String], timeout: TimeInterval) async -> Data? {
+        // A file rather than a pipe: a helper process left running by the command would hold
+        // a pipe open and block the read.
+        let outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("atoll-\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: outputURL.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+              let output = try? FileHandle(forWritingTo: outputURL) else { return nil }
+        defer {
+            try? output.close()
+            try? FileManager.default.removeItem(at: outputURL)
+        }
+
+        let task = Process()
+        task.executableURL = executable
+        task.arguments = arguments
+        task.currentDirectoryURL = FileManager.default.temporaryDirectory
+        task.environment = ProcessInfo.processInfo.environment.merging(["AGY_CLI_DISABLE_AUTO_UPDATE": "true"]) { $1 }
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = output
+        task.standardError = FileHandle.nullDevice
+
+        let watchdog = DispatchWorkItem {
+            if task.isRunning { kill(task.processIdentifier, SIGKILL) }
+        }
+        let launched = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            task.terminationHandler = { _ in continuation.resume(returning: true) }
+            do {
+                try task.run()
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: watchdog)
+            } catch {
+                task.terminationHandler = nil
+                continuation.resume(returning: false)
+            }
+        }
+        watchdog.cancel()
+        guard launched, task.terminationReason == .exit, task.terminationStatus == 0 else { return nil }
+        return try? Data(contentsOf: outputURL)
     }
 
     // MARK: - Keychain
