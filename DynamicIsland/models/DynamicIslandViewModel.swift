@@ -465,6 +465,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         if let target {
             coordinator.currentView = target
         } else if notchState == .closed {
+            if coordinator.rememberedTabHasExpired() {
+                coordinator.currentView = opensShelfByDefault ? .shelf : .home
+            }
             coordinator.selectOpenDestination()
             if !Defaults[.enableMinimalisticUI], TerminalManager.shared.shouldOpenToTerminal() {
                 coordinator.currentView = .terminal
@@ -525,6 +528,9 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
     }
 
     func close() {
+        // close() also runs on a notch that is already closed; only a real
+        // close starts the "Remember last tab" timeout.
+        if notchState == .open { coordinator.noteNotchClosed() }
         returnKeyboardFocusIfNeeded()
         let targetSize = getClosedNotchSize(screen: screen)
         notchSize = targetSize
@@ -541,11 +547,16 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         if coordinator.selectedOpenDestination.isFixed {
             return
         }
-        if !ShelfStateViewModel.shared.isEmpty && Defaults[.openShelfByDefault] && !Defaults[.enableMinimalisticUI] {
+        if opensShelfByDefault {
             coordinator.currentView = .shelf
         } else if !coordinator.openLastTabByDefault {
             coordinator.currentView = .home
         }
+    }
+
+    /// A shelf holding files is the tab "Automatic" opens, when the user allows it.
+    private var opensShelfByDefault: Bool {
+        !ShelfStateViewModel.shared.isEmpty && Defaults[.openShelfByDefault] && !Defaults[.enableMinimalisticUI]
     }
 
     /// A typing tab made the notch key, and the Terminal tab also activates Atoll. Hand both

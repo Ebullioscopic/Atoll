@@ -18,6 +18,28 @@ enum NotchOpenDestination: String, CaseIterable {
     }
 }
 
+/// How long "Remember last tab" keeps the last tab once the notch has closed.
+/// After that the notch opens to Home again, as it does with "Automatic".
+enum RememberedTabTimeout {
+    /// Stored value for "Never": the last tab is kept until another one is picked.
+    static let never: TimeInterval = 0
+
+    /// Choices offered in Settings, in seconds.
+    static let presets: [TimeInterval] = [2, 5, 10, 30, 60, 300]
+
+    /// True once the notch has stayed closed for `timeout`. Nothing expires
+    /// with "Never", or before the notch has closed for the first time.
+    static func hasExpired(closedAt: Date?, now: Date, timeout: TimeInterval) -> Bool {
+        guard timeout > 0, let closedAt else { return false }
+        return now.timeIntervalSince(closedAt) >= timeout
+    }
+
+    /// "2 seconds", "1 minute", in the user's language.
+    static func label(for timeout: TimeInterval) -> String {
+        Duration.seconds(timeout).formatted(.units(allowed: [.minutes, .seconds], width: .wide))
+    }
+}
+
 struct StandardNotchTabAvailability {
     var home: Bool
     var shelf: Bool

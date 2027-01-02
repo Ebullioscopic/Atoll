@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Lyrics:** Lyrics of tracks already played are kept on this Mac and shown straight away the next time, after a relaunch too, without being looked up again. The cache takes up to 50 MB by default, drops the lyrics used longest ago first, and can be resized, turned off or cleared in Settings. (#966)
 - **Clipboard:** The clipboard panel can be used from the keyboard: type to search, `↑`/`↓` (or `⌃N`/`⌃P`) to choose an item, `Return` to copy it and `Esc` to close. (#960)
 - **Clipboard:** New "Open at pointer" option opens the clipboard panel next to the mouse pointer on that display and closes it when you click elsewhere. (#960)
+- **Notch:** With "Remember last tab", a new "Return to Home after" setting opens the notch to Home again once it has stayed closed for the chosen time, from 2 seconds to 5 minutes. "Never", the default, keeps the last tab as before.
 
 ### Changed
 - **Onboarding:** The welcome flow is redesigned as a native macOS setup: it shows what Atoll does, explains each permission before asking (each can be skipped), lets you pick the standard or minimalistic layout, and has Back and Continue buttons with a progress indicator.
