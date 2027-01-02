@@ -5721,9 +5721,12 @@ struct Appearance: View {
             ) {
                 HStack {
                     Text("Closed notch / pill width")
+                        .fixedSize()
                     Spacer()
                     Text("\(Int(closedNotchWidth)) px")
                         .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .fixedSize()
                 }
             }
             .settingsHighlight(id: highlightID("Closed notch / pill width"))
