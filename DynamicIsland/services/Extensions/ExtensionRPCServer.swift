@@ -101,6 +101,13 @@ final class ExtensionRPCServer {
         let params = NWParameters(tls: nil)
         let wsOptions = NWProtocolWebSocket.Options()
         wsOptions.autoReplyPing = true
+        wsOptions.setClientRequestHandler(queue) { subprotocols, headers in
+            guard Self.shouldAcceptHandshake(headers: headers) else {
+                Logger.log("Rejected WebSocket RPC handshake with disallowed Origin header", category: .extensions)
+                return NWProtocolWebSocket.Response(status: .reject, subprotocol: nil)
+            }
+            return NWProtocolWebSocket.Response(status: .accept, subprotocol: subprotocols.first)
+        }
         params.defaultProtocolStack.applicationProtocols.insert(wsOptions, at: 0)
         // Without this the listener takes the wildcard address and the port is
         // reachable from the local network.
@@ -316,6 +323,12 @@ final class ExtensionRPCServer {
         }
     }
 
+    /// Rejects browser-initiated WebSocket upgrades (which always include an `Origin` header)
+    /// to prevent Cross-Site WebSocket Hijacking (CSWSH) from arbitrary web pages.
+    static func shouldAcceptHandshake(headers: [(name: String, value: String)]) -> Bool {
+        !headers.contains { $0.name.caseInsensitiveCompare("Origin") == .orderedSame }
+    }
+
     static func isLoopback(_ host: NWEndpoint.Host) -> Bool {
         switch host {
         case .ipv4(let address):
@@ -383,10 +396,13 @@ final class ExtensionRPCServer {
             return
         }
 
-        // Resolve bundle identifier from first authorization request
+        // Bind bundle identifier from the first request if provided and non-empty.
+        // Once bound, ignore attempts to silently swap it on the same socket.
         if clientConn.bundleIdentifier == nil,
            let params = request.params,
-           let bi = params["bundleIdentifier"]?.stringValue {
+           let bi = params["bundleIdentifier"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !bi.isEmpty,
+           bi != "unknown" {
             clientConn.bundleIdentifier = bi
             connections[connID] = clientConn
         }

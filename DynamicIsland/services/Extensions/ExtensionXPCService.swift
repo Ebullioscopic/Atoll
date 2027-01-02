@@ -52,16 +52,20 @@ final class ExtensionXPCService: NSObject, @preconcurrency AtollXPCServiceProtoc
                 return
             }
 
-            let entry = self.authorizationManager.ensureEntryExists(bundleIdentifier: self.bundleIdentifier, appName: self.resolvedApplicationName())
+            let appName = self.resolvedApplicationName()
+            let existingEntry = self.authorizationManager.ensureEntryExists(bundleIdentifier: self.bundleIdentifier, appName: appName)
 
-            if entry.status == .pending {
-                self.authorizationManager.authorize(bundleIdentifier: self.bundleIdentifier, appName: self.resolvedApplicationName())
-                self.host?.notifyAuthorizationChange(bundleIdentifier: self.bundleIdentifier, isAuthorized: true)
-                reply(true, nil)
+            if existingEntry.status == .pending {
+                let updated = self.authorizationManager.requestUserAuthorization(
+                    bundleIdentifier: self.bundleIdentifier,
+                    appName: appName
+                )
+                self.host?.notifyAuthorizationChange(bundleIdentifier: self.bundleIdentifier, isAuthorized: updated.isAuthorized)
+                reply(updated.isAuthorized, updated.isAuthorized ? nil : ExtensionValidationError.unauthorized.asNSError)
                 return
             }
 
-            reply(entry.isAuthorized, entry.isAuthorized ? nil : ExtensionValidationError.unauthorized.asNSError)
+            reply(existingEntry.isAuthorized, existingEntry.isAuthorized ? nil : ExtensionValidationError.unauthorized.asNSError)
         }
     }
 

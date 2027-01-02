@@ -454,14 +454,19 @@ class ScreenAssistantManager: NSObject, ObservableObject {
         let selectedModel = Defaults[.selectedAIModel] ?? AIModel(id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", supportsThinking: true)
         let modelId = selectedModel.id
         
-        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelId):generateContent?key=\(apiKey)") else {
+        guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(modelId):generateContent") else {
             print("❌ ScreenAssistant: Invalid Gemini API URL")
             addAssistantMessage("Error: Invalid API URL")
             isLoading = false
             return
         }
         
-        performAPIRequest(url: url, requestBody: buildGeminiRequestBody(message: message, files: files), provider: .gemini)
+        performAPIRequest(
+            url: url,
+            requestBody: buildGeminiRequestBody(message: message, files: files),
+            provider: .gemini,
+            headers: ["x-goog-api-key": apiKey]
+        )
     }
     
     private func sendToOpenAIAPI(message: String, files: [ScreenAssistantFile]) {
@@ -727,10 +732,13 @@ class ScreenAssistantManager: NSObject, ObservableObject {
     
     // MARK: - API Request Performers
     
-    private func performAPIRequest(url: URL, requestBody: [String: Any], provider: AIModelProvider) {
+    private func performAPIRequest(url: URL, requestBody: [String: Any], provider: AIModelProvider, headers: [String: String] = [:]) {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.addValue("application/json", forHTTPHeaderField: "Content-Type")
+        for (header, value) in headers {
+            request.addValue(value, forHTTPHeaderField: header)
+        }
         
         do {
             let jsonData = try JSONSerialization.data(withJSONObject: requestBody, options: .prettyPrinted)

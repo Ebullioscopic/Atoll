@@ -406,6 +406,21 @@ private struct ExtensionEntryRow: View {
             ))
             .font(.caption)
             .disabled(!authManager.areNotchExperiencesEnabled)
+
+            Toggle("File Sharing", isOn: Binding(
+                get: { entry.allowedScopes.contains(.fileSharing) },
+                set: { enabled in
+                    var newScopes = entry.allowedScopes
+                    if enabled {
+                        newScopes.insert(.fileSharing)
+                    } else {
+                        newScopes.remove(.fileSharing)
+                    }
+                    authManager.updateAllowedScopes(bundleIdentifier: entry.bundleIdentifier, allowedScopes: newScopes)
+                }
+            ))
+            .font(.caption)
+            .disabled(!Defaults[.enableExtensionFileSharing])
         }
     }
     
