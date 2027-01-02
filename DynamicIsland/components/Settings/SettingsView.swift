@@ -495,6 +495,8 @@ private enum SettingsSearchIndex {
         SettingsSearchEntry(tab: .stats, title: "OpenRouter Per-model Analytics", keywords: ["llm", "openrouter", "management", "key", "analytics"], highlightID: SettingsTab.stats.highlightID(for: "OpenRouter Per-model Analytics")),
         SettingsSearchEntry(tab: .stats, title: "DeepSeek Provider", keywords: ["llm", "deepseek", "provider", "balance", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "DeepSeek Provider")),
         SettingsSearchEntry(tab: .stats, title: "DeepSeek API Key", keywords: ["llm", "deepseek", "api", "key", "token"], highlightID: SettingsTab.stats.highlightID(for: "DeepSeek API Key")),
+        SettingsSearchEntry(tab: .stats, title: "Anubis Router Provider", keywords: ["llm", "anubis router", "provider", "balance", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "Anubis Router Provider")),
+        SettingsSearchEntry(tab: .stats, title: "Anubis Router API Key", keywords: ["llm", "anubis router", "api", "key", "token"], highlightID: SettingsTab.stats.highlightID(for: "Anubis Router API Key")),
         SettingsSearchEntry(tab: .stats, title: "New API Accounts", keywords: ["llm", "new api", "newapi", "accounts", "key", "token"], highlightID: SettingsTab.stats.highlightID(for: "New API Accounts")),
         SettingsSearchEntry(tab: .stats, title: "Stop monitoring after closing the notch", keywords: ["stats", "auto stop"], highlightID: SettingsTab.stats.highlightID(for: "Stop monitoring after closing the notch")),
         SettingsSearchEntry(tab: .stats, title: "CPU Usage", keywords: ["cpu", "graph"], highlightID: SettingsTab.stats.highlightID(for: "CPU Usage")),
@@ -8399,6 +8401,7 @@ struct StatsSettings: View {
     @Default(.enableNewAPIProvider) var enableNewAPIProvider
     @Default(.enableOpenRouterProvider) var enableOpenRouterProvider
     @Default(.enableDeepSeekProvider) var enableDeepSeekProvider
+    @Default(.enableAnubisRouterProvider) var enableAnubisRouterProvider
     @Default(.statsStopWhenNotchCloses) var statsStopWhenNotchCloses
     @Default(.statsUpdateInterval) var statsUpdateInterval
     @Default(.showCpuGraph) var showCpuGraph
@@ -8419,6 +8422,9 @@ struct StatsSettings: View {
     @State private var deepSeekAPIKey = ""
     @State private var hasDeepSeekKey = false
     @State private var deepSeekErrorMessage: String?
+    @State private var anubisRouterAPIKey = ""
+    @State private var hasAnubisRouterKey = false
+    @State private var anubisRouterErrorMessage: String?
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.stats.highlightID(for: title)
@@ -8498,6 +8504,35 @@ struct StatsSettings: View {
             LLMUsageManager.shared.refreshAll(force: true)
         } catch {
             deepSeekErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func saveAnubisRouterKey() {
+        let trimmed = anubisRouterAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            anubisRouterErrorMessage = String(localized: "Enter an Anubis Router API key.")
+            return
+        }
+        do {
+            try AnubisRouterKeychain.save(trimmed)
+            anubisRouterAPIKey = ""
+            hasAnubisRouterKey = true
+            anubisRouterErrorMessage = nil
+            LLMUsageManager.shared.refreshAll(force: true)
+        } catch {
+            anubisRouterErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func deleteAnubisRouterKey() {
+        do {
+            try AnubisRouterKeychain.delete()
+            anubisRouterAPIKey = ""
+            hasAnubisRouterKey = false
+            anubisRouterErrorMessage = nil
+            LLMUsageManager.shared.refreshAll(force: true)
+        } catch {
+            anubisRouterErrorMessage = error.localizedDescription
         }
     }
 
@@ -8584,6 +8619,14 @@ struct StatsSettings: View {
                     .onChange(of: enableDeepSeekProvider) { _, _ in
                         LLMUsageManager.shared.refreshAll(force: true)
                     }
+
+                    Defaults.Toggle(key: .enableAnubisRouterProvider) {
+                        Text("Anubis Router")
+                    }
+                    .settingsHighlight(id: highlightID("Anubis Router Provider"))
+                    .onChange(of: enableAnubisRouterProvider) { _, _ in
+                        LLMUsageManager.shared.refreshAll(force: true)
+                    }
                 } header: {
                     Text("LLM providers")
                 } footer: {
@@ -8659,6 +8702,40 @@ struct StatsSettings: View {
                         Text("DeepSeek")
                     } footer: {
                         Text("Shows your prepaid DeepSeek balance and warns when it is too low for API calls. The key is stored in the macOS Keychain.")
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                    }
+                }
+
+                if enableAnubisRouterProvider {
+                    Section {
+                        SecureField(hasAnubisRouterKey ? "Replace saved API key" : "API key", text: $anubisRouterAPIKey)
+                            .textContentType(.password)
+                            .settingsHighlight(id: highlightID("Anubis Router API Key"))
+
+                        HStack {
+                            Button("Save Anubis Router Key") {
+                                saveAnubisRouterKey()
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button("Remove Key", role: .destructive) {
+                                deleteAnubisRouterKey()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!hasAnubisRouterKey)
+                        }
+
+                        if let anubisRouterErrorMessage {
+                            Text(anubisRouterErrorMessage)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                    } header: {
+                        Text("Anubis Router")
+                    } footer: {
+                        Text("Shows your prepaid Anubis Router balance and warns when it is too low for API calls. The key is stored in the macOS Keychain.")
                             .multilineTextAlignment(.trailing)
                             .foregroundStyle(.secondary)
                             .font(.caption)
@@ -8925,6 +9002,7 @@ struct StatsSettings: View {
             newAPIAccounts = Defaults[.newAPIAccounts]
             hasOpenRouterKey = OpenRouterKeychain.hasKey()
             hasDeepSeekKey = DeepSeekKeychain.hasKey()
+            hasAnubisRouterKey = AnubisRouterKeychain.hasKey()
         }
         .sheet(isPresented: $isNewAPIEditorPresented) {
             NewAPIAccountEditor(account: editingNewAPIAccount) { account, apiKey in

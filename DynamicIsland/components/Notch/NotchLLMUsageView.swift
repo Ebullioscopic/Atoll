@@ -90,6 +90,8 @@ struct NotchLLMUsageView: View {
                     openRouterSuccess(snap)
                 } else if provider == .deepseek {
                     deepSeekSuccess(snap)
+                } else if provider == .anubisRouter {
+                    anubisRouterSuccess(snap)
                 } else {
                     success(snap, provider: provider)
                 }
@@ -264,6 +266,39 @@ struct NotchLLMUsageView: View {
                     .font(.caption2)
                     .foregroundStyle(.orange)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func anubisRouterSuccess(_ snap: UsageSnapshot) -> some View {
+        if let wallet = snap.anubisRouterWallet {
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Balance")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(wallet.balance, format: .currency(code: wallet.currency))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    HStack(spacing: 4) {
+                        Text("Added \(wallet.credits, format: .currency(code: wallet.currency))")
+                        Text(verbatim: "·")
+                        Text("Used \(wallet.consumed, format: .currency(code: wallet.currency))")
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                }
+                if wallet.balance <= 0 {
+                    Label("Balance too low for API calls", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            }
+        } else {
+            Text("No balance reported").font(.caption2).foregroundStyle(.secondary)
         }
     }
 
