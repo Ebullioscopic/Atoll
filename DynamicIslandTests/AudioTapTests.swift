@@ -75,4 +75,93 @@ final class AudioTapTests: XCTestCase {
         XCTAssertFalse(TidalController.isBrowserSource("com.spotify.client"))
         XCTAssertFalse(TidalController.isBrowserSource("com.apple.Music"))
     }
+
+    func testMicrophoneMonitorIgnoresProcessTapOnlyProcesses() {
+        XCTAssertFalse(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: false,
+                inputDevices: []
+            )
+        )
+    }
+
+    func testMicrophoneMonitorIgnoresTapOnlyAggregateDevices() {
+        XCTAssertFalse(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: false,
+                inputDevices: [101],
+                isMicrophoneDevice: { _ in false }
+            )
+        )
+    }
+
+    func testMicrophoneMonitorDetectsRealMicrophoneCapture() {
+        XCTAssertTrue(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: false,
+                inputDevices: [88],
+                isMicrophoneDevice: { $0 == 88 }
+            )
+        )
+    }
+
+    func testMicrophoneMonitorFallsBackWhenInputDeviceQueryFails() {
+        XCTAssertTrue(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: false,
+                inputDevices: nil
+            )
+        )
+    }
+
+    func testMicrophoneMonitorIgnoresOwnProcessAndInactiveProcesses() {
+        XCTAssertFalse(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: true,
+                isOwnProcess: true,
+                inputDevices: [88]
+            )
+        )
+        XCTAssertFalse(
+            MicrophoneMonitor.isProcessCapturingMicrophone(
+                isRunningInput: false,
+                isOwnProcess: false,
+                inputDevices: [88]
+            )
+        )
+    }
+
+    func testTapBackedAggregateFallsBackWhenNestedQueriesFail() {
+        XCTAssertTrue(
+            MicrophoneMonitor.tapBackedAggregateHasMicrophoneInput(
+                subDevices: nil,
+                subDeviceHasInputChannels: { _ in false }
+            )
+        )
+        XCTAssertTrue(
+            MicrophoneMonitor.tapBackedAggregateHasMicrophoneInput(
+                subDevices: [81, 88],
+                subDeviceHasInputChannels: { $0 == 88 ? nil : false }
+            )
+        )
+    }
+
+    func testTapBackedAggregateExcludesConfirmedOutputOnlySubdevices() {
+        XCTAssertFalse(
+            MicrophoneMonitor.tapBackedAggregateHasMicrophoneInput(
+                subDevices: [],
+                subDeviceHasInputChannels: { _ in true }
+            )
+        )
+        XCTAssertFalse(
+            MicrophoneMonitor.tapBackedAggregateHasMicrophoneInput(
+                subDevices: [81],
+                subDeviceHasInputChannels: { _ in false }
+            )
+        )
+    }
 }

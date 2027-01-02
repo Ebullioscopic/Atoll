@@ -43,12 +43,17 @@ class MicrophoneMonitor: ObservableObject {
     @Published var activeApp: String? = nil
     @Published var isMonitoring: Bool = false
     
+    private struct ProcessListenerRegistration {
+        var runningInput: AudioObjectPropertyListenerBlock?
+        var inputDevices: AudioObjectPropertyListenerBlock?
+    }
+
     // MARK: - Private Properties
     private var defaultInputDevice: AudioDeviceID = 0
     private var deviceListener: AudioObjectPropertyListenerBlock?
     private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
     private var processListListener: AudioObjectPropertyListenerBlock?
-    private var processListeners: [AudioObjectID: AudioObjectPropertyListenerBlock] = [:]
+    private var processListeners: [AudioObjectID: ProcessListenerRegistration] = [:]
     private var deactivationTask: Task<Void, Never>?
     private let ownPID = ProcessInfo.processInfo.processIdentifier
     
@@ -135,20 +140,41 @@ class MicrophoneMonitor: ObservableObject {
     
     // MARK: - State
     
-    /// Whether any other process is capturing audio input right now.
+    /// Whether any other process is capturing from an actual microphone input
+    /// device right now.
     ///
-    /// Atoll's own process is left out: its audio visualiser and per-app
-    /// volume taps read audio through aggregate devices, and that must not
-    /// light the indicator. If CoreAudio returns no process list at all, the
-    /// default input device's running state is used instead.
+    /// CoreAudio sets `kAudioProcessPropertyIsRunningInput` not only for
+    /// microphone capture, but also for any app reading system playback audio
+    /// via a CoreAudio Process Tap (such as audio routers, equalizers, or
+    /// Atoll's own visualizer/per-app volume taps). Checking each process's
+    /// input device list (`kAudioProcessPropertyDevices` in input scope)
+    /// distinguishes real microphone capture from process-tap-only loopback:
+    /// a tap-only process reports no input devices (or only a tap-backed
+    /// aggregate device with no input-capable subdevices).
     private func isInputRunning() -> Bool {
         let processes = AudioProcessQuery.processObjectIDs()
         guard !processes.isEmpty else {
             return defaultInputDevice != 0 && Self.isDeviceRunningSomewhere(defaultInputDevice)
         }
         return processes.contains { process in
-            Self.isRunningInput(process) && AudioProcessQuery.pid(for: process) != ownPID
+            Self.isProcessCapturingMicrophone(
+                isRunningInput: Self.isRunningInput(process),
+                isOwnProcess: AudioProcessQuery.pid(for: process) == ownPID,
+                inputDevices: AudioProcessQuery.inputDeviceIDs(for: process),
+                isMicrophoneDevice: Self.isMicrophoneInputDevice
+            )
         }
+    }
+
+    nonisolated static func isProcessCapturingMicrophone(
+        isRunningInput: Bool,
+        isOwnProcess: Bool,
+        inputDevices: [AudioDeviceID]?,
+        isMicrophoneDevice: (AudioDeviceID) -> Bool = { _ in true }
+    ) -> Bool {
+        guard isRunningInput, !isOwnProcess else { return false }
+        guard let inputDevices else { return true }
+        return inputDevices.contains(where: isMicrophoneDevice)
     }
     
     // MARK: - Listeners
@@ -225,43 +251,168 @@ class MicrophoneMonitor: ObservableObject {
         deviceListener = nil
     }
     
-    /// Keep one `IsRunningInput` listener per live process object.
+    /// Keep `IsRunningInput` and input-device listeners per live process object.
+    ///
+    /// Watching input devices as well ensures that a process already running a
+    /// CoreAudio Process Tap (`IsRunningInput == 1`) triggers a recount if it
+    /// later opens or closes a real microphone.
     private func syncProcessListeners() {
         let current = Set(AudioProcessQuery.processObjectIDs())
         
-        for (process, block) in processListeners where !current.contains(process) {
-            var address = Self.address(kAudioProcessPropertyIsRunningInput)
-            AudioObjectRemovePropertyListenerBlock(process, &address, .main, block)
+        for (process, registration) in processListeners where !current.contains(process) {
+            removeProcessListeners(for: process, registration: registration)
             processListeners[process] = nil
         }
         
-        for process in current where processListeners[process] == nil {
-            var address = Self.address(kAudioProcessPropertyIsRunningInput)
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                Task { @MainActor in self?.checkMicrophoneStatus() }
+        for process in current {
+            var registration = processListeners[process] ?? ProcessListenerRegistration()
+            if registration.runningInput == nil {
+                var runningAddress = Self.address(kAudioProcessPropertyIsRunningInput)
+                let runningBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                    Task { @MainActor in self?.checkMicrophoneStatus() }
+                }
+                if AudioObjectAddPropertyListenerBlock(process, &runningAddress, .main, runningBlock) == noErr {
+                    registration.runningInput = runningBlock
+                }
             }
-            if AudioObjectAddPropertyListenerBlock(process, &address, .main, block) == noErr {
-                processListeners[process] = block
+
+            if registration.inputDevices == nil {
+                var devicesAddress = Self.address(
+                    kAudioProcessPropertyDevices,
+                    scope: kAudioObjectPropertyScopeInput
+                )
+                let devicesBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                    Task { @MainActor in self?.checkMicrophoneStatus() }
+                }
+                if AudioObjectAddPropertyListenerBlock(process, &devicesAddress, .main, devicesBlock) == noErr {
+                    registration.inputDevices = devicesBlock
+                }
+            }
+
+            if registration.runningInput != nil || registration.inputDevices != nil {
+                processListeners[process] = registration
             }
         }
     }
     
     private func removeAllProcessListeners() {
-        for (process, block) in processListeners {
+        for (process, registration) in processListeners {
+            removeProcessListeners(for: process, registration: registration)
+        }
+        processListeners.removeAll()
+    }
+
+    private func removeProcessListeners(
+        for process: AudioObjectID,
+        registration: ProcessListenerRegistration
+    ) {
+        if let block = registration.runningInput {
             var address = Self.address(kAudioProcessPropertyIsRunningInput)
             AudioObjectRemovePropertyListenerBlock(process, &address, .main, block)
         }
-        processListeners.removeAll()
+        if let block = registration.inputDevices {
+            var address = Self.address(
+                kAudioProcessPropertyDevices,
+                scope: kAudioObjectPropertyScopeInput
+            )
+            AudioObjectRemovePropertyListenerBlock(process, &address, .main, block)
+        }
     }
     
     // MARK: - CoreAudio reads
     
-    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    private nonisolated static func address(
+        _ selector: AudioObjectPropertySelector,
+        scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
+    ) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(
             mSelector: selector,
-            mScope: kAudioObjectPropertyScopeGlobal,
+            mScope: scope,
             mElement: kAudioObjectPropertyElementMain
         )
+    }
+
+    /// Returns `false` only for aggregate devices backed by a Process Tap that
+    /// are confirmed to have no input-capable subdevices of their own.
+    ///
+    /// Nested CoreAudio query failures fall back conservatively to `true` so
+    /// real microphone capture through a mixed Tap + microphone aggregate is
+    /// never suppressed.
+    private nonisolated static func isMicrophoneInputDevice(_ deviceID: AudioDeviceID) -> Bool {
+        var tapAddress = address(kAudioAggregateDevicePropertyTapList)
+        guard AudioObjectHasProperty(deviceID, &tapAddress) else {
+            return true
+        }
+        var tapSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(deviceID, &tapAddress, 0, nil, &tapSize) == noErr,
+              tapSize > 0 else {
+            return true
+        }
+
+        return tapBackedAggregateHasMicrophoneInput(
+            subDevices: activeSubDeviceIDs(for: deviceID),
+            subDeviceHasInputChannels: hasInputChannels
+        )
+    }
+
+    nonisolated static func tapBackedAggregateHasMicrophoneInput(
+        subDevices: [AudioDeviceID]?,
+        subDeviceHasInputChannels: (AudioDeviceID) -> Bool?
+    ) -> Bool {
+        guard let subDevices else { return true }
+        return subDevices.contains { subDevice in
+            subDevice != kAudioObjectUnknown && (subDeviceHasInputChannels(subDevice) ?? true)
+        }
+    }
+
+    private nonisolated static func activeSubDeviceIDs(for deviceID: AudioDeviceID) -> [AudioDeviceID]? {
+        var subAddress = address(kAudioAggregateDevicePropertyActiveSubDeviceList)
+        var subSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(deviceID, &subAddress, 0, nil, &subSize) == noErr else {
+            return nil
+        }
+        guard subSize >= UInt32(MemoryLayout<AudioDeviceID>.size) else {
+            return []
+        }
+
+        var subDevices = [AudioDeviceID](
+            repeating: AudioDeviceID(kAudioObjectUnknown),
+            count: Int(subSize) / MemoryLayout<AudioDeviceID>.size
+        )
+        guard AudioObjectGetPropertyData(deviceID, &subAddress, 0, nil, &subSize, &subDevices) == noErr else {
+            return nil
+        }
+
+        return subDevices
+    }
+
+    private nonisolated static func hasInputChannels(_ deviceID: AudioDeviceID) -> Bool? {
+        var cfgAddress = address(
+            kAudioDevicePropertyStreamConfiguration,
+            scope: kAudioObjectPropertyScopeInput
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(deviceID, &cfgAddress, 0, nil, &size) == noErr else {
+            return nil
+        }
+        guard size > 0 else {
+            return false
+        }
+
+        let raw = UnsafeMutableRawPointer.allocate(
+            byteCount: Int(size),
+            alignment: MemoryLayout<AudioBufferList>.alignment
+        )
+        defer { raw.deallocate() }
+
+        guard AudioObjectGetPropertyData(deviceID, &cfgAddress, 0, nil, &size, raw) == noErr else {
+            return nil
+        }
+
+        let bufferList = UnsafeMutableAudioBufferListPointer(
+            raw.assumingMemoryBound(to: AudioBufferList.self)
+        )
+        return bufferList.contains { $0.mNumberChannels > 0 }
     }
     
     /// Get default input device ID
