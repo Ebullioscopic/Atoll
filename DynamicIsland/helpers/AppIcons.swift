@@ -55,25 +55,51 @@ struct AppIcons {
 private enum AppIconCache {
     static let icons: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 32
+        cache.countLimit = 64
         return cache
     }()
+    private static let missLock = NSLock()
+    private static var missingBundleIDs: Set<String> = []
+
     private static let launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
         forName: NSWorkspace.didLaunchApplicationNotification,
         object: nil,
         queue: nil
     ) { _ in
         icons.removeAllObjects()
+        missLock.lock()
+        missingBundleIDs.removeAll()
+        missLock.unlock()
     }
 
     static func icon(for bundleID: String) -> NSImage? {
         _ = launchObserver
+        if bundleID == Bundle.main.bundleIdentifier, let appIcon = NSApp?.applicationIconImage {
+            return appIcon
+        }
         if let cached = icons.object(forKey: bundleID as NSString) { return cached }
+        missLock.lock()
+        let isKnownMiss = missingBundleIDs.contains(bundleID)
+        missLock.unlock()
+        if isKnownMiss { return nil }
+
         let workspace = NSWorkspace.shared
-        guard let appURL = workspace.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
-        let icon = workspace.icon(forFile: appURL.path)
-        icons.setObject(icon, forKey: bundleID as NSString)
-        return icon
+        let resolvedIcon: NSImage?
+        if let appURL = workspace.urlForApplication(withBundleIdentifier: bundleID) {
+            resolvedIcon = workspace.icon(forFile: appURL.path)
+        } else {
+            resolvedIcon = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.icon
+        }
+
+        if let resolvedIcon {
+            icons.setObject(resolvedIcon, forKey: bundleID as NSString)
+            return resolvedIcon
+        }
+
+        missLock.lock()
+        missingBundleIDs.insert(bundleID)
+        missLock.unlock()
+        return nil
     }
 }
 
