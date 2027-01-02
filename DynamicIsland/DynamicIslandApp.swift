@@ -472,7 +472,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // notch off-centre to the right or up under the camera housing until
         // the next explicit resize.
         hostingView.sizingOptions = []
-        window.contentView = hostingView
+        window.embed(hostingView)
         
         window.orderFrontRegardless()
         NotchSpaceManager.shared.notchSpace.windows.insert(window)

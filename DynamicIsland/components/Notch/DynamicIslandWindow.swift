@@ -64,6 +64,19 @@ class DynamicIslandWindow: NSPanel {
     /// The notch's view model, so closing it can tell whether this window holds the keyboard.
     weak var notchViewModel: DynamicIslandViewModel?
 
+    /// Shows `hostingView` inside a plain container, not as the content view itself.
+    ///
+    /// A hosting view that is the content view resizes its window to follow SwiftUI
+    /// animations, even with empty `sizingOptions`. It does so from inside the layout
+    /// pass, so a closing notch asked for pass after pass until AppKit threw (#977).
+    func embed(_ hostingView: NSView) {
+        let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
+        hostingView.frame = container.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        container.addSubview(hostingView)
+        contentView = container
+    }
+
     /// Only tabs that take keyboard input make the notch key (#386). Becoming key takes
     /// the keyboard from the frontmost app, and in a full-screen Space that left the
     /// app's title bar and the menu bar showing after the notch closed.

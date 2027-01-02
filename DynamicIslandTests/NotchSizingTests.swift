@@ -8,6 +8,7 @@
  * (at your option) any later version.
  */
 
+import AppKit
 import XCTest
 @testable import Atoll
 
@@ -81,5 +82,29 @@ final class NotchSizingTests: XCTestCase {
     func testTimerTabCapsThePresetListAndDropsItWhileATimerRuns() {
         XCTAssertEqual(timerTabHeight(presets: true, count: 12), 32 + 36 + 3.5 * 48)
         XCTAssertEqual(timerTabHeight(active: true, presets: true, count: 12), base.height)
+    }
+}
+
+/// Only Atoll's own sizing may resize the notch window. A hosting view that is the
+/// window's content view resizes it too, which crashed a closing notch (#977).
+@MainActor
+final class NotchWindowHostingTests: XCTestCase {
+    func testHostingViewFillsTheWindowWithoutBeingItsContentView() {
+        let window = DynamicIslandWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 222),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: true
+        )
+        let hostingView = NSView()
+
+        window.embed(hostingView)
+
+        XCTAssertFalse(window.contentView === hostingView)
+        XCTAssertTrue(hostingView.window === window)
+        XCTAssertEqual(hostingView.frame, NSRect(x: 0, y: 0, width: 640, height: 222))
+
+        window.setFrame(NSRect(x: 0, y: 0, width: 460, height: 180), display: false)
+        XCTAssertEqual(hostingView.frame, NSRect(x: 0, y: 0, width: 460, height: 180))
     }
 }
