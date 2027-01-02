@@ -78,8 +78,8 @@ final class DoNotDisturbManager: ObservableObject {
     private var toastDismissTask: Task<Void, Never>?
 
     private init() {
-        focusLogStream.onMetadataUpdate = { [weak self] identifier, name in
-            self?.handleLogMetadataUpdate(identifier: identifier, name: name)
+        focusLogStream.onEvent = { [weak self] event in
+            self?.handleLogEvent(event)
         }
 
         modeCancellable = Defaults.publisher(.focusMonitoringMode, options: [])
@@ -164,137 +164,153 @@ final class DoNotDisturbManager: ObservableObject {
 
     private func publishMetadata(identifier: String?, name: String?, isActive: Bool?, source: String) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
+            self?.publishMetadataOnMain(identifier: identifier, name: name, isActive: isActive, source: source)
+        }
+    }
 
-            let trimmedIdentifier = identifier?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func publishMetadataOnMain(identifier: String?, name: String?, isActive: Bool?, source: String) {
+        let trimmedIdentifier = identifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            let isGenericFocusIdentifier = (trimmedIdentifier?.lowercased() == "com.apple.focus")
-            let usableIdentifier = (trimmedIdentifier?.isEmpty == false && !isGenericFocusIdentifier) ? trimmedIdentifier : nil
-            let usableName = (trimmedName?.isEmpty == false) ? trimmedName : nil
+        let isGenericFocusIdentifier = (trimmedIdentifier?.lowercased() == "com.apple.focus")
+        let usableIdentifier = (trimmedIdentifier?.isEmpty == false && !isGenericFocusIdentifier) ? trimmedIdentifier : nil
+        let usableName = (trimmedName?.isEmpty == false) ? trimmedName : nil
 
-            let previousIdentifier = self.currentFocusModeIdentifier
-            let previousName = self.currentFocusModeName
-            let previousActive = self.isDoNotDisturbActive
+        let previousIdentifier = self.currentFocusModeIdentifier
+        let previousName = self.currentFocusModeName
+        let previousActive = self.isDoNotDisturbActive
 
-            // When neither identifier nor name is available, only update the active
-            // state without overwriting existing mode metadata. This prevents the
-            // assertions-poll (which often lacks metadata) from reverting a correct
-            // mode set by the log-stream or notification handler.
-            if usableIdentifier == nil && usableName == nil {
-                if let isActive = isActive, isActive != previousActive {
-                    if isActive {
-                        self.focusToastStartedAt = Date()
-                    }
-                    withAnimation(.smooth(duration: 0.25)) {
-                        self.isDoNotDisturbActive = isActive
-                    }
-                    // First activation with no prior mode: default to DND.
-                    if isActive && previousIdentifier.isEmpty {
-                        self.currentFocusModeIdentifier = FocusModeType.doNotDisturb.rawValue
-                        self.currentFocusModeName = FocusModeType.doNotDisturb.displayName
-                    }
-                    debugPrint("[DoNotDisturbManager] Focus active-only update -> source: \(source) | isActive: \(isActive)")
+        // When neither identifier nor name is available, only update the active
+        // state without overwriting existing mode metadata. This prevents the
+        // assertions-poll (which often lacks metadata) from reverting a correct
+        // mode set by the log-stream or notification handler.
+        if usableIdentifier == nil && usableName == nil {
+            if let isActive = isActive, isActive != previousActive {
+                if isActive {
+                    self.focusToastStartedAt = Date()
                 }
-                return
+                withAnimation(.smooth(duration: 0.25)) {
+                    self.isDoNotDisturbActive = isActive
+                }
+                // First activation with no prior mode: default to DND.
+                if isActive && previousIdentifier.isEmpty {
+                    self.currentFocusModeIdentifier = FocusModeType.doNotDisturb.rawValue
+                    self.currentFocusModeName = FocusModeType.doNotDisturb.displayName
+                }
+                if isActive == false {
+                    self.scheduleMetadataClear()
+                    self.beginFocusToastDismissIfNeeded()
+                } else {
+                    self.metadataClearTask?.cancel()
+                    self.metadataClearTask = nil
+                    self.cancelFocusToastDismiss()
+                }
+                self.updateStateVerification(focusActive: isActive)
+                debugPrint("[DoNotDisturbManager] Focus active-only update -> source: \(source) | isActive: \(isActive)")
             }
+            return
+        }
 
-            let resolvedMode = FocusModeType.resolve(identifier: usableIdentifier, name: usableName)
+        let resolvedMode = FocusModeType.resolve(identifier: usableIdentifier, name: usableName)
 
-            let finalIdentifier: String = usableIdentifier ?? resolvedMode.rawValue
+        let finalIdentifier: String = usableIdentifier ?? resolvedMode.rawValue
 
-            // Compute display name
-            let finalName: String
-            if resolvedMode == .custom, !FullDiskAccessAuthorization.hasPermission() {
-                // Use the provided name if it looks like a real display name (not an
-                // icon slug like "graduationcap.fill"). Slugs always contain a dot.
-                if let tn = trimmedName, !tn.isEmpty, !tn.contains(".") {
-                    finalName = tn
-                } else {
-                    finalName = "Focus"
-                }
-            } else if resolvedMode == .custom, FullDiskAccessAuthorization.hasPermission() {
-                // With FDA, prefer the real name from ModeConfigurations.json (fixes slug names like graduationcap.fill).
-                let lookedUp = FocusMetadataReader.shared.getDisplayName(for: trimmedName ?? "", identifier: finalIdentifier)
-                if !lookedUp.isEmpty {
-                    finalName = lookedUp
-                } else if let tn = trimmedName, !tn.isEmpty, !tn.contains(".") {
-                    finalName = tn
-                } else {
-                    finalName = "Focus"
-                }
-            } else if let name = trimmedName, !name.isEmpty {
-                let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                switch lower {
-                case "work":
-                    finalName = "Work"
-                case "personal", "personal-time":
-                    finalName = "Personal"
-                case "reduce-interruptions":
-                    finalName = "Reduce Interruptions"
-                case "sleep", "sleep-mode":
-                    finalName = "Sleep"
-                case "driving":
-                    finalName = "Driving"
-                case "default", "dnd", "do-not-disturb", "do not disturb", "donotdisturb":
-                    finalName = "Do Not Disturb"
-                default:
-                    finalName = name
-                }
-            } else if !resolvedMode.displayName.isEmpty {
-                finalName = resolvedMode.displayName
+        // Compute display name
+        let finalName: String
+        if resolvedMode == .custom, !FullDiskAccessAuthorization.hasPermission() {
+            // Use the provided name if it looks like a real display name (not an
+            // icon slug like "graduationcap.fill"). Slugs always contain a dot.
+            if let tn = trimmedName, !tn.isEmpty, !tn.contains(".") {
+                finalName = tn
             } else {
                 finalName = "Focus"
             }
-
-            let identifierChanged = finalIdentifier != previousIdentifier
-            let nameChanged = finalName != previousName
-            let shouldToggleActive = isActive.map { $0 != previousActive } ?? false
-
-            if identifierChanged {
-                self.currentFocusModeIdentifier = finalIdentifier
-            }
-
-            if nameChanged {
-                self.currentFocusModeName = finalName.localizedCaseInsensitiveContains("Reduce Interruptions") ? "Reduce Interr." : finalName
-            }
-
-            // If Focus remains active and the mode switches (e.g., DND -> Sleep), trigger an ON toast for the new mode.
-            if isActive == nil, previousActive == true, identifierChanged {
-                self.focusToastStartedAt = Date()
-                self.focusToastTrigger = UUID()
-            }
-
-            if identifierChanged || nameChanged || shouldToggleActive {
-                debugPrint("[DoNotDisturbManager] Focus update -> source: \(source) | identifier: \(trimmedIdentifier ?? "<nil>") | name: \(trimmedName ?? "<nil>") | resolved: \(resolvedMode.rawValue)")
-            }
-
-            guard let isActive = isActive, shouldToggleActive else { return }
-
-            if isActive {
-                self.focusToastStartedAt = Date()
-            }
-            withAnimation(.smooth(duration: 0.25)) {
-                self.isDoNotDisturbActive = isActive
-            }
-
-            // If Focus turned OFF, retain metadata briefly for the OFF toast,
-            // then clear it so stale state doesn't linger.
-            if isActive == false {
-                self.currentFocusModeIdentifier = previousIdentifier
-                self.currentFocusModeName = previousName
-                self.scheduleMetadataClear()
-                self.beginFocusToastDismissIfNeeded()
+        } else if resolvedMode == .custom, FullDiskAccessAuthorization.hasPermission() {
+            // With FDA, prefer the real name from ModeConfigurations.json (fixes slug names like graduationcap.fill).
+            let lookedUp = FocusMetadataReader.shared.getDisplayName(for: trimmedName ?? "", identifier: finalIdentifier)
+            if !lookedUp.isEmpty {
+                finalName = lookedUp
+            } else if let tn = trimmedName, !tn.isEmpty, !tn.contains(".") {
+                finalName = tn
             } else {
-                // Focus turned ON — cancel any pending metadata clear and toast dismiss.
-                self.metadataClearTask?.cancel()
-                self.metadataClearTask = nil
-                self.cancelFocusToastDismiss()
+                finalName = "Focus"
             }
-
-            // Start or stop periodic verification based on new state.
-            self.updateStateVerification(focusActive: isActive)
+        } else if let name = trimmedName, !name.isEmpty {
+            let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch lower {
+            case "work":
+                finalName = "Work"
+            case "personal", "personal-time":
+                finalName = "Personal"
+            case "reduce-interruptions":
+                finalName = "Reduce Interruptions"
+            case "sleep", "sleep-mode":
+                finalName = "Sleep"
+            case "driving":
+                finalName = "Driving"
+            case "default", "dnd", "do-not-disturb", "do not disturb", "donotdisturb":
+                finalName = "Do Not Disturb"
+            default:
+                finalName = name
+            }
+        } else if !resolvedMode.displayName.isEmpty {
+            finalName = resolvedMode.displayName
+        } else {
+            finalName = "Focus"
         }
+
+        let identifierChanged = finalIdentifier != previousIdentifier
+        let nameChanged = finalName != previousName
+        let shouldToggleActive = isActive.map { $0 != previousActive } ?? false
+
+        // Ignore duplicate deactivations so ended-mode metadata never repopulates state.
+        if isActive == false && !previousActive {
+            return
+        }
+
+        if identifierChanged {
+            self.currentFocusModeIdentifier = finalIdentifier
+        }
+
+        if nameChanged {
+            self.currentFocusModeName = finalName.localizedCaseInsensitiveContains("Reduce Interruptions") ? "Reduce Interr." : finalName
+        }
+
+        // If Focus remains active and the mode switches (e.g., DND -> Sleep), trigger an ON toast for the new mode.
+        if isActive != false, previousActive == true, identifierChanged {
+            self.focusToastStartedAt = Date()
+            self.focusToastTrigger = UUID()
+        }
+
+        if identifierChanged || nameChanged || shouldToggleActive {
+            debugPrint("[DoNotDisturbManager] Focus update -> source: \(source) | identifier: \(trimmedIdentifier ?? "<nil>") | name: \(trimmedName ?? "<nil>") | resolved: \(resolvedMode.rawValue)")
+        }
+
+        guard let isActive = isActive, shouldToggleActive else { return }
+
+        if isActive {
+            self.focusToastStartedAt = Date()
+        }
+        withAnimation(.smooth(duration: 0.25)) {
+            self.isDoNotDisturbActive = isActive
+        }
+
+        // If Focus turned OFF, retain metadata briefly for the OFF toast,
+        // then clear it so stale state doesn't linger.
+        if isActive == false {
+            self.currentFocusModeIdentifier = previousIdentifier
+            self.currentFocusModeName = previousName
+            self.scheduleMetadataClear()
+            self.beginFocusToastDismissIfNeeded()
+        } else {
+            // Focus turned ON — cancel any pending metadata clear and toast dismiss.
+            self.metadataClearTask?.cancel()
+            self.metadataClearTask = nil
+            self.cancelFocusToastDismiss()
+        }
+
+        // Start or stop periodic verification based on new state.
+        self.updateStateVerification(focusActive: isActive)
     }
 
     /// When focus is believed to be active, periodically verify the assertions
@@ -391,18 +407,35 @@ final class DoNotDisturbManager: ObservableObject {
         isFocusToastDismissing = false
     }
 
-    private func handleLogMetadataUpdate(identifier: String?, name: String?) {
+    private func handleLogEvent(_ event: FocusLogEvent) {
         metadataExtractionQueue.async { [weak self] in
             guard let self = self else { return }
-            let trimmedIdentifier = identifier?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            let hasIdentifier = (trimmedIdentifier?.isEmpty == false)
-            let hasName = (trimmedName?.isEmpty == false)
+            switch event {
+            case .deactivated(let endedIdentifier):
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self else { return }
+                    guard FocusLogStateTracker.shouldDeactivate(
+                        endedIdentifier: endedIdentifier,
+                        currentIdentifier: self.currentFocusModeIdentifier
+                    ) else {
+                        debugPrint("[DoNotDisturbManager] Ignoring stale log deactivation for \(endedIdentifier ?? "<nil>") while active mode is \(self.currentFocusModeIdentifier)")
+                        return
+                    }
+                    self.publishMetadataOnMain(identifier: nil, name: nil, isActive: false, source: "log-stream")
+                }
 
-            guard hasIdentifier || hasName else { return }
+            case .metadata(let identifier, let name, let isActive):
+                let trimmedIdentifier = identifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-            self.publishMetadata(identifier: trimmedIdentifier, name: trimmedName, isActive: nil, source: "log-stream")
+                let hasIdentifier = (trimmedIdentifier?.isEmpty == false)
+                let hasName = (trimmedName?.isEmpty == false)
+
+                guard hasIdentifier || hasName else { return }
+
+                self.publishMetadata(identifier: trimmedIdentifier, name: trimmedName, isActive: isActive, source: "log-stream")
+            }
         }
     }
 
@@ -588,11 +621,8 @@ private extension DoNotDisturbManager {
 
                 guard let lastLine = lines.last(where: { !$0.isEmpty }) else { continue }
 
-                // starting: 0 means focus ended — nothing to activate.
-                guard !lastLine.contains("starting: 0") else { return }
-
-                let identifier = FocusMetadataDecoder.extractIdentifier(from: lastLine)
-                let name = FocusMetadataDecoder.extractName(from: lastLine)
+                // `starting: 0` or null markers mean focus ended — nothing to activate.
+                guard case .metadata(let identifier, let name, _)? = FocusLogLineParser.parse(lastLine) else { return }
                 guard identifier != nil || name != nil else { return }
 
                 self.publishMetadata(identifier: identifier, name: name, isActive: true, source: "log-initial")
@@ -1247,10 +1277,9 @@ private final class FocusLogStream {
     private var didTerminate = false
 
     private let metadataLock = NSLock()
-    private var lastIdentifier: String?
-    private var lastName: String?
+    private var tracker = FocusLogStateTracker()
 
-    var onMetadataUpdate: ((String?, String?) -> Void)?
+    var onEvent: ((FocusLogEvent) -> Void)?
 
     func start() {
         queue.async { [weak self] in
@@ -1316,8 +1345,8 @@ private final class FocusLogStream {
 
     func latestMetadata() -> (identifier: String?, name: String?)? {
         metadataLock.lock()
-        let identifier = lastIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = lastName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let identifier = tracker.lastIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = tracker.lastName?.trimmingCharacters(in: .whitespacesAndNewlines)
         metadataLock.unlock()
 
         let normalizedIdentifier = (identifier?.isEmpty == false) ? identifier : nil
@@ -1367,65 +1396,15 @@ private final class FocusLogStream {
             debugPrint("[FocusLogStream] log stream error: \(trimmed)")
         }
 
-        // Clear only when logs explicitly indicate no active mode (helps avoid wiping state during transitions).
-        if trimmed.contains("active mode assertion: (null)") || trimmed.contains("activeModeIdentifier: (null)") {
-            clearMetadata()
-            return
-        }
-
-        var updatedIdentifier: String?
-        var updatedName: String?
-
-        // Special-case parsing for donotdisturbd logs which include a full DNDMode description.
-        // Example: <DNDMode: ... name: Lock In; modeIdentifier: com.apple.donotdisturb.mode.graduationcap.fill; ...>
-        if trimmed.contains("<DNDMode:") {
-            func extractField(_ key: String) -> String? {
-                guard let r = trimmed.range(of: key) else { return nil }
-                let suffix = trimmed[r.upperBound...]
-                guard let end = suffix.range(of: ";") else { return nil }
-                let value = suffix[..<end.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-                return value.isEmpty ? nil : value
-            }
-
-            if let v = extractField("modeIdentifier:") { updatedIdentifier = v }
-            if let v = extractField("name:") { updatedName = v }
-        }
-
-        if updatedIdentifier == nil, let identifier = FocusMetadataDecoder.extractIdentifier(from: trimmed), !identifier.isEmpty {
-            updatedIdentifier = identifier
-        }
-
-        if updatedName == nil, let name = FocusMetadataDecoder.extractName(from: trimmed), !name.isEmpty {
-            updatedName = name
-        }
-
-        guard updatedIdentifier != nil || updatedName != nil else { return }
-
-        var identifierToSend: String?
-        var nameToSend: String?
+        guard let parsedEvent = FocusLogLineParser.parse(trimmed) else { return }
 
         metadataLock.lock()
-        if let identifier = updatedIdentifier, !identifier.isEmpty {
-            lastIdentifier = identifier
-        }
-
-        if let name = updatedName, !name.isEmpty {
-            lastName = name
-        }
-
-        identifierToSend = lastIdentifier
-        nameToSend = lastName
+        let eventToSend = tracker.apply(parsedEvent)
         metadataLock.unlock()
 
-        notifyMetadataUpdate(identifier: identifierToSend, name: nameToSend)
-    }
-
-    private func clearMetadata() {
-        metadataLock.lock()
-        lastIdentifier = nil
-        lastName = nil
-        metadataLock.unlock()
-        notifyMetadataUpdate(identifier: nil, name: nil)
+        if let eventToSend {
+            onEvent?(eventToSend)
+        }
     }
 
     private func handleTermination(terminateProcess: Bool = false) {
@@ -1442,92 +1421,10 @@ private final class FocusLogStream {
         process = nil
         buffer.removeAll(keepingCapacity: false)
         isRunning = false
-        clearMetadata()
+        metadataLock.lock()
+        tracker.clear()
+        metadataLock.unlock()
         debugPrint("[FocusLogStream] Stopped unified log tail for duetexpertd/donotdisturbd Focus metadata")
-    }
-
-    private func notifyMetadataUpdate(identifier: String?, name: String?) {
-        guard let handler = onMetadataUpdate else { return }
-        handler(identifier, name)
-    }
-}
-
-private enum FocusNotificationParsing {
-    static let identifierPattern: NSRegularExpression? = {
-        let pattern = "com\\.apple\\.(?:focus|donotdisturb|sleep)[A-Za-z0-9_.-]*"
-        return try? NSRegularExpression(pattern: pattern, options: [])
-    }()
-
-    static let identifierDetailPatterns: [NSRegularExpression] = {
-        let patterns = [
-            "modeIdentifier:\\s*'([^'\\s]+)'",
-            "activityIdentifier:\\s*([A-Za-z0-9._-]+)",
-            "semanticModeIdentifier:\\s*([A-Za-z0-9._-]+)"
-        ]
-        return patterns.compactMap { try? NSRegularExpression(pattern: $0, options: []) }
-    }()
-
-    static let namePatterns: [NSRegularExpression] = {
-        let patterns = [
-            "(?i)(?:focusModeName|focusMode|displayName|name)\\s*=\\s*\"([^\"]+)\"",
-            "(?i)(?:focusModeName|focusMode|displayName|name)\\s*=\\s*([^;\\n]+)",
-            "activityDisplayName:\\s*([^;>\\n]+)",
-            "semanticType:\\s*([A-Za-z][A-Za-z0-9 _-]+)",
-            "modeIdentifier:\\s*'com\\.apple\\.focus\\.([A-Za-z0-9._-]+)'"
-        ]
-        return patterns.compactMap { try? NSRegularExpression(pattern: $0, options: []) }
-    }()
-}
-
-private enum FocusMetadataDecoder {
-    static func cleanedString(_ string: String) -> String {
-        var trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        trimmed = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
-        return trimmed
-    }
-
-    static func extractIdentifier(from description: String) -> String? {
-        let fullRange = NSRange(description.startIndex..<description.endIndex, in: description)
-
-        if let regex = FocusNotificationParsing.identifierPattern,
-           let match = regex.firstMatch(in: description, options: [], range: fullRange),
-           match.numberOfRanges > 0,
-           let identifierRange = Range(match.range(at: 0), in: description) {
-            let candidate = cleanedString(String(description[identifierRange]))
-            if !candidate.isEmpty {
-                return candidate
-            }
-        }
-
-        for regex in FocusNotificationParsing.identifierDetailPatterns {
-            if let match = regex.firstMatch(in: description, options: [], range: fullRange),
-               match.numberOfRanges > 1,
-               let identifierRange = Range(match.range(at: 1), in: description) {
-                let candidate = cleanedString(String(description[identifierRange]))
-                if !candidate.isEmpty {
-                    return candidate
-                }
-            }
-        }
-
-        return nil
-    }
-
-    static func extractName(from description: String) -> String? {
-        let fullRange = NSRange(description.startIndex..<description.endIndex, in: description)
-
-        for regex in FocusNotificationParsing.namePatterns {
-            if let match = regex.firstMatch(in: description, options: [], range: fullRange),
-               match.numberOfRanges > 1,
-               let nameRange = Range(match.range(at: 1), in: description) {
-                let candidate = cleanedString(String(description[nameRange]))
-                if !candidate.isEmpty {
-                    return candidate
-                }
-            }
-        }
-
-        return nil
     }
 }
 
