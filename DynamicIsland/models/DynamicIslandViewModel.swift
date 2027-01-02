@@ -142,6 +142,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
 
     @Published var notchSize: CGSize = getClosedNotchSize()
     @Published var closedNotchSize: CGSize = getClosedNotchSize()
+    @Published var topScreenBleed: CGFloat = notchTopScreenBleedAmount
     
     /// This notch's claim on the shared arrow-key monitor. A value rather than
     /// a reference to `self`, so teardown can release it from `deinit`.
@@ -178,6 +179,7 @@ class DynamicIslandViewModel: NSObject, ObservableObject {
         
         self.screen = screen
         notchSize = getClosedNotchSize(screen: screen)
+        topScreenBleed = notchTopScreenBleed(for: screen)
         closedNotchSize = notchSize
 
         Publishers.CombineLatest($dropZoneTargeting, $dragDetectorTargeting)

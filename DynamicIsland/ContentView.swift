@@ -335,6 +335,10 @@ struct ContentView: View {
         isIslandMode ? dynamicIslandTopOffset : 0
     }
 
+    private var topScreenBleed: CGFloat {
+        isIslandMode ? 0 : vm.topScreenBleed
+    }
+
     private func closedMusicPairingEligible(hasActiveMusicSnapshot: Bool) -> Bool {
         isClosedMusicPairingEligible(
             notchState: vm.notchState,
@@ -641,12 +645,12 @@ struct ContentView: View {
     private var notchSilhouette: some View {
         resolvedClipShape
             .fill(.black)
-            .padding(.top, isIslandMode ? 0 : notchTopScreenBleedAmount)
+            .padding(.top, topScreenBleed)
             .overlay(alignment: .top) {
-                if !isIslandMode {
+                if topScreenBleed > 0 {
                     Rectangle()
                         .fill(.black)
-                        .frame(height: notchTopScreenBleedAmount)
+                        .frame(height: topScreenBleed)
                 }
             }
             .compositingGroup()
@@ -670,12 +674,12 @@ struct ContentView: View {
             // Keep the anti-gap fill outside the clipped notch. The window sits
             // this far above screen.maxY, so placing the spacer after clipShape
             // leaves the notch's top corners anchored to the visible screen edge.
-            .padding(.top, isIslandMode ? 0 : notchTopScreenBleedAmount)
+            .padding(.top, topScreenBleed)
             .overlay(alignment: .top) {
-                if !isIslandMode {
+                if topScreenBleed > 0 {
                     Rectangle()
                         .fill(.black)
-                        .frame(height: notchTopScreenBleedAmount)
+                        .frame(height: topScreenBleed)
                 }
             }
             // The black surface and its shadow come from the bare silhouette.
@@ -874,7 +878,7 @@ struct ContentView: View {
         }
         .frame(
             maxWidth: (dynamicNotchSize.width + (vm.notchState == .open ? 24 : 0) + (isDynamicIslandMode ? dynamicIslandShadowInset * 2 : 0)).rounded(),
-            maxHeight: (dynamicNotchSize.height + (vm.notchState == .open ? 12 : 0) + (isIslandMode ? 0 : notchTopScreenBleedAmount) + (isDynamicIslandMode ? dynamicIslandTopOffset + dynamicIslandShadowInset * 2 : currentShadowPadding)).rounded(),
+            maxHeight: (dynamicNotchSize.height + (vm.notchState == .open ? 12 : 0) + topScreenBleed + (isDynamicIslandMode ? dynamicIslandTopOffset + dynamicIslandShadowInset * 2 : currentShadowPadding)).rounded(),
             alignment: .top
         )
         .animation(nil, value: vm.notchState)

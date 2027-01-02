@@ -445,6 +445,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let requiredSize = adjustedSizeForScreen(baseSize, screen: screen)
         let roundedWidth = requiredSize.width.rounded()
         let roundedHeight = requiredSize.height.rounded()
+        let initialTopBleed = notchTopScreenBleed(
+            for: screen,
+            windowWidth: min(roundedWidth, screen.frame.width).rounded()
+        )
+        if viewModel.topScreenBleed != initialTopBleed {
+            viewModel.topScreenBleed = initialTopBleed
+        }
         
         let window = DynamicIslandWindow(
             contentRect: NSRect(
@@ -480,6 +487,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return window
     }
 
+    private func viewModel(for screen: NSScreen) -> DynamicIslandViewModel? {
+        Defaults[.showOnAllDisplays] ? viewModels[screen] : vm
+    }
+
     private func positionWindow(_ window: NSWindow, on screen: NSScreen, changeAlpha: Bool = false)
     {
         if changeAlpha {
@@ -487,19 +498,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         
         let screenFrame = screen.frame
-        let topBleed = notchTopScreenBleed(for: screen.localizedName)
-        let centerX = screenFrame.origin.x + (screenFrame.width / 2)
-        let roundedWidth = window.frame.width.rounded()
-        let roundedHeight = window.frame.height.rounded()
-        let newX = (centerX - (roundedWidth / 2)).rounded()
-        let newY = (screenFrame.maxY + topBleed - roundedHeight).rounded()
+        let targetWidth = min(window.frame.width.rounded(), screenFrame.width).rounded()
+        let topBleed = notchTopScreenBleed(for: screen, windowWidth: targetWidth)
+        let screenViewModel = viewModel(for: screen)
+        let previousTopBleed = screenViewModel?.topScreenBleed
+        if let screenViewModel, screenViewModel.topScreenBleed != topBleed {
+            screenViewModel.topScreenBleed = topBleed
+        }
+        let targetSize: CGSize
+        if let previousTopBleed, previousTopBleed != topBleed {
+            let requiredSize = adjustedSizeForScreen(calculateRequiredNotchSize(), screen: screen)
+            targetSize = CGSize(width: targetWidth, height: requiredSize.height)
+        } else {
+            targetSize = CGSize(width: targetWidth, height: window.frame.height.rounded())
+        }
 
-        window.setFrame(NSRect(
-            x: newX,
-            y: newY,
-            width: roundedWidth,
-            height: roundedHeight
-        ), display: false)
+        window.setFrame(notchWindowFrame(on: screenFrame, size: targetSize, topBleed: topBleed), display: false)
         
         if changeAlpha {
             window.alphaValue = 1
@@ -680,11 +694,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Adds Dynamic Island shadow/top insets on non-notch screens, or top bleed on physical-notch screens.
     private func adjustedSizeForScreen(_ baseSize: CGSize, screen: NSScreen) -> CGSize {
         var adjusted = baseSize
-        if shouldUseDynamicIslandMode(for: screen.localizedName) {
+        if shouldUseDynamicIslandMode(for: screen) {
             adjusted.width += dynamicIslandShadowInset * 2
             adjusted.height += dynamicIslandTopOffset
         } else {
-            adjusted.height += notchTopScreenBleed(for: screen.localizedName)
+            let clampedWidth = min(adjusted.width, screen.frame.width).rounded()
+            adjusted.height += notchTopScreenBleed(for: screen, windowWidth: clampedWidth)
         }
         return adjusted
     }
@@ -715,15 +730,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func resizeWindow(_ window: NSWindow, on screen: NSScreen, to size: CGSize, animated: Bool) {
         let screenFrame = screen.frame
-        let topBleed = notchTopScreenBleed(for: screen.localizedName)
         // Clamp width to screen width so the notch never extends beyond screen edges on scaled displays
         let clampedWidth = min(size.width, screenFrame.width).rounded()
-        let maxHeight = screenFrame.height + topBleed
-        let clampedHeight = min(size.height, maxHeight).rounded()
-        let centerX = screenFrame.midX
-        let newX = (centerX - (clampedWidth / 2)).rounded()
-        let newY = (screenFrame.maxY + topBleed - clampedHeight).rounded()
-        let targetFrame = NSRect(x: newX, y: newY, width: clampedWidth, height: clampedHeight)
+        let topBleed = notchTopScreenBleed(for: screen, windowWidth: clampedWidth)
+        if let screenViewModel = viewModel(for: screen), screenViewModel.topScreenBleed != topBleed {
+            screenViewModel.topScreenBleed = topBleed
+        }
+        let targetFrame = notchWindowFrame(on: screenFrame, size: size, topBleed: topBleed)
 
         // `open()` intentionally requests a forced resize so every display is
         // considered, but an unchanged frame still needs no AppKit display
@@ -1650,9 +1663,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         let screensChanged =
             currentScreens.count != previousScreens?.count
-            || Set(currentScreens.map { $0.localizedName })
-                != Set(previousScreens?.map { $0.localizedName } ?? [])
-            || Set(currentScreens.map { $0.frame }) != Set(previousScreens?.map { $0.frame } ?? [])
+            || Set(currentScreens.map { "\($0.displayID ?? 0)|\($0.localizedName)|\($0.frame)" })
+                != Set((previousScreens ?? []).map { "\($0.displayID ?? 0)|\($0.localizedName)|\($0.frame)" })
 
         previousScreens = currentScreens
         
